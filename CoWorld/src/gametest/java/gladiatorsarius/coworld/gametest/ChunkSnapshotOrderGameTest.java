@@ -32,6 +32,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -229,7 +230,7 @@ public final class ChunkSnapshotOrderGameTest {
 		var ready = new AtomicBoolean();
 		var requested = new AtomicBoolean();
 		var left = new AtomicBoolean();
-		var ticksAfterSend = new AtomicInteger();
+		var leftAtTick = new AtomicLong();
 		var finished = new AtomicBoolean();
 		var failed = new AtomicReference<Throwable>();
 		SnapshotTails.open(level, VERDICT_TICKS, tail -> {
@@ -241,7 +242,9 @@ public final class ChunkSnapshotOrderGameTest {
 					return false;
 				}
 				if (left.get()) {
-					ticksAfterSend.incrementAndGet();
+					// The ticks the session is given after leaving are the level's own, not the number of tails this
+					// step saw: a quiet tail is what a capture needs, and the claim here is about elapsed time.
+					leftAtTick.compareAndSet(0L, level.getGameTime());
 					chain.tick((id, snapshot) -> record(received, sent, snapshot));
 					return false;
 				}
@@ -261,8 +264,8 @@ public final class ChunkSnapshotOrderGameTest {
 			finished.set(true);
 			try {
 				helper.assertTrue(failed.get() == null, "the chain failed: " + failed.get());
-				helper.assertTrue(ticksAfterSend.get() > 4, "the session was not given ticks to stay quiet: "
-					+ ticksAfterSend.get());
+				helper.assertTrue(level.getGameTime() - leftAtTick.get() > 4, "the session was not given ticks to stay "
+					+ "quiet: " + (level.getGameTime() - leftAtTick.get()));
 				helper.assertTrue(received.get() == 1,
 					"a session that left still received snapshots: " + received.get());
 			} finally {

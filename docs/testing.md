@@ -56,7 +56,11 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
   tail I saw" is not a tail the case can capture at. `SnapshotTails.open(level, maxTicks, step)` runs the step only at
   a tail those two guards are clear at and asks again at the next one otherwise, which is what a live sender does with a
   declined capture. Those are the only guards it checks: a chunk that is not resident, or a boundary that no longer
-  matches, still refuses for the case that asked, and that refusal is the case's to read.
+  matches, still refuses for the case that asked, and that refusal is the case's to read. A case that provokes a
+  refusal on purpose - it holds a chunk it kept unloaded and waits for the capture to come back - opens its step with
+  `SnapshotTails.openEveryTail` instead: that case needs ticks, not a clean capture, and a batch that keeps the level's
+  queue busy can leave only a handful of quiet tails in a whole verdict window. Such a case measures elapsed time on
+  the level's clock, `level.getGameTime()`, never on the number of tails its own step saw.
 - New log lines go in [loggingmessages.md](loggingmessages.md) in the same change.
 
 ## How a test looks

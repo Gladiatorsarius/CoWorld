@@ -31,7 +31,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -52,7 +52,7 @@ public final class ChunkSnapshotRefusalGameTest {
 	/** How far the far chunk may sit from the structure, in chunks. Far enough that nothing has loaded it yet. */
 	private static final int FAR = 48;
 	/** How many ticks the plan gets to reach the far chunk while it is still not loaded. */
-	private static final int QUIET_TICKS = 8;
+	private static final int HOLD_TICKS = 8;
 	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
 
 	@GameTest(maxTicks = VERDICT_TICKS)
@@ -81,8 +81,10 @@ public final class ChunkSnapshotRefusalGameTest {
 		var holding = new AtomicBoolean();
 		var finished = new AtomicBoolean();
 		var failed = new AtomicReference<Throwable>();
-		var ticks = new AtomicInteger();
-		SnapshotTails.open(level, VERDICT_TICKS, tail -> {
+		var startedAt = new AtomicLong(-1L);
+		// Every tail, not only a quiet one: this case provokes a refusal on purpose and waits for the capture to come
+		// back once it holds the chunk, so it needs ticks rather than a clean capture (SnapshotTails.openEveryTail).
+		SnapshotTails.openEveryTail(level, VERDICT_TICKS, tail -> {
 			if (finished.get() || failed.get() != null) return true;
 			try {
 				chain.tick((id, snapshot) -> {
@@ -91,7 +93,10 @@ public final class ChunkSnapshotRefusalGameTest {
 					if (holding.get()) sentAfterHolding.set(true);
 					else sentWhileUnloaded.set(true);
 				});
-				if (ticks.incrementAndGet() == QUIET_TICKS && !holding.getAndSet(true)) {
+				// The hold goes in after a fixed number of the level's own ticks, not after a number of tails this step
+				// happened to see: a count of tails is not a count of ticks once anything filters them.
+				if (startedAt.get() < 0L) startedAt.set(level.getGameTime());
+				if (level.getGameTime() - startedAt.get() >= HOLD_TICKS && !holding.getAndSet(true)) {
 					level.getChunkSource().addTicketWithRadius(HOLD, far, 0);
 				}
 			} catch (Throwable thrown) {

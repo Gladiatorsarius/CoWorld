@@ -24,6 +24,11 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class ChunkSnapshotCaptureGameTest {
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
+	/**
+	 * The window a case waits in for a tail its captures are readable at. A quiet tail is what the case needs and the
+	 * batch decides how often one comes, so the window is the case's own rather than the framework's default.
+	 */
+	private static final int WINDOW_TICKS = 200;
 
 	private static RngCapture.PartitionState seed(long value) {
 		var draws = new CompoundTag();
@@ -35,7 +40,7 @@ public final class ChunkSnapshotCaptureGameTest {
 		return RngCapture.PartitionState.read(draws);
 	}
 
-	@GameTest
+	@GameTest(maxTicks = WINDOW_TICKS)
 	public void twoCapturesAtTheSameTickAreIdentical(GameTestHelper helper) {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
@@ -45,7 +50,7 @@ public final class ChunkSnapshotCaptureGameTest {
 		// step opens at a tail those two guards are clear at (SnapshotTails), and a capture that still declines there -
 		// a chunk the level is done with, a boundary that no longer matches - is one it answers by asking again, the way
 		// a live sender does, and names if it never finds a tail where both are readable.
-		var probe = SnapshotTails.open(helper.getLevel(), 80, level -> {
+		var probe = SnapshotTails.open(helper.getLevel(), WINDOW_TICKS, level -> {
 			try {
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
 				var randoms = new ServerChunkRandoms(ignored -> seed(9L));
@@ -76,10 +81,10 @@ public final class ChunkSnapshotCaptureGameTest {
 		});
 	}
 
-	@GameTest
+	@GameTest(maxTicks = WINDOW_TICKS)
 	public void anUnloadedChunkIsNotCaptured(GameTestHelper helper) {
 		var result = new AtomicReference<String>("no quiet tail was reached");
-		var probe = SnapshotTails.open(helper.getLevel(), level -> {
+		var probe = SnapshotTails.open(helper.getLevel(), WINDOW_TICKS, level -> {
 			try {
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), new ChunkPos(9_000, 9_000));
 				var randoms = new ServerChunkRandoms(ignored -> seed(9L));

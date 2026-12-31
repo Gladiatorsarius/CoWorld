@@ -43,6 +43,11 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class ChunkSnapshotDeliveryGameTest {
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
+	/**
+	 * The window the case waits in for the tails its two captures need. A quiet tail is what the pair needs and the
+	 * batch decides how often one comes, so the window is the case's own rather than the framework's default.
+	 */
+	private static final int WINDOW_TICKS = 200;
 
 	/** One fixed seed, so a second capture of the same chunk at the same tick is comparable byte for byte. */
 	private static final long SEED = 4711L;
@@ -57,7 +62,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 		return RngCapture.PartitionState.read(draws);
 	}
 
-	@GameTest
+	@GameTest(maxTicks = WINDOW_TICKS)
 	public void aSessionReceivesTheSnapshotOfItsChunk(GameTestHelper helper) {
 		var level = helper.getLevel();
 		var origin = helper.absolutePos(new BlockPos(0, 2, 0));
@@ -110,7 +115,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 		// The tail is one the level's own capture guards are clear at (SnapshotTails), and the two captures of one
 		// boundary happen inside it: a boundary is only capturable at the tick it names, so a declined direct capture
 		// cannot be retried later - the whole pair is taken again at the next quiet tail instead.
-		var probe = SnapshotTails.open(level, 80, tail -> {
+		var probe = SnapshotTails.open(level, WINDOW_TICKS, tail -> {
 			if (failed.get() != null) return true;
 			try {
 				switch (step.get()) {

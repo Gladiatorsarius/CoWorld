@@ -50,6 +50,23 @@ public final class SnapshotTails {
 	}
 
 	/**
+	 * Opens a step that runs on every tail, for a case whose claim is about what a refusal does rather than about what a
+	 * capture contains.
+	 *
+	 * <p>A case that holds a chunk it deliberately kept unloaded and waits for the capture to come back is asking for
+	 * ticks, not for a clean capture: the refusal it provokes is the subject, and a tail another case dirtied only makes
+	 * the capture refuse again, which the case already tolerates. Gating such a case on a quiet tail takes away the
+	 * ticks it needs - a batch that keeps the level's queue busy can leave a handful of quiet tails in the whole verdict
+	 * window, and a chunk that has to generate and load needs many more than that to come back. So this variant keeps
+	 * the shared listener and the budget, and leaves the quiet condition out.
+	 */
+	public static TickProbe openEveryTail(ServerLevel level, int budgetTicks, Step step) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(step, "step");
+		return TickProbe.open(budgetTicks, server -> step.at(level));
+	}
+
+	/**
 	 * Whether a capture can read this level at this tail: its neighbor-update queue is empty and its light engine is not
 	 * inside a publication pass. Both are the level's own state, so this answers for the batch and not for one
 	 * structure.
