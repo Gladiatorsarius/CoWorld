@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.sync;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +13,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.RuntimeArtifact;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -177,6 +179,70 @@ class ExecutionSourceTest {
 
 		SyncFailure failure = assertThrows(SyncFailure.class,
 			() -> setup.source().read(setup.manifest(), pastTheLast, 0, 1));
+		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
+	}
+
+	/** Closing the frozen source closes its channel, so nothing can be read out of it afterwards. */
+	@Test
+	void refusesAReadAfterTheSourceIsClosed() throws Exception {
+		Setup setup = setup();
+		FrozenExecutionSource frozen = FrozenExecutionSource.capture(setup.roots(), setup.manifest());
+		frozen.close();
+
+		assertThrows(IOException.class, () -> frozen.read(setup.manifest(), 0, 0, 1));
+	}
+
+	/** An empty file is part of a revision and is frozen without reading a byte of it. */
+	@Test
+	void freezesAnEmptyEntry() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
+		Fixtures.write(roots.root(1).base(), "a.jar", "aaa");
+		Fixtures.write(roots.root(1).base(), "empty.jar", "");
+		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
+
+		try (FrozenExecutionSource frozen = FrozenExecutionSource.capture(roots, manifest)) {
+			assertEquals("aaa", new String(frozen.read(manifest, 0, 0, 3), StandardCharsets.UTF_8));
+		}
+	}
+
+	/** An entry larger than the copy buffer is written at its own offset across several writes. */
+	@Test
+	void freezesAnEntryLargerThanTheCopyBuffer() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
+		Fixtures.write(roots.root(1).base(), "a.jar", "aaa");
+		byte[] large = new byte[200_000];
+		for (int index = 0; index < large.length; index++) large[index] = (byte) (index % 251);
+		Files.write(roots.root(1).base().resolve("large.jar"), large);
+		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
+
+		try (FrozenExecutionSource frozen = FrozenExecutionSource.capture(roots, manifest)) {
+			int largeIndex = manifest.manifest().size() - 1;
+			assertArrayEquals(large, frozen.read(manifest, largeIndex, 0, large.length));
+		}
+	}
+
+	/** A part that does not start at the beginning of the frozen file is bounded by its own start and end. */
+	@Test
+	void boundsAPartThatStartsInsideTheFrozenFile() throws Exception {
+		Setup setup = setup();
+		SyncManifest manifest = setup.manifest();
+		int artifact = manifest.manifest().size();
+		try (FrozenExecutionSource frozen = FrozenExecutionSource.capture(setup.roots(), manifest)) {
+			assertEquals("artifact", new String(frozen.read(manifest, artifact, 0, 8), StandardCharsets.UTF_8));
+
+			SyncFailure failure = assertThrows(SyncFailure.class,
+				() -> frozen.read(manifest, artifact, 1, 8));
+			assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
+		}
+	}
+
+	/** A read that starts at a part's end is outside it, even when only one byte would be read. */
+	@Test
+	void refusesAReadThatStartsAtAPartsEnd() throws Exception {
+		Setup setup = setup();
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> setup.source().read(setup.manifest(), 0, 3, 1));
 		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
 	}
 }
