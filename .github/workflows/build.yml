@@ -428,7 +428,12 @@ jobs:
         env:
           COWORLD_GAMETEST_EXPECT: decline
           COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
-        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+        # Only the tests this leg can prove. A server that refuses offloading never offers a unit, so the chain tests
+        # (ChildBoot, Claim, HandBack, Rejoin, Sync) cannot pass against it - they need the accepting server the leg
+        # above runs - and running them here waited out a child budget for a child that could never be given work.
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest \
+            -PclientGameTestOnly='HandshakeClientGameTest,CleanShutdownClientGameTest'
       - name: check the declining run opened an OpenGL window with a sound device
         if: ${{ inputs.client_gametest_only == '' }}
         run: |
