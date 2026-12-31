@@ -46,6 +46,30 @@ class WorldPartStreamTest {
 	}
 
 	@Test
+	void aPartSizeAtTheWireBoundIsAcceptedAndZeroIsNot() throws Exception {
+		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "a.dat", 10L));
+		var nothing = new WorldHave(new int[0], new long[0]);
+
+		assertEquals("invalid part size",
+			assertThrows(IllegalArgumentException.class, () -> WorldPartStream.plan(manifest, nothing, 0)).getMessage());
+		assertThrows(IllegalArgumentException.class,
+			() -> WorldPartStream.plan(manifest, nothing, gladiatorsarius.coworld.common.protocol.SyncPackets.MAX_PART_BYTES + 1));
+		assertEquals(1, WorldPartStream.plan(manifest, nothing,
+			gladiatorsarius.coworld.common.protocol.SyncPackets.MAX_PART_BYTES).size(),
+			"the largest allowed part is allowed");
+	}
+
+	@Test
+	void readingFromThePartsOwnOffsetReturnsItsBytes() throws Exception {
+		byte[] data = "0123456789".getBytes(StandardCharsets.UTF_8);
+		var part = new WorldPartStream.Part(0, 4L, 3);
+		var source = new ByteArrayInputStream(data);
+		assertEquals(4L, source.skip(4L));
+
+		assertArrayEquals("456".getBytes(StandardCharsets.UTF_8), WorldPartStream.readFrom(source, 4L, part));
+	}
+
+	@Test
 	void everyByteOfAnEntryIsPlannedExactlyOnce() throws Exception {
 		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "level.dat", 100L));
 
