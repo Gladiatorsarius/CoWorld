@@ -231,4 +231,77 @@ class WorldTransferClientTest {
 		assertTrue(client.install(levelDirectory));
 		assertEquals(0L, Files.size(levelDirectory.resolve("stats/player.json")));
 	}
+
+	@Test
+	void theClientHandsBackTheManifestAndRevisionItWasBuiltWith() throws Exception {
+		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "level.dat", "level"));
+		var client = new WorldTransferClient(manifest, revision(), temp.resolve("staging"));
+
+		assertEquals(manifest, client.manifest());
+		assertArrayEquals(revision(), client.revisionId());
+	}
+
+	@Test
+	void theAnswerIsRecordedOnTheClientSoTheInstallDoesNotWaitForIt() throws Exception {
+		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
+		WorldManifestEntry pack = entry(WorldRoot.DATAPACKS, "pack.zip", "pack");
+		Path existing = Files.createDirectories(temp.resolve("existing"));
+		Files.write(existing.resolve("level.dat"), content("level"));
+		var client = new WorldTransferClient(manifest(level, pack), revision(), temp.resolve("staging"));
+
+		client.haveList(existing);
+
+		assertTrue(client.isHeld(0), "the entry the answer named is held by this client from now on");
+		assertFalse(client.isHeld(1));
+	}
+
+	@Test
+	void anAnswerThatArrivesAfterPartsStartDoesNotChangeWhatIsHeld() throws Exception {
+		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
+		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"));
+		client.accept(0, 0L, content("le"));
+		assertTrue(client.started());
+
+		client.reuse(new WorldHave(new int[] {0}, new long[] {5L}));
+
+		assertFalse(client.isHeld(0), "the transfer is under way, so the late answer changes nothing");
+	}
+
+	@Test
+	void aTransferThatCannotFitIsRefusedBeforeAnyPartIsTaken() throws Exception {
+		WorldManifestEntry big = new WorldManifestEntry(WorldRoot.WORLD, "big.dat", 1L << 40,
+			MessageDigest.getInstance("SHA-256").digest(content("x")));
+		var client = new WorldTransferClient(manifest(big), revision(), temp.resolve("staging"));
+		client.reuse(new WorldHave(new int[] {0}, new long[] {1L << 39}));
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> client.accept(0, 1L << 39, content("x")));
+
+		assertTrue(failure.getMessage().contains("549755813888"),
+			"the missing half of the entry is what has to fit, not the whole entry: " + failure.getMessage());
+		assertFalse(client.started());
+	}
+
+	@Test
+	void installingATransferThatIsAlreadyInstalledSucceedsQuietly() throws Exception {
+		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
+		Path levelDirectory = temp.resolve("child").resolve("world");
+		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"));
+		client.accept(0, 0L, content("level"));
+
+		assertTrue(client.install(levelDirectory));
+		assertTrue(client.install(levelDirectory), "a second install is the same answer, not a failure");
+		assertEquals("level", Files.readString(levelDirectory.resolve("level.dat")));
+	}
+
+	@Test
+	void aLevelDirectoryThatDoesNotExistYetIsNotAReplacement() throws Exception {
+		WorldManifestEntry level = entry(WorldRoot.WORLD, "level.dat", "level");
+		Path levelDirectory = temp.resolve("child").resolve("world");
+		var client = new WorldTransferClient(manifest(level), revision(), temp.resolve("staging"));
+		client.accept(0, 0L, content("level"));
+
+		assertTrue(client.install(levelDirectory));
+
+		assertFalse(client.replacedLevelDirectory(), "there was nothing there to replace");
+	}
 }
