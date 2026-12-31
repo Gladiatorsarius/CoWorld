@@ -75,6 +75,7 @@ import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
 import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
 import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
+import gladiatorsarius.coworld.server.redstone.capture.PistonMoveDeferral;
 import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
 import gladiatorsarius.coworld.server.deltasync.LevelChunkSlots;
 import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
@@ -354,6 +355,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				borders.topology().setSetChange((dimension, boundary, first, second) -> driver.boundaryChanged(
 					borders.topology(), dimension, boundary, first, second, server.getTickCount()));
 			}
+			// A cross-owner piston move only exists while something is offloaded, so the verdict is only worth asking
+			// then; the book stays empty exactly like the consolidation driver it feeds.
+			PistonMoveDeferral.install(consolidation == null ? null : ownership.ledger());
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
 			offloadLevel = config.offloadLevel();
@@ -496,6 +500,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			PlayerFreeze.server().reclaim(PlayerFreeze.Reason.RECLAIMED);
 			BandChangeTrigger.clear();
 			PistonProposalHold.clear();
+			PistonMoveDeferral.clear();
 			ServerChunkMarks.clear();
 			offloaded = java.util.Set.of();
 			offloadedVersion = -1;
