@@ -7,6 +7,13 @@
 
 # Bugs
 
+## Two install-path game tests failed on a busy runner and passed on an idle one
+
+- **Bug:** The release pipeline refused staging builds on two game tests that are green on most runs. `snapshot_general_install_game_test_a_queued_block_event_reaches_the_destination` failed on staged release run 53006565463 (`dcd8f77e`) with `PublishedLightGate$Busy: native light reconciliation is in progress on tick 322`, while the identical tree was green on main's own push build 53006079027, and `snapshot_real_seed_game_test_the_production_seed_provider_captures_the_finished_tick` failed with "the production seed provider must let the capture finish at a completed tick, got empty on tick 4".
+- **Cause:** Both read one tail as the answer, which is the family #559 fixed three cases of and left these two in. The general install case ran its prologue - queue the row, capture the source chunk - inside its own `END_SERVER_TICK` listener at the first tail it saw, and the source capture is the one read in that case that meets the level's light gate. The real-seed case took one capture attempt at the first end-of-tick and called an empty answer "empty": `ServerChunkCaptures` declines a capture whose light read met the publication gate instead of throwing, so the empty answer was a tail the case could not read, not a capture that found nothing.
+- **Fix:** Both fixtures open their step through `SnapshotTails`, which runs it only at a tail the level's own guards are clear at and asks again at the next one. The block-event case catches a declined source capture and queues its row again on the next attempt, because a row queued for an attempt that declined dispatches with that tick and is gone by the tail the case reads at. The real-seed fixture drives both of its cases to a verdict across tails and names the last decline it saw in its failure message.
+- **Test:** Test-only change; the gametest job is what proves it. Nothing was run locally: this box has no JDK 25, and a game test needs 2-4 GB.
+
 ## Three install game tests failed on a busy runner and passed on an idle one
 
 - **Bug:** Three different install-path game tests went red on three consecutive runs of one head (#556, `a6f46399`, run 52985997839), each on a different test and each green on the runs around it: `snapshot_install_game_test_one_differing_slot` refused with `PENDING_VERIFICATION on tick 322`, `scheduled_tick_order_game_test` failed with `PublishedLightGate$Busy: native light reconciliation is in progress on tick 4`, and `snapshot_partition_adoption_game_test` threw `IllegalStateException: chunk random partition already installed on tick 322`.

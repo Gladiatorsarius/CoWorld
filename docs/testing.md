@@ -62,6 +62,9 @@ Some behavior only exists in a running game: the snapshot adapter resolves nativ
   `SnapshotTails.openEveryTail` instead: that case needs ticks, not a clean capture, and a batch that keeps the level's
   queue busy can leave only a handful of quiet tails in a whole verdict window. Such a case measures elapsed time on
   the level's clock, `level.getGameTime()`, never on the number of tails its own step saw.
+  A case whose prologue has to land in the same tail as its capture re-runs that prologue on every attempt
+  instead of queueing once and retrying the read: a queued block event dispatches with the next tick, so a row queued
+  for an attempt that declined is gone by the tail the case reads at.
 - The chain a snapshot case drives is `support/SnapshotChainFixtures`: the ownership answer, the player answer, the
   hold it takes on the chunks it captures, the chunk sets it asks for, and the chain built over them. A case adds only
   the shape it hands the chain and the assertions it reads off what comes out. The one exception is the delivery case,
