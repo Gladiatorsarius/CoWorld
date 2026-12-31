@@ -690,9 +690,14 @@ class BlockSectionFormatTest {
 		}
 	}
 
+	/**
+	 * The pair table is memoized once per palette size per JVM, so only the test that builds a size
+	 * first executes the code that builds it. These sizes are load-bearing: no other test may use 11,
+	 * 23 or 47, or the build-path mutants this test kills silently become survivors again.
+	 */
 	@Test
 	void everyPairOfIndicesAtEveryWidthIsJudgedAgainstThePalette() {
-		for (int size : new int[] {2, 3, 5, 9, 17, 32}) {
+		for (int size : new int[] {11, 23, 47}) {
 			int bits = BlockSectionFormat.bits(size);
 			int mask = (1 << bits) - 1;
 			int[] base = new int[BlockSectionFormat.CELLS];
