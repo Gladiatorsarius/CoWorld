@@ -480,6 +480,11 @@ class GoalCoverageTest {
 		assertThrows(NullPointerException.class, ocelot::canContinueToUse);
 	}
 
+	/**
+	 * The restore side of the rule, on the state an older snapshot holds: the capture writes the flag the restore
+	 * produces, so a snapshot that says such a goal is running and locks its flag reaches the restore only when another
+	 * build wrote it. The restore has to drop both - the goal comes back stopped and takes no flag back.
+	 */
 	@Test
 	void restoresReferenceDependentGoalStoppedAndUnlocked() throws AdapterAccessor.Mismatch {
 		GoalCoverage.verifySelectors();
@@ -488,13 +493,22 @@ class GoalCoverageTest {
 		WrappedGoal wrapped = before.getAvailableGoals().iterator().next();
 		AdapterAccessor.field(GoalCoverage.SITE, WrappedGoal.class, "isRunning", boolean.class).set(wrapped, true);
 		var state = GoalCoverage.captureSelector(before);
+		var entry = state.getList("goals").orElseThrow().getCompound(0).orElseThrow();
+		entry.putBoolean("running", true);
+		var lock = new CompoundTag();
+		lock.putString("goal_class", entry.getString("goal_class").orElseThrow());
+		lock.putInt("priority", entry.getIntOr("priority", -1));
+		lock.putInt("goal_index", 0);
+		state.getCompound("locked_flags").orElseThrow().put("MOVE", lock);
 		GoalSelector after = new GoalSelector();
 		after.addGoal(2, new OcelotAttackGoal(null));
 
 		GoalCoverage.restoreSelector(after, state);
 
 		assertFalse(after.getAvailableGoals().iterator().next().isRunning());
-		assertEquals(0, GoalCoverage.captureSelector(after).getCompound("locked_flags").orElseThrow().size());
+		// Read the selector's own lock map, not the capture: a capture drops the lock of a stopped goal either way.
+		assertEquals(0, ((java.util.Map<?, ?>) AdapterAccessor.field(GoalCoverage.SITE, GoalSelector.class,
+			"lockedFlags", java.util.Map.class).get(after)).size());
 	}
 
 	/**
