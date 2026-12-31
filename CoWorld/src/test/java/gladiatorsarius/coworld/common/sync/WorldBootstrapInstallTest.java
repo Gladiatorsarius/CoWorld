@@ -10,6 +10,8 @@ import java.nio.file.Path;
 import java.util.UUID;
 import java.util.stream.Stream;
 
+import gladiatorsarius.coworld.common.protocol.SyncPackets;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -209,6 +211,64 @@ class WorldBootstrapInstallTest {
 				new WorldManifestEntry(WorldRoot.WORLD, "level.dat", 0, new byte[32])));
 			assertThrows(NullPointerException.class,
 				() -> WorldBootstrapInstall.destination(temp, null));
+		}
+	}
+
+	/** Only the entries that did not travel are written, and the held one has to be there at its recorded length. */
+	@Test
+	void completesALevelDirectoryFromTheEntriesThatDidNotTravel() throws Exception {
+		Path level = Files.createDirectories(temp.resolve("child").resolve("world-test"));
+		Path staged = staged();
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldManifest manifest = staging.manifest();
+			WorldManifestEntry held = manifest.entries().get(0);
+			Path heldFile = WorldBootstrapInstall.destination(level, held);
+			Files.createDirectories(heldFile.getParent());
+			Files.copy(WorldBootstrapInstall.destination(staged, held), heldFile);
+
+			var installed = WorldBootstrapInstall.complete(manifest, staged, level, new int[]{0});
+
+			assertEquals(manifest.entryCount() - 1, installed.entries());
+			assertEquals("level", Files.readString(level.resolve("level.dat")));
+		}
+	}
+
+	/** A held entry that is gone, or is no longer the length the manifest records, is a revision change. */
+	@Test
+	void refusesAHeldEntryThatIsGoneOrNoLongerItsRecordedLength() throws Exception {
+		Path level = Files.createDirectories(temp.resolve("child").resolve("world-test"));
+		Path staged = staged();
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldManifest manifest = staging.manifest();
+			WorldManifestEntry held = manifest.entries().get(0);
+
+			SyncFailure gone = assertThrows(SyncFailure.class,
+				() -> WorldBootstrapInstall.complete(manifest, staged, level, new int[]{0}));
+			assertEquals(SyncPackets.REJECT_REVISION_CHANGED, gone.reason());
+
+			Path heldFile = WorldBootstrapInstall.destination(level, held);
+			Files.createDirectories(heldFile.getParent());
+			Files.writeString(heldFile, "x");
+			SyncFailure shortened = assertThrows(SyncFailure.class,
+				() -> WorldBootstrapInstall.complete(manifest, staged, level, new int[]{0}));
+			assertEquals(SyncPackets.REJECT_REVISION_CHANGED, shortened.reason());
+		}
+	}
+
+	/** Held indices arrive in one ascending run, and one that is out of order or out of range is refused. */
+	@Test
+	void refusesHeldIndicesThatAreOutOfOrderOrOutOfRange() throws Exception {
+		Path level = Files.createDirectories(temp.resolve("child").resolve("world-test"));
+		Path staged = staged();
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldManifest manifest = staging.manifest();
+
+			assertThrows(SyncFailure.class,
+				() -> WorldBootstrapInstall.complete(manifest, staged, level, new int[]{1, 0}));
+			assertThrows(SyncFailure.class,
+				() -> WorldBootstrapInstall.complete(manifest, staged, level, new int[]{-1}));
+			assertThrows(SyncFailure.class,
+				() -> WorldBootstrapInstall.complete(manifest, staged, level, new int[]{manifest.entryCount()}));
 		}
 	}
 }
