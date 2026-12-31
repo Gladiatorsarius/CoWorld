@@ -374,4 +374,60 @@ class CanonicalWriterTest {
 		calls.forEach((name, call) ->
 			assertThrows(IllegalStateException.class, () -> call.accept(new CanonicalWriter()), name));
 	}
+
+	/** One writer writes one root compound, however far the first one got. */
+	@Test
+	void refusesASecondRootCompound() {
+		var writer = new CanonicalWriter().rootCompound().putInt("a", 1).end();
+
+		assertThrows(IllegalStateException.class, writer::rootCompound);
+	}
+
+	/** Nesting deeper than the writer's first stack is still a compound, so the stack has to grow. */
+	@Test
+	void writesTwelveNestedCompounds() {
+		var writer = new CanonicalWriter().rootCompound();
+		for (int i = 0; i < 12; i++) {
+			writer.beginCompound("a" + i);
+		}
+		writer.putInt("leaf", 1);
+		for (int i = 0; i < 13; i++) {
+			writer.end();
+		}
+
+		assertTrue(writer.toByteArray().length > 0);
+	}
+
+	/** A capture writes whole arrays, which are larger than the writer's first buffer. */
+	@Test
+	void writesAByteArrayLargerThanTheFirstBuffers() {
+		var value = new byte[20_000];
+		new java.util.Random(5L).nextBytes(value);
+
+		var writer = new CanonicalWriter().rootCompound().putByteArray("a", value).end();
+
+		assertArrayEquals(value, lastBytes(writer.toByteArray(), value.length));
+	}
+
+	private static byte[] lastBytes(byte[] encoded, int count) {
+		return java.util.Arrays.copyOfRange(encoded, encoded.length - count, encoded.length);
+	}
+
+	/**
+	 * Keys that share their first eight bytes are told apart by the bytes after them, so the order does not depend on
+	 * the order the members were written in.
+	 */
+	@Test
+	void sortsKeysThatShareTheirFirstEightBytesByTheRest() {
+		var writtenBackwards = new CanonicalWriter().rootCompound()
+			.putInt("aaaaaaaaZ", 1)
+			.putInt("aaaaaaaaA", 2)
+			.end();
+		var writtenForwards = new CanonicalWriter().rootCompound()
+			.putInt("aaaaaaaaA", 2)
+			.putInt("aaaaaaaaZ", 1)
+			.end();
+
+		assertArrayEquals(writtenForwards.toByteArray(), writtenBackwards.toByteArray());
+	}
 }
