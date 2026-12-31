@@ -64,7 +64,7 @@ public final class BlockEventCapture {
 		ensureLiveVerified();
 		requireEmptyReschedule((List<BlockEventData>) blockEventsToReschedule.get(server));
 		write((Set<BlockEventData>) blockEvents.get(server), chunk.x(), chunk.z(),
-			event -> blockId(event.block()), writer);
+			event -> blockIdLive(event.block()), writer);
 	}
 
 	/**
@@ -211,7 +211,7 @@ public final class BlockEventCapture {
 		return (pos.getX() >> 4) == chunkX && (pos.getZ() >> 4) == chunkZ;
 	}
 
-	private static String blockId(Block block) {
+	private static String blockIdLive(Block block) {
 		return BuiltInRegistries.BLOCK.getResourceKey(block)
 			.map(ResourceKey::identifier).map(Object::toString).orElse(null);
 	}

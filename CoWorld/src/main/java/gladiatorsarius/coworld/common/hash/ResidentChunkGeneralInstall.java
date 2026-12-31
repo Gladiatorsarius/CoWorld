@@ -251,7 +251,7 @@ public final class ResidentChunkGeneralInstall {
 			if (!matchesAsInstalled(wanted, settled, ExtraCapture.currentSubTickCount(level), limits)) {
 				CoWorldLog.info("[install] recapture differs chunk={} fields={} sub_tick expected={} captured={}",
 					position.x() + "," + position.z(),
-					differingFields(settled, withEntities(withSubTickCount(wanted,
+					differingFields(settled, withEntitiesLive(withSubTickCount(wanted,
 						ExtraCapture.currentSubTickCount(level), limits), settled, limits), DEFERRED_LIGHT, limits),
 					ExtraCapture.currentSubTickCount(level), subTickCountOf(settled, limits));
 				return Outcome.REFUSED_VERIFICATION;
@@ -457,7 +457,7 @@ public final class ResidentChunkGeneralInstall {
 	private static byte[] expectedAsInstalled(ServerLevel level, byte[] after, byte[] wanted,
 			CanonicalReader.Limits limits) {
 		Objects.requireNonNull(level, "level");
-		return withEntities(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after, limits);
+		return withEntitiesLive(withSubTickCount(wanted, ExtraCapture.currentSubTickCount(level), limits), after, limits);
 	}
 
 	/** The snapshot's bytes with the level's sub-tick counter set to what the destination now holds. */
@@ -472,7 +472,7 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/** The snapshot's bytes with the recapture's own entity rows in place, which the install tick compared. */
-	private static byte[] withEntities(byte[] expected, byte[] recaptured, CanonicalReader.Limits limits) {
+	private static byte[] withEntitiesLive(byte[] expected, byte[] recaptured, CanonicalReader.Limits limits) {
 		var root = CanonicalReader.decodeRoot(expected, limits);
 		var live = CanonicalReader.decodeRoot(recaptured, limits).getList("entities").orElseThrow();
 		if (live.equals(root.getList("entities").orElseThrow())) return expected;
@@ -483,7 +483,7 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/** The identities in one entity row list, for a count refusal that has to say which entities are in play. */
-	private static List<String> entityIds(ListTag rows) {
+	private static List<String> entityIdsLive(ListTag rows) {
 		var ids = new ArrayList<String>();
 		for (int index = 0; index < rows.size(); index++) {
 			rows.getCompound(index).ifPresent(row -> ids.add(String.valueOf(row.get("uuid"))));
@@ -497,7 +497,7 @@ public final class ResidentChunkGeneralInstall {
 			// A count refusal that does not say which entities are in play cannot be told apart from the snapshot's own
 			// row arriving twice, so both sides are named.
 			return "count expected=" + expected.size() + " captured=" + captured.size()
-				+ " expected_ids=" + entityIds(expected) + " captured_ids=" + entityIds(captured);
+				+ " expected_ids=" + entityIdsLive(expected) + " captured_ids=" + entityIdsLive(captured);
 		}
 		for (int index = 0; index < expected.size(); index++) {
 			var want = expected.getCompound(index).orElse(null);

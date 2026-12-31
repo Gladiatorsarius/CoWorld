@@ -35,7 +35,7 @@ public final class ResidentChunkMetadataRestore {
 		if (SnapshotAdapter.load().isEmpty()) throw new IllegalStateException("snapshot adapter unavailable");
 		var staged = ChunkHeightmapRestore.stage(snapshot.heightmaps(), target);
 		ChunkTerrainRestore.requireFullHeightmaps(staged);
-		var live = currentHeightmaps(target);
+		var live = currentHeightmapsLive(target);
 		var types = EnumSet.noneOf(Heightmap.Types.class);
 		for (var layer : staged) types.add(layer.type());
 		requireSameInventory(types, live.keySet());
@@ -80,7 +80,7 @@ public final class ResidentChunkMetadataRestore {
 		}
 	}
 
-	private static Map<Heightmap.Types, Heightmap> currentHeightmaps(LevelChunk target) {
+	private static Map<Heightmap.Types, Heightmap> currentHeightmapsLive(LevelChunk target) {
 		var maps = new EnumMap<Heightmap.Types, Heightmap>(Heightmap.Types.class);
 		for (var entry : target.getHeightmaps()) maps.put(entry.getKey(), entry.getValue());
 		return maps;
