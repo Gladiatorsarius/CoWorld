@@ -1996,12 +1996,25 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * last, so a later handover message from this connection finds no session instead of a dead one.
 	 */
 	private static void receiveChildFailure(ServerPlayer player, CoWorldPackets.SubServerFailed failure) {
+		childFailed(player, failure.reason());
+	}
+
+	/**
+	 * The report path itself, without the packet: a child's sub-server-only failure, attributed to the session bound to
+	 * this player's connection and never to an id the message names, answered by reclaiming that session's chunks at
+	 * once instead of waiting out the heartbeat timeout. The packet receiver is the only production caller; a game test
+	 * drives it directly because the alternative - a real child that fails on purpose - would have to crash a whole
+	 * Minecraft process inside the test run.
+	 *
+	 * @return what the reclaim took back and what a live attempt still fenced, or null when there is nothing to reclaim
+	 */
+	public static OwnershipLedger.Reclaimed childFailed(ServerPlayer player, int reason) {
 		var owned = ownershipSessions;
 		var ledger = ownership;
 		var server = player.level().getServer();
-		if (owned == null || ledger == null || server == null) return;
+		if (owned == null || ledger == null || server == null) return null;
 		var session = owned.session(player.getUUID());
-		if (session == null) return;
+		if (session == null) return null;
 		var gone = new OwnershipLedger.SubServer(session);
 		var reclaimed = reclaimFailed(gone, server.getTickCount());
 		if (!reclaimed.kept().isEmpty()) reclaimRetries.retry(reclaimed);
@@ -2017,9 +2030,23 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (transfers != null) transfers.forget(session);
 		long until = childFailures.recordFailure(session, server.getTickCount());
 		CoWorldLog.debug("[disconnect] child failed session={} reason={} reclaimed={} kept={}",
-			session, failure.reason(), reclaimed.reclaimed().size(), reclaimed.kept().size());
+			session, reason, reclaimed.reclaimed().size(), reclaimed.kept().size());
 		CoWorldLog.debug("[disconnect] offers held back session={} failures={} until={}", session,
 			childFailures.failures(session), until);
+		return reclaimed;
+	}
+
+	/**
+	 * The spine the running server owns chunks through, and the session bindings beside it: a game test drives a real
+	 * commit through them so the report has something to reclaim.
+	 */
+	public static OwnershipSpine ownershipSpineForTest() {
+		return ownership;
+	}
+
+	/** The running server's session bindings, for the same reason. */
+	public static OwnershipSessions sessionBindingsForTest() {
+		return ownershipSessions;
 	}
 
 	/**
