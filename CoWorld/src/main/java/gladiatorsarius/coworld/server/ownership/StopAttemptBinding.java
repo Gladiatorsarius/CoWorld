@@ -15,7 +15,7 @@ import java.util.Optional;
  * ID, a negative generation or a negative epoch is refused.
  *
  * <p>This class only translates the offer. Retain this binding and register its attempt object to
- * use it with a fence-issued receipt in {@link ObservedStopProjection}.
+ * use it with a fence-issued receipt.
  */
 public final class StopAttemptBinding {
 	private final OwnershipLedger.Offer offer;

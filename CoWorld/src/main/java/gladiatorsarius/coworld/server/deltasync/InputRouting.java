@@ -22,7 +22,7 @@ import java.util.UUID;
  * owner generation; the same action retried keeps its ID and sequence; and the owner's acknowledgement is what the
  * real server holds it to. {@link InputSequencer} holds that history per target, and this class keeps one sequencer
  * per chunk, turns a submitted action into the {@link InputPackets.Delivery} to forward, and turns the returned
- * {@link InputPackets.Watermark} back into the acknowledged floor {@link BaselineInputFloors} projects from.
+ * {@link InputPackets.Watermark} back into the acknowledged floor.
  *
  * <p>Forwarding is scoped: an action for a chunk this class has no route to, or for an owner session and generation
  * that is not the one that target is routed to, is not forwarded at all rather than sent to an owner that would
@@ -179,8 +179,8 @@ public final class InputRouting {
 	}
 
 	/**
-	 * The acknowledged floor per target, which is the map {@link BaselineInputFloors#project} takes as its
-	 * authoritative watermarks. A target with nothing acknowledged yet reports a floor of zero, which is a real floor.
+	 * The acknowledged floor per target. A target with nothing acknowledged yet reports a floor of zero, which is a
+	 * real floor.
 	 */
 	public Map<ChunkHashComparer.ChunkKey, InputWatermark<ChunkHashComparer.ChunkKey>> floors() {
 		var floors = new HashMap<ChunkHashComparer.ChunkKey, InputWatermark<ChunkHashComparer.ChunkKey>>();
