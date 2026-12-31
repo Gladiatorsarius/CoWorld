@@ -158,6 +158,7 @@ public final class ServerCycleLanes {
 		return lane == null ? Optional.empty() : lane.installedScope();
 	}
 
+	/**
 	 * Age every lane's liveness timer and answer the sessions that reclaimed their chunks, so the caller can close
 	 * the session itself: the ledger has taken the chunks back, but the player is still bound to an owner that owns
 	 * nothing and the client has no lane left to publish a cycle into.
