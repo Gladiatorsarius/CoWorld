@@ -165,7 +165,7 @@ class SubServerSnapshotInstallTest {
 		assertFalse(SubServerSnapshotInstall.differsOnlyInBlocks(before, wanted));
 		var sameEntities = new CompoundTag();
 		sameEntities.put("blocks", blocks);
-		sameEntities.putString("entities", "the destination's");
+		sameEntities.putString("entities", "the snapshot's");
 		sameEntities.putString("extra", "the destination's");
 		assertTrue(SubServerSnapshotInstall.differsOnlyInBlocks(sameEntities, wanted));
 		sameEntities.putString("only_here", "the destination's");
