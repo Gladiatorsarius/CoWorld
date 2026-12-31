@@ -249,7 +249,9 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 			// The two want opposite fixes, and nothing else in the log tells them apart.
 			Path worldSave = server.getWorldPath(LevelResource.ROOT);
 			String recordsBefore = IdentityStore.describe(worldSave);
-			identity = new IdentityStore(server.getServerDirectory(), worldSave).loadOrCreate();
+			// One identity per process and save: the manifest a client is given is built from this same one, so the
+			// world it is handed cannot be refused as another world when it rejoins.
+			identity = IdentityStore.shared(server.getServerDirectory(), worldSave);
 			CoWorldLog.debug("[sync] identity records save={} before={} after={}", worldSave, recordsBefore,
 				IdentityStore.describe(worldSave));
 			roots = selectedRoots(server);

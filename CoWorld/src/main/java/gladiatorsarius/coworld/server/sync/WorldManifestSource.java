@@ -48,8 +48,9 @@ public final class WorldManifestSource {
 		// server started with a relative level name - and a world root selection is only meaningful absolute, because
 		// every path in the manifest is resolved against it.
 		Path save = server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
-		SyncIdentity identity = new IdentityStore(server.getServerDirectory().toAbsolutePath().normalize(), save)
-			.loadOrCreate();
+		// The same identity the admission uses, not one read again here: a manifest that minted its own made the world
+		// it handed a client look like another world to the admission that admitted it.
+		SyncIdentity identity = IdentityStore.shared(server.getServerDirectory().toAbsolutePath().normalize(), save);
 		WorldManifest captured = new ManifestBuilder().buildWorld(WorldRoots.forSave(save));
 		return new Captured(captured, WorldManifestWire.forSession(captured, sessionId, identity.serverId(),
 			identity.worldId(), generation(save)));

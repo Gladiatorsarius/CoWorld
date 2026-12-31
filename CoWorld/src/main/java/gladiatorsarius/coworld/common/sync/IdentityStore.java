@@ -10,6 +10,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -39,6 +40,73 @@ public final class IdentityStore {
 		UUID serverId = loadOrCreate(installDir, INSTALL_FILE);
 		UUID worldId = loadOrCreate(worldDir, WORLD_FILE);
 		return new SyncIdentity(serverId, worldId);
+	}
+
+	/** One identity per process and per save, so a second reader cannot identify the same world again. */
+	private static final ConcurrentHashMap<String, SyncIdentity> SHARED = new ConcurrentHashMap<>();
+
+	/**
+	 * The identity this process uses for one installation and one world save.
+	 *
+	 * <p>More than one place reads the identity: the admission that owns a session's sync, and the manifest built for a
+	 * client that joins. Each of those reads used to load or create its own, and a world directory that is created or
+	 * recreated while the server runs then holds two identities in one process: the manifest carried the one minted
+	 * before the directory was recreated and the admission the one minted after it, so the client was told the world it
+	 * had just been given was another world's and replaced everything it held (run 52887795903: the manifest named
+	 * 019a16bc, the admission 7baf65d8, for one save). The identity is minted once per process and per save, and every
+	 * reader in that process is given that one.
+	 *
+	 * <p>The record is written back when the process already knows the identity and the file is gone, so a directory
+	 * that lost its record while the server was running still leaves the identity behind for the next process instead of
+	 * making the world look new on every restart.
+	 */
+	public static SyncIdentity shared(Path installDir, Path worldDir) throws IOException, SyncFailure {
+		Objects.requireNonNull(installDir, "install directory");
+		Objects.requireNonNull(worldDir, "world directory");
+		String key = installDir.toAbsolutePath().normalize() + "\u0000" + worldDir.toAbsolutePath().normalize();
+		SyncIdentity known = SHARED.get(key);
+		if (known != null) {
+			keep(installDir, worldDir, known);
+			return known;
+		}
+		Object lock = LOCKS.computeIfAbsent("shared:" + key, ignored -> new Object());
+		synchronized (lock) {
+			known = SHARED.get(key);
+			if (known == null) {
+				known = new IdentityStore(installDir, worldDir).loadOrCreate();
+				SHARED.put(key, known);
+			}
+			keep(installDir, worldDir, known);
+			return known;
+		}
+	}
+
+	/**
+	 * Write a record this process already holds an identity for when its file is gone.
+	 *
+	 * <p>Only an absent file is written, and only with an identity this process minted or read here: a record that is
+	 * there is never overwritten, so a world that was deliberately given another identity is not pulled back.
+	 */
+	private static void keep(Path installDir, Path worldDir, SyncIdentity identity) {
+		keepOne(installDir, INSTALL_FILE, identity.serverId());
+		keepOne(worldDir, WORLD_FILE, identity.worldId());
+	}
+
+	private static void keepOne(Path dir, String name, UUID identity) {
+		Path target = dir.resolve(name);
+		try {
+			Files.createDirectories(dir);
+			if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+				writeDurably(target, identity.toString());
+			}
+			Path marker = dir.resolve(INITIALIZED_PREFIX + name);
+			if (!Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) {
+				writeDurably(marker, identity.toString());
+			}
+		} catch (IOException unwritable) {
+			// A record that cannot be written leaves the identity in this process only, which is what it already had:
+			// the next reader here still gets the same identity, and the next process re-reads the file.
+		}
 	}
 
 	public Path installRecord() {
