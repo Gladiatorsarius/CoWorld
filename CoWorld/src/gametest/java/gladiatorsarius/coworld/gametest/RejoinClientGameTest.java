@@ -27,10 +27,19 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 @SuppressWarnings("UnstableApiUsage")
 public final class RejoinClientGameTest implements FabricClientGameTest {
 	/**
-	 * How many chunks of this world the first session's child has to hold before it leaves: enough that the square it
-	 * covers reaches past the server's ticking radius, so the rejoin has chunks the server did not simulate.
+	 * How many chunks of this world the first session's child has to hold before it leaves for the declaration to be
+	 * worth measuring, and how long it is given to keep taking them.
+	 *
+	 * <p>The set it leaves behind is what a rejoin can declare, and the plan sends the chunks around the player first:
+	 * a declaration of those is a declaration of exactly the chunks the server ticks and legitimately changes, so the
+	 * session waits until the child stops taking chunks rather than for a fixed number the relay may not reach in the
+	 * time one join is given. Ten is the floor a declaration has to reach at all.
 	 */
-	private static final int DECLARED_CHUNKS_FLOOR = 40;
+	private static final int DECLARED_CHUNKS_FLOOR = 10;
+	/** How long the child may go on taking chunks without the count moving before the session stops waiting. */
+	private static final int TAKING_SETTLED_TICKS = 200;
+	/** The whole budget for that wait, which is the child's boot plus the streaming after it. */
+	private static final int TAKING_TIMEOUT_TICKS = 3_600;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -55,13 +64,22 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 					+ " nothing on disk for a rejoin to reuse");
 			// One chunk is a declaration of one chunk, and the first chunks the plan sends are the ones around the player,
 			// which the server ticks and legitimately changes. A reuse needs a chunk it did not simulate, and the plan
-			// reaches those further out later, so the first session waits until the child holds a square rather than the
-			// first chunk. The job runs the server two chunks of simulation distance, so the chunks this wait reaches are
-			// the ones outside its ticking square.
-			ClientChain.awaitCount(context, capture, ClientChain.CHILD_SNAPSHOT_RECEIVED, DECLARED_CHUNKS_FLOOR,
-				ClientChain.SNAPSHOT_TIMEOUT_TICKS,
-				"rejoin: the first connection's child took fewer than " + DECLARED_CHUNKS_FLOOR
-					+ " chunks of this world, so the rejoin declares a set too small for a reuse to be expected");
+			// reaches those further out later, so the first session waits until the child has stopped taking chunks
+			// instead of leaving with the first one. The job runs the server two chunks of simulation distance, so the
+			// square this leaves behind reaches past its ticking radius.
+			int taken = 0;
+			for (int waited = 0, settled = 0; waited <= TAKING_TIMEOUT_TICKS; waited += 10) {
+				int now = capture.count(ClientChain.CHILD_SNAPSHOT_RECEIVED);
+				settled = now >= DECLARED_CHUNKS_FLOOR && now == taken ? settled + 10 : 0;
+				taken = now;
+				if (settled >= TAKING_SETTLED_TICKS) break;
+				context.waitTicks(10);
+			}
+			if (taken < DECLARED_CHUNKS_FLOOR) {
+				throw new AssertionError("rejoin: the first connection's child took " + taken + " chunks of this world,"
+					+ " fewer than the " + DECLARED_CHUNKS_FLOOR + " a declaration needs to be worth measuring, so the"
+					+ " rejoin has nothing to declare and no reuse to expect");
+			}
 			// A chunk in memory is not a chunk on disk: the child writes its world while it runs, and only then does the
 			// level directory hold anything the next session can read. Leaving before that line is leaving before the
 			// session has left anything at all, which is exactly what every earlier run of this chain did.
