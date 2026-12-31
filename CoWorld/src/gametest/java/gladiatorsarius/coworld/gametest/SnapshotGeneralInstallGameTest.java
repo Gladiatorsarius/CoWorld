@@ -301,7 +301,7 @@ public final class SnapshotGeneralInstallGameTest {
 			try {
 				var seen = collected;
 				var pending = waiting;
-				if (phase.getAndSet(1) == 1) {
+				if (phase.get() == 1) {
 					// A later tail: settle every case whose install has published its light, and leave the rest pending
 					// for the next tail. Settling on one fixed tail made the test pass or fail on how busy the runner was.
 					var settled = new ArrayList<String>();
@@ -342,11 +342,23 @@ public final class SnapshotGeneralInstallGameTest {
 						new Case("verification", new ChunkPos(base.x() + 6, base.z() + 4), false, root -> { },
 							elsewhere));
 					for (var one : cases) {
-						var refusal = installWith(level, one.position(), one.withEntity(), one.damage(),
-							one.wantedOverride());
+						Refusal refusal;
+						try {
+							refusal = installWith(level, one.position(), one.withEntity(), one.damage(),
+								one.wantedOverride());
+						} catch (PublishedLightGate.Busy busy) {
+							// A case captures the chunk it is about to install into, and that capture reads this column's
+							// published light, so it can meet the publication gate exactly as the prologue's capture can.
+							// That is the same one-shot refusal the rest of this case retries at a later tail; the whole
+							// prologue is retried because a case's fixture writes its chunk before the install reads it.
+							return;
+						}
 						seen.put(one.label(), refusal.outcome());
 						if (refusal.settle() != null) pending.put(one.label(), refusal.settle());
 					}
+					// Only a prologue that reached the end has every case in `seen`: a tail that returned above has to
+					// run it again rather than settle a half-filled map.
+					phase.set(1);
 				}
 				var line = new StringBuilder();
 				for (var entry : seen.entrySet()) {
