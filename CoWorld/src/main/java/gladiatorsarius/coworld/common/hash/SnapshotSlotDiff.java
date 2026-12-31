@@ -17,7 +17,8 @@ import java.util.Optional;
  * <p>This exists because the resident snapshot install accepts one differing block slot and needs that slot as an
  * argument, and the destination is the only side that knows its own state. Two sections are compared by the canonical
  * key of the state each cell holds, so a palette in a different order cannot hide a difference and a difference in a
- * property is not mistaken for the same block.
+ * property is not mistaken for the same block, and the keys are built once per palette entry rather than once per cell
+ * ({@link BlockSectionFormat#differingCells}).
  *
  * <p>It answers only what it can: the differing slots, up to a small bound. Anything else about the two roots -
  * entities, block entities, scheduled ticks, light - is the install's own comparison, which refuses when more than
@@ -90,27 +91,10 @@ public final class SnapshotSlotDiff {
 
 	private static void compareCells(ChunkPos chunk, int sectionY, BlockSectionFormat.Section left,
 			BlockSectionFormat.Section right, List<Difference> out) {
-		List<String> leftKeys = keys(left);
-		List<String> rightKeys = keys(right);
-		int[] leftCells = cells(left);
-		int[] rightCells = cells(right);
-		for (int cell = 0; cell < BlockSectionFormat.CELLS && out.size() < REPORTED_LIMIT; cell++) {
-			if (leftKeys.get(leftCells[cell]).equals(rightKeys.get(rightCells[cell]))) continue;
+		BlockSectionFormat.differingCells(left, right, cell -> {
 			out.add(new Difference(new BlockPos(chunk.getMinBlockX() + (cell & 15), sectionY + (cell >>> 8),
 				chunk.getMinBlockZ() + ((cell >>> 4) & 15))));
-		}
-	}
-
-	private static List<String> keys(BlockSectionFormat.Section section) {
-		if (section == null) return List.of(BlockSectionFormat.AIR);
-		var keys = new ArrayList<String>(section.palette().size());
-		for (BlockSectionFormat.PaletteEntry entry : section.palette()) {
-			keys.add(BlockSectionFormat.key(entry.state(), entry.properties()));
-		}
-		return keys;
-	}
-
-	private static int[] cells(BlockSectionFormat.Section section) {
-		return section == null ? new int[BlockSectionFormat.CELLS] : section.cells();
+			return out.size() < REPORTED_LIMIT;
+		});
 	}
 }
