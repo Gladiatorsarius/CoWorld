@@ -162,34 +162,54 @@ class ResidentChunkGeneralInstallTest {
 		Set<String> described = new HashSet<>();
 
 		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.FIRST,
-			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false));
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false, true));
 	}
 
 	@Test
 	void aRepeatAtNormalLevelWritesNothing() {
 		Set<String> described = new HashSet<>();
-		ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false);
+		ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false, true);
 
 		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.NONE,
-			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false));
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false, true));
 	}
 
 	@Test
 	void aRepeatAtDebugLevelWritesTheDebugLine() {
 		Set<String> described = new HashSet<>();
-		ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false);
+		ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false, true);
 
 		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.REPEAT,
-			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", true));
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", true, true));
 	}
 
 	@Test
 	void anotherChunkIsAFirstDescriptionOfItsOwn() {
 		Set<String> described = new HashSet<>();
-		ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false);
+		ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false, true);
 
 		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.FIRST,
-			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:the_nether|0,0", false));
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:the_nether|0,0", false, true));
+	}
+
+	@Test
+	void aRefusedRowDoesNotSpendTheChunksFirstLine() {
+		Set<String> described = new HashSet<>();
+
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.NONE,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false, false),
+			"a dropped or refused row already has its own normal-level line");
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.FIRST,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", false, true),
+			"the later tail that finds it queued is the one a normal-level log needs");
+	}
+
+	@Test
+	void aRefusedRowAtDebugLevelStillWritesTheAccount() {
+		Set<String> described = new HashSet<>();
+
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.REPEAT,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "minecraft:overworld|0,0", true, false));
 	}
 
 	@Test

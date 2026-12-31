@@ -292,7 +292,7 @@ public final class ResidentChunkGeneralInstall {
 		if (publication == ResidentChunkLightBoundary.Publication.QUEUED) {
 			// The engine has not published the light this install queued yet. That is a wait, not a verdict - unless
 			// the engine has nothing it could publish, which the first read of this chunk says in one line.
-			describeQueuedLight(level, position, lightLayers);
+			describeQueuedLight(level, position, lightLayers, true);
 			return Outcome.PENDING_VERIFICATION;
 		}
 		if (publication == ResidentChunkLightBoundary.Publication.BYTES_DIFFER) {
@@ -300,8 +300,10 @@ public final class ResidentChunkGeneralInstall {
 		}
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
 			// The engine neither queued nor published a layer the snapshot carries: it was dropped rather than
-			// published, and no later tail publishes it.
-			describeQueuedLight(level, position, lightLayers);
+			// published, and no later tail publishes it. The account is worth a debug line here, but it must not spend
+			// the chunk's one normal-level line: a chunk can be refused and then found genuinely queued on a later
+			// tail, and that later tail is the one a normal-level log needs to carry.
+			describeQueuedLight(level, position, lightLayers, false);
 			forgetColumn(level, position);
 			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
 				publication);
@@ -696,9 +698,10 @@ public final class ResidentChunkGeneralInstall {
 	 * two apart.
 	 */
 	private static void describeQueuedLight(ServerLevel level, ChunkPos position,
-			List<ChunkLightRestore.Layer> layers) {
+			List<ChunkLightRestore.Layer> layers, boolean queued) {
 		var line = queuedLightLine(queuedLightDescribed,
-			level.dimension().identifier() + "|" + position.x() + "," + position.z(), CoWorldLog.isDebugEnabled());
+			level.dimension().identifier() + "|" + position.x() + "," + position.z(), CoWorldLog.isDebugEnabled(),
+			queued);
 		if (line == QueuedLightLine.NONE) return;
 		String chunk = position.x() + "," + position.z();
 		String account;
@@ -742,9 +745,14 @@ public final class ResidentChunkGeneralInstall {
 	 * because a destination that never publishes it would otherwise say nothing at all: run 53043409502 deferred 1448
 	 * tails at normal level and the only account of it sat behind the debug guard. Repeats stay at debug so a stuck
 	 * chunk cannot flood a normal-level log.
+	 *
+	 * <p>Only a genuinely queued tail may spend the first line. The same account is asked for on the branch where the
+	 * engine neither queued nor published the layer, and that branch already writes its own normal-level refusal: a
+	 * chunk refused there keeps its first line for the later tail that finds it queued, which is the case this line
+	 * exists to explain.
 	 */
-	static QueuedLightLine queuedLightLine(Set<String> described, String key, boolean debug) {
-		if (described.add(key)) {
+	static QueuedLightLine queuedLightLine(Set<String> described, String key, boolean debug, boolean queued) {
+		if (queued && described.add(key)) {
 			if (described.size() > QUEUED_LIGHT_DESCRIBED_MAX) described.clear();
 			return QueuedLightLine.FIRST;
 		}
