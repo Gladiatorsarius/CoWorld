@@ -86,13 +86,19 @@ public final class RelayedCycleApplier {
 		return new Applied(records, dropped);
 	}
 
-	/** The version the cycle's frontier gives this chunk, or -1 when the cycle does not advertise it. */
+	/**
+	 * The version the cycle's frontier gives this chunk.
+	 *
+	 * <p>There is no "not advertised" answer to give: the cycle record refuses a record whose target no frontier
+	 * covers, and its decoder builds the record through that same constructor, so a cycle that reaches this method
+	 * with a chunk record always advertises that chunk.
+	 */
 	private static long version(CyclePackets.Cycle cycle, Chunk chunk) {
 		for (Frontier frontier : cycle.frontiers().values()) {
 			Boundary boundary = frontier.chunks().get(chunk);
 			if (boundary != null) return boundary.version();
 		}
-		return -1;
+		throw new IllegalStateException("cycle carries a record for a chunk it does not advertise");
 	}
 
 	/** The chunks this client has applied a relayed result for, which is what a cache check can compare against. */
