@@ -296,11 +296,11 @@ pitest {
 	// entity, brain, behavior, light engine or block state, so no unit test can reach it. PIT matches a bare
 	// method name, so each name here is one whose only declarations are that kind of method.
 	excludedMethods = ['logCaptureStart', 'logCaptureEnd', 'logRestoreStart', 'logRestoreEnd', 'logDeclined', 'hashCode',
-		'addVehiclesFirst', 'applyNextAtPausedTickTail', 'between', 'cache', 'captureAtTickTail',
+		'addVehiclesFirst', 'between', 'cache', 'captureAtTickTail',
 		'captureAtTickTailWithoutPublishedLight', 'captureBiomes', 'captureBlockTicks', 'captureFluidTicks',
-		'captureHeightmaps', 'captureNextAtTickTail', 'captureOverlay', 'capturePublishedLayers', 'captureSelectors',
-		'captureWithoutPublishedLight', 'create', 'currentHeightmaps', 'currentSubTickCount',
-		'differingFieldsAsInstalled', 'discardQueued', 'dispatch', 'expectedAsInstalled', 'forgetColumn',
+		'captureNextAtTickTail', 'captureOverlay', 'capturePublishedLayers', 'captureSelectors',
+		'captureWithoutPublishedLight', 'create', 'currentSubTickCount',
+		'differingFieldsAsInstalled', 'discardQueued', 'expectedAsInstalled', 'forgetColumn',
 		'hasRegisteredBlockContainer', 'initialOrder', 'installAtPausedTickTail',
 		'nativeState', 'onTail', 'prepareSelectors', 'prepareTimer', 'propertyValue', 'publication',
 		'removeDeepestFirst', 'replaceAtPausedTickTail', 'requeueLight', 'requireEntityBoundary', 'requireInstalled',
@@ -308,7 +308,9 @@ pitest {
 		'resolveEntityReference', 'resolveMobTarget', 'resolveTarget', 'restoreBlockTicks',
 		'restoreFlagAtPausedTickTail', 'restoreFluidTicks', 'restoreLight', 'restoreOverlay', 'restoreSubTickCount',
 		'sameHeightmapObjects', 'save', 'setSubTickCount', 'startAtTickTail', 'stateName', 'verifyAtPausedTickTail',
-		'applyLive', 'blockIdLive', 'captureHeightmapsLive', 'captureLive', 'compareLive', 'currentHeightmapsLive',
+		'applyLive', 'applyNextAtPausedTickTailLive', 'lambda$applyNextAtPausedTickTailLive$*', 'blockIdLive',
+		'changedSlotsLive', 'lambda$changedSlotsLive$*', 'dispatchLive', 'lambda$dispatchLive$*', 'entryLive',
+		'onChunkEdgeLive', 'captureHeightmapsLive', 'captureLive', 'compareLive', 'currentHeightmapsLive',
 		'differingEntityLive', 'ensureLiveVerified', 'entityIdsLive', 'fluidIdLive', 'stageTerrain', 'unpackLive',
 		'withEntitiesLive', 'withProperty', 'withinLimit', 'writePublishedLayers',
 		]
