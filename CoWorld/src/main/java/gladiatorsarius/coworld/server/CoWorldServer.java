@@ -1364,8 +1364,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (config.handoverVerificationTicks() <= 0 || chunkCaptures == null || handovers == null) return;
 		// Detection only: a mismatch is reported, and the recovery that would install the former owner's state at the
 		// compared tick waits for its own install seam (docs/handover.md, optional verification).
-		shadows = new HandoverShadowVerification(config.handoverVerificationTicks(),
-			new ShadowDigests(ledger, chunkCaptures));
+		var digests = new ShadowDigests(ledger, chunkCaptures);
+		shadows = new HandoverShadowVerification(config.handoverVerificationTicks(), digests, digests);
 		handovers.onCommit(commit -> shadowCommitted(commit, server.getTickCount()));
 	}
 

@@ -25,7 +25,7 @@ import java.util.Objects;
  *
  * <p>Server thread only, and only at a tick boundary: the capture refuses a level that is handling a tick.
  */
-public final class ShadowDigests implements HandoverShadowVerification.Digests {
+public final class ShadowDigests implements HandoverShadowVerification.Digests, HandoverShadowVerification.States {
 	private final OwnershipLedger ledger;
 	private final ChunkSnapshotSender.Captures captures;
 
@@ -36,6 +36,16 @@ public final class ShadowDigests implements HandoverShadowVerification.Digests {
 
 	@Override
 	public byte[] canonical(Identifier dimension, ChunkPos member, HandoverPackets.Frontier boundary) {
+		var state = state(dimension, member, boundary);
+		return state == null ? null : CanonicalChunkHasher.hash(state);
+	}
+
+	/**
+	 * The same capture the digest is taken from, kept whole. A shadow that is selected for recovery installs exactly
+	 * this state, so it is captured once and hashed here rather than twice.
+	 */
+	@Override
+	public byte[] state(Identifier dimension, ChunkPos member, HandoverPackets.Frontier boundary) {
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(member, "member");
 		Objects.requireNonNull(boundary, "boundary");
@@ -51,6 +61,6 @@ public final class ShadowDigests implements HandoverShadowVerification.Digests {
 		} catch (RuntimeException refused) {
 			return null;
 		}
-		return captured.bytes().map(CanonicalChunkHasher::hash).orElse(null);
+		return captured.bytes().orElse(null);
 	}
 }

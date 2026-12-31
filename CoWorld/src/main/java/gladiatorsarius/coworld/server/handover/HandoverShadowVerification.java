@@ -38,21 +38,36 @@ public final class HandoverShadowVerification {
 		byte[] canonical(Identifier dimension, ChunkPos member, HandoverPackets.Frontier boundary);
 	}
 
+	/**
+	 * The state a shadow keeps, so a mismatch has something to install. It is the same capture the digest is taken
+	 * from, kept whole instead of hashed: docs/handover.md selects "the former owner's complete transfer-unit shadow
+	 * snapshot at the compared completed tick K", and a digest cannot be installed.
+	 */
+	@FunctionalInterface
+	public interface States {
+		/** The canonical state of one member at the boundary, or null when the server cannot capture it. */
+		byte[] state(Identifier dimension, ChunkPos member, HandoverPackets.Frontier boundary);
+	}
+
 	/** One live shadow: the committed transfer, its boundary, the baseline and the tick it stops being verified. */
 	public record Shadow(long attemptId, TransferUnit unit, OwnershipLedger.Owner formerOwner,
 						OwnershipLedger.Owner newOwner, Map<ChunkPos, HandoverPackets.Frontier> boundary,
-						Map<ChunkPos, byte[]> baseline, long expiresAt) {
+						Map<ChunkPos, byte[]> baseline, Map<ChunkPos, byte[]> state, long expiresAt) {
 		public Shadow {
 			Objects.requireNonNull(unit, "unit");
 			Objects.requireNonNull(formerOwner, "former owner");
 			Objects.requireNonNull(newOwner, "new owner");
 			boundary = Map.copyOf(boundary);
 			baseline = Map.copyOf(baseline);
+			state = Map.copyOf(state);
 			if (!unit.chunks().equals(boundary.keySet())) {
 				throw new IllegalArgumentException("a shadow boundary covers exactly its unit");
 			}
 			if (!unit.chunks().containsAll(baseline.keySet())) {
 				throw new IllegalArgumentException("a shadow baseline covers only its unit");
+			}
+			if (!unit.chunks().containsAll(state.keySet())) {
+				throw new IllegalArgumentException("a shadow state covers only its unit");
 			}
 		}
 	}
@@ -71,12 +86,14 @@ public final class HandoverShadowVerification {
 
 	private final int verificationTicks;
 	private final Digests digests;
+	private final States states;
 	private final Map<Long, Shadow> shadows = new LinkedHashMap<>();
 
-	public HandoverShadowVerification(int verificationTicks, Digests digests) {
+	public HandoverShadowVerification(int verificationTicks, Digests digests, States states) {
 		if (verificationTicks < 0) throw new IllegalArgumentException("negative verification window");
 		this.verificationTicks = verificationTicks;
 		this.digests = Objects.requireNonNull(digests);
+		this.states = Objects.requireNonNull(states);
 	}
 
 	/** Whether this server verifies at all. Off is the default, and an off server keeps no shadow. */
@@ -95,6 +112,7 @@ public final class HandoverShadowVerification {
 		var installed = commit.installed();
 		var boundary = new LinkedHashMap<ChunkPos, HandoverPackets.Frontier>();
 		var baseline = new LinkedHashMap<ChunkPos, byte[]>();
+		var state = new LinkedHashMap<ChunkPos, byte[]>();
 		for (var member : commit.offer().unit().chunks()) {
 			var frontier = installed.boundary().chunks().get(member);
 			if (frontier == null) return Optional.empty();
@@ -103,12 +121,18 @@ public final class HandoverShadowVerification {
 			// A member the real server cannot hash is left out: it is not compared, and an empty answer is not a match.
 			var digest = digests.canonical(commit.offer().unit().dimension(), member, wire);
 			if (digest != null) baseline.put(member, digest);
+			// The same capture, kept whole: it is what a selected recovery installs, and it is only worth keeping for a
+			// member that can be compared at all.
+			if (digest == null) continue;
+			var captured = states.state(commit.offer().unit().dimension(), member, wire);
+			if (captured != null) state.put(member, captured);
 		}
 		var shadow = new Shadow(commit.offer().id(), commit.offer().unit(), commit.offer().source(),
-			commit.ownership().owner(), boundary, baseline, now + verificationTicks);
+			commit.ownership().owner(), boundary, baseline, state, now + verificationTicks);
 		shadows.put(shadow.attemptId(), shadow);
-		CoWorldLog.debug("[handover] shadow started attempt={} members={} compared={} until={}",
-			shadow.attemptId(), shadow.unit().chunks().size(), shadow.baseline().size(), shadow.expiresAt());
+		CoWorldLog.debug("[handover] shadow started attempt={} members={} compared={} kept={} until={}",
+			shadow.attemptId(), shadow.unit().chunks().size(), shadow.baseline().size(), shadow.state().size(),
+			shadow.expiresAt());
 		return Optional.of(shadow);
 	}
 
