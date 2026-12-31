@@ -45,11 +45,17 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 	public void runTest(ClientGameTestContext context) {
 		ClientChain.begin("RejoinClientGameTest");
 		try (ClientChain.Capture capture = ClientChain.Capture.install()) {
+			// The capture spans every connection in this class, so a decision another connection made is not this
+			// one's: each of the three ways the question can be decided is read from the count it had before the join.
+			int askedBeforeFirst = capture.count(ClientChain.REJOIN_ASKED);
+			int declaredBeforeFirst = capture.count(ClientChain.REJOIN_DECLARED);
+			int generatedBeforeFirst = capture.count(ClientChain.REJOIN_GENERATED_WORLD);
 			ClientChain.joinAndSync(context, capture);
 			ClientChain.await(context, capture, List.of(ClientChain.LINK_ESTABLISHED),
 				List.of(ClientChain.CHILD_LAUNCH_FAILED, ClientChain.LAUNCH_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the client never brought a child up, so there is no child that could hold a cached chunk");
-			requireDecision(context, capture, "the first connection");
+			requireDecision(context, capture, "the first connection", askedBeforeFirst, declaredBeforeFirst,
+				generatedBeforeFirst);
 			// The session this test ends has to leave something behind, and the only thing a rejoin can reuse is the child's
 			// own world: a child whose link came up but whose server never started holds no chunk of this world, saves
 			// none, and leaves the next session a level directory with nothing in it. So the first connection waits for
@@ -88,13 +94,34 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 				"rejoin: the first connection's child never wrote its world, so the session it ends left nothing on disk"
 					+ " for a rejoin to reuse");
 			int published = capture.count(ClientChain.REVISION_PUBLISHED);
-			ClientChain.leave(context);
-
 			// A link the connection before this one also wrote stays in the capture, so each of them is read from the count
 			// it had before the rejoin: the first matching line may be the previous child's, and it says nothing about this
 			// session's child.
+			int askedBefore = capture.count(ClientChain.REJOIN_ASKED);
 			int answeredBefore = capture.count(ClientChain.REJOIN_ANSWERED);
 			int declaredBefore = capture.count(ClientChain.REJOIN_DECLARED);
+			ClientChain.leave(context);
+			// The question belongs to the session that is ending, not to the one that follows it: this child is the only
+			// thing that still holds the chunks, and the answer it gives here is what the rejoin declares before the real
+			// server sends anything. A question asked during the rejoin is answered tens of seconds after the sends it was
+			// meant to spare, which is why every declared chunk used to come back a replacement.
+			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_ASKED, askedBefore + 1,
+				ClientChain.CHILD_TIMEOUT_TICKS,
+				"rejoin: the first connection left without asking its child which cached chunks it can still produce, so"
+					+ " the rejoin has nothing to declare and the real server sends every chunk again");
+			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_ANSWERED, answeredBefore + 1,
+				ClientChain.CHILD_TIMEOUT_TICKS,
+				"rejoin: the child never answered which cached chunks it can still produce on the way out");
+			String onTheWayOut = capture.lastContaining(ClientChain.REJOIN_ANSWERED);
+			if (count(onTheWayOut, "chunks") <= 0) {
+				throw new AssertionError("rejoin: the child produced none of the chunks the session before it held ("
+					+ onTheWayOut + "), so a rejoin after it can reuse nothing and the real server sends every chunk"
+					+ " again. The child's own log is " + ClientChain.childLog());
+			}
+			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_HAND_BACK_ANSWER), List.of(),
+				ClientChain.CHILD_TIMEOUT_TICKS,
+				"rejoin: the handback did not wait for the answer it asked for, so the child may have been stopped before"
+					+ " it said what it holds");
 			ClientChain.join(context, capture);
 			// The child this join runs is the only thing that still holds the chunks of the session before it, and it is
 			// launched from the cache the rejoin declared. A rejoin that launches no child has nothing to ask, so a
@@ -109,21 +136,9 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			}
 			ClientChain.requireNone(capture, ClientChain.CACHE_NOT_DECLARED,
 				"rejoin: the client found its cached record and could not stand behind it, so the join synced in full");
-			// The rejoin link in the order docs/rejoin.md walks it: ask the child, declare what it names, and be answered.
-			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_ASKED), List.of(),
-				ClientChain.CHILD_TIMEOUT_TICKS,
-				"rejoin: the rejoin never asked its child which cached chunks it can still produce, so nothing it holds"
-					+ " could be declared and every chunk is sent again");
-			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_ANSWERED, answeredBefore + 1,
-				ClientChain.CHILD_TIMEOUT_TICKS,
-				"rejoin: the child never answered which cached chunks it can still produce");
-			String answered = capture.lastContaining(ClientChain.REJOIN_ANSWERED);
-			int answeredChunks = count(answered, "chunks");
-			if (answeredChunks <= 0) {
-				throw new AssertionError("rejoin: the child produced none of the chunks the session before it held ("
-					+ answered + "), so a rejoin after it can reuse nothing and the real server sends every chunk again."
-					+ " The child's own log is " + ClientChain.childLog());
-			}
+			// The rejoin link in the order docs/rejoin.md walks it: declare what the session before it answered, before
+			// the real server sends anything. Nothing is asked here - the question was put to the child on the way out -
+			// so a fresh ask would only mean the answer arrived too late to spare a send.
 			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_DECLARED, declaredBefore + 1,
 				ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the client was told which cached chunks its child still holds and declared none of them");
@@ -165,22 +180,32 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 	}
 
 	/**
-	 * The cached-chunk question for one connection: it was either refused for a generated world, in which case nothing
-	 * was asked and nothing was declared, or it was asked, in which case nothing is declared without it. What the child
-	 * answers is not asserted here: a first connection's child has no chunks of this world to produce yet.
+	 * The cached-chunk question for one connection, decided one of three ways: refused for a generated world, in which
+	 * case nothing was asked and nothing was declared; asked, in which case nothing is declared without the answer; or
+	 * answered by the session before it, in which case the connection declares that answer and asks nothing, because a
+	 * question put now would be answered after the sends it was meant to spare. What the child answers is not asserted
+	 * here: the answer belongs to the session that asked, and the rejoin's own step asserts it there.
 	 */
-	private static void requireDecision(ClientGameTestContext context, ClientChain.Capture capture, String which) {
-		String decision = ClientChain.await(context, capture,
-			List.of(ClientChain.REJOIN_GENERATED_WORLD, ClientChain.REJOIN_ASKED), List.of(),
-			ClientChain.CHILD_TIMEOUT_TICKS,
-			"rejoin: " + which + " neither asked its child for cached chunks nor refused to, so the question was never"
-				+ " decided for it");
-		if (!decision.startsWith(ClientChain.REJOIN_GENERATED_WORLD)) return;
-		if (capture.count(ClientChain.REJOIN_ASKED) != 0) {
-			throw new AssertionError("rejoin: " + which + " asked the child for cached chunks although the child runs a"
-				+ " world this client generated, so terrain the real server never had could be declared as its own."
-				+ " CoWorld lines seen: " + capture.summary());
+	private static void requireDecision(ClientGameTestContext context, ClientChain.Capture capture, String which,
+			int askedBefore, int declaredBefore, int generatedBefore) {
+		for (int waited = 0; waited <= ClientChain.CHILD_TIMEOUT_TICKS; waited += 10) {
+			boolean asked = capture.count(ClientChain.REJOIN_ASKED) > askedBefore;
+			boolean declared = capture.count(ClientChain.REJOIN_DECLARED) > declaredBefore;
+			boolean generated = capture.count(ClientChain.REJOIN_GENERATED_WORLD) > generatedBefore;
+			if (!asked && !declared && !generated) {
+				context.waitTicks(10);
+				continue;
+			}
+			if (generated && asked) {
+				throw new AssertionError("rejoin: " + which + " asked the child for cached chunks although the child"
+					+ " runs a world this client generated, so terrain the real server never had could be declared as"
+					+ " its own. CoWorld lines seen: " + capture.summary());
+			}
+			return;
 		}
+		throw new AssertionError("rejoin: " + which + " neither asked its child for cached chunks, nor refused to, nor"
+			+ " declared what the session before it answered, so the question was never decided for it. CoWorld lines"
+			+ " seen: " + capture.summary());
 	}
 
 	/** One {@code key=value} count of a line, or 0 when the line does not carry it. */

@@ -126,6 +126,11 @@ public final class ClientChain {
 	public static final String REJOIN_ANSWERED = "[rejoin] child answered cached chunks";
 	public static final String REJOIN_DECLARED = "[rejoin] declared cached chunks";
 	/**
+	 * The handback asked the child which chunks it holds on the way out and stopped only once the answer was in, which
+	 * is what lets the next join declare before the real server sends anything.
+	 */
+	public static final String REJOIN_HAND_BACK_ANSWER = "[rejoin] handback went with the answer in hand answered=true";
+	/**
 	 * The real server settled what this client declared: how many of those chunks it keeps, replaces and cannot compare.
 	 * A reused chunk is never sent, so this line is the only proof that the rejoin kept it instead of sending it again.
 	 */
