@@ -190,6 +190,19 @@ class CanonicalBlocksMemberTest {
 	}
 
 	@Test
+	void aScalarThatEndsExactlyAtTheRootIsAScalar() {
+		// Each tag's payload is the last bytes of the array: the value is complete, so the walk must accept it.
+		int[][] scalars = {{1, 1}, {2, 2}, {3, 4}, {4, 8}};
+		for (int[] scalar : scalars) {
+			byte[] element = new byte[1 + scalar[1]];
+			element[0] = (byte) scalar[0];
+			byte[] root = root(value(TAG_LIST, concat(intBytes(1), element)));
+
+			assertTrue(CanonicalBlocksMember.identical(root, root), "a scalar of tag " + scalar[0] + " ends the root");
+		}
+	}
+
+	@Test
 	void aBlocksMemberWhoseValueStartsAtTheEndIsDeclined() {
 		// The value of the only member begins exactly where the array ends: there are no bytes to walk.
 		byte[] root = concat(concat(new byte[]{TAG_COMPOUND}, intBytes(1)),
