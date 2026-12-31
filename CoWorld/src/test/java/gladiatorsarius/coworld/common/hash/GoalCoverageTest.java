@@ -9,6 +9,7 @@ import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
 import net.minecraft.world.entity.ai.goal.FollowMobGoal;
 import net.minecraft.world.entity.ai.goal.FollowOwnerGoal;
 import net.minecraft.world.entity.ai.goal.FollowParentGoal;
+import net.minecraft.world.entity.ai.goal.FollowPlayerRiddenEntityGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.LeapAtTargetGoal;
@@ -22,6 +23,7 @@ import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
 import net.minecraft.world.entity.ai.goal.SwellGoal;
+import net.minecraft.world.entity.ai.goal.TemptGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.monster.Silverfish;
@@ -386,18 +388,27 @@ class GoalCoverageTest {
 	 * Every goal class whose entity reference the manifest does not capture. Restoring any of them running hands the
 	 * goal a null reference that vanilla never produces, and the tick path dereferences it.
 	 */
-	static Stream<Class<? extends Goal>> referenceDependentGoals() {
+	static Stream<Class<? extends Goal>> referenceDependentGoals() throws ClassNotFoundException {
 		return Stream.of(
 			AvoidEntityGoal.class,
 			BegGoal.class,
 			BreedGoal.class,
+			byName("net.minecraft.world.entity.animal.dolphin.Dolphin$DolphinSwimWithPlayerGoal"),
 			FollowFlockLeaderGoal.class,
 			FollowOwnerGoal.class,
 			FollowParentGoal.class,
+			FollowPlayerRiddenEntityGoal.class,
 			LookAtPlayerGoal.class,
 			MoveTowardsTargetGoal.class,
 			OcelotAttackGoal.class,
-			RangedAttackGoal.class);
+			RangedAttackGoal.class,
+			byName("net.minecraft.world.entity.monster.cubemob.SulfurCube$SulfurCubeSearchForItemsGoal"),
+			TemptGoal.class);
+	}
+
+	/** A goal class the test cannot name as a literal, because the artifact declares it package-private. */
+	private static Class<? extends Goal> byName(String name) throws ClassNotFoundException {
+		return Class.forName(name, false, Goal.class.getClassLoader()).asSubclass(Goal.class);
 	}
 
 	@ParameterizedTest
@@ -442,13 +453,17 @@ class GoalCoverageTest {
 			"net.minecraft.world.entity.animal.fox.Fox$FoxLookAtPlayerGoal",
 			"net.minecraft.world.entity.animal.panda.Panda$PandaAvoidGoal",
 			"net.minecraft.world.entity.animal.panda.Panda$PandaBreedGoal",
+			"net.minecraft.world.entity.animal.feline.Cat$CatTemptGoal",
+			"net.minecraft.world.entity.animal.feline.Ocelot$OcelotTemptGoal",
 			"net.minecraft.world.entity.animal.panda.Panda$PandaLookAtPlayerGoal",
 			"net.minecraft.world.entity.animal.rabbit.Rabbit$RabbitAvoidEntityGoal",
 			"net.minecraft.world.entity.animal.turtle.Turtle$TurtleBreedGoal",
 			"net.minecraft.world.entity.animal.wolf.Wolf$WolfAvoidEntityGoal",
 			"net.minecraft.world.entity.ai.goal.InteractGoal",
 			"net.minecraft.world.entity.ai.goal.LookAtTradingPlayerGoal",
-			"net.minecraft.world.entity.monster.zombie.Drowned$DrownedTridentAttackGoal")), covered);
+			"net.minecraft.world.entity.monster.cubemob.SulfurCube$SulfurCubeTemptGoal",
+			"net.minecraft.world.entity.monster.zombie.Drowned$DrownedTridentAttackGoal",
+			"net.minecraft.world.entity.ai.goal.TemptGoal$ForNonPathfinders")), covered);
 	}
 
 	/**

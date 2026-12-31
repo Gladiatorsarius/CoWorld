@@ -20,6 +20,7 @@ import net.minecraft.world.entity.ai.goal.BreedGoal;
 import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
 import net.minecraft.world.entity.ai.goal.FollowOwnerGoal;
 import net.minecraft.world.entity.ai.goal.FollowParentGoal;
+import net.minecraft.world.entity.ai.goal.FollowPlayerRiddenEntityGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.Goal.Flag;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
@@ -33,6 +34,7 @@ import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.RandomSwimmingGoal;
 import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
 import net.minecraft.world.entity.ai.goal.SwellGoal;
+import net.minecraft.world.entity.ai.goal.TemptGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
@@ -65,12 +67,15 @@ final class GoalCoverage {
 	 * either: every entity of a snapshot is created before any of them is in the level, and the level still holds the
 	 * copies the install is replacing, so a lookup there names an entity that is about to be discarded.
 	 *
-	 * <p>{@code FollowMobGoal}, {@code LeapAtTargetGoal} and {@code OfferFlowerGoal} keep a reference too and stay out of
-	 * this set: they null-check it, or they only read it in {@code start()}. See {@code docs/adapter.md}.
+	 * <p>{@code FollowMobGoal}, {@code LeapAtTargetGoal}, {@code OfferFlowerGoal}, {@code Cat$CatRelaxOnOwnerGoal},
+	 * {@code Raider$ObtainRaidLeaderBannerGoal}, {@code Enderman$EndermanLookForPlayerGoal} and the target goals
+	 * ({@code TargetGoal} and its subclasses, whose {@code canContinueToUse} falls back to a null check) keep a
+	 * reference too and stay out of this set: they null-check it, or they only read it in {@code start()}. See
+	 * {@code docs/adapter.md}.
 	 *
 	 * <p>The rule follows the class hierarchy. A subclass that inherits the dereference crashes the same way, and the
-	 * artifact has several ({@code Fox$FoxFollowParentGoal}, the breed, look-at and avoid subclasses); one that guards
-	 * the reference itself comes back stopped as well, which only costs it the tick vanilla needs to restart it.
+	 * artifact has several ({@code Fox$FoxFollowParentGoal}, the breed, look-at, avoid and tempt subclasses); one that
+	 * guards the reference itself comes back stopped as well, which only costs it the tick vanilla needs to restart it.
 	 */
 	private static final Set<Class<? extends Goal>> RESTARTS_INSTEAD_OF_RUNNING = Set.of(
 		AvoidEntityGoal.class,
@@ -79,10 +84,19 @@ final class GoalCoverage {
 		FollowFlockLeaderGoal.class,
 		FollowOwnerGoal.class,
 		FollowParentGoal.class,
+		FollowPlayerRiddenEntityGoal.class,
 		LookAtPlayerGoal.class,
 		MoveTowardsTargetGoal.class,
 		OcelotAttackGoal.class,
-		RangedAttackGoal.class);
+		RangedAttackGoal.class,
+		TemptGoal.class);
+	/**
+	 * The listed classes that are package-private in the artifact, so they cannot be named as a class literal here.
+	 * They join the rule by name, and the rule walks the superclass chain, so their subclasses inherit it as well.
+	 */
+	private static final Set<String> RESTARTS_INSTEAD_OF_RUNNING_NAMES = Set.of(
+		"net.minecraft.world.entity.animal.dolphin.Dolphin$DolphinSwimWithPlayerGoal",
+		"net.minecraft.world.entity.monster.cubemob.SulfurCube$SulfurCubeSearchForItemsGoal");
 	private static FieldAccessor goals;
 	private static FieldAccessor targets;
 	private static FieldAccessor running;
@@ -99,8 +113,9 @@ final class GoalCoverage {
 	 */
 	static boolean restoresRunning(Class<?> goalClass, boolean capturedRunning) {
 		if (!capturedRunning) return false;
-		for (Class<? extends Goal> restarted : RESTARTS_INSTEAD_OF_RUNNING) {
-			if (restarted.isAssignableFrom(goalClass)) return false;
+		for (Class<?> type = goalClass; type != null; type = type.getSuperclass()) {
+			if (RESTARTS_INSTEAD_OF_RUNNING.contains(type)) return false;
+			if (RESTARTS_INSTEAD_OF_RUNNING_NAMES.contains(type.getName())) return false;
 		}
 		return true;
 	}
