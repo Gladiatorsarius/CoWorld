@@ -226,7 +226,8 @@ public final class SubServerAgent {
 	static final long DIRTY_SAVE_NANOS = 2_000_000_000L;
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
-		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
+		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY,
+			this::reportIntakeRoomNow);
 	/** A snapshot the client relayed in link-sized parts, reassembled before the intake sees it as one snapshot. */
 	private final SnapshotRelay.Assembler snapshotParts =
 		new SnapshotRelay.Assembler(SNAPSHOT_PARTS_IDLE_NANOS, System::nanoTime);
@@ -950,6 +951,20 @@ public final class SubServerAgent {
 	static boolean intakeRoomDue(int waiting, int reported, long tick, long reportedTick) {
 		if (waiting != reported) return true;
 		return reportedTick == Long.MIN_VALUE || tick - reportedTick >= INTAKE_ROOM_REPEAT_TICKS;
+	}
+
+	/**
+	 * Reports the intake room from the link's reader thread, when an arrival is refused because the queue is full.
+	 *
+	 * <p>The tail reports the same number on its own beat, and that is enough while the child is keeping up. It is not
+	 * enough when it is not: a tail installing a full queue is busy for as long as those installs take, which is exactly
+	 * the window in which the client keeps relaying into a queue that has no room. Run 53055053711 lost a prepare to it -
+	 * 184 refusals across the view square, the unit's own chunk refused 19 times behind them - with the child's last
+	 * report saying 63 of 64 free. This is the same fact, said at the moment it becomes false.
+	 */
+	private void reportIntakeRoomNow(int waiting) {
+		if (linkOut == null) return;
+		send(HandoverRelay.frame(new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY, waiting)));
 	}
 
 	/**

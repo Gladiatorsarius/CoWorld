@@ -485,6 +485,34 @@ class SubServerSnapshotIntakeTest {
 	}
 
 	@Test
+	void aParkedSnapshotDoesNotHoldAnIntakeSlot() {
+		own(CHUNK, OTHER_CHUNK);
+		var intake = intake(1);
+		deferringTicks.add(TICK);
+		assertTrue(intake.accept(snapshot(CHUNK)));
+
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION,
+			intake.drainAtTickTail(installer()).getFirst().refusal());
+		assertEquals(0, intake.waiting(), "a parked snapshot is out of the queue");
+
+		// The one slot is free while a chunk waits to be readable again, so the unit the client is still sending gets in.
+		assertTrue(intake.accept(snapshot(OTHER_CHUNK)),
+			"a parked snapshot must not hold the slot the next arrival needs");
+	}
+
+	@Test
+	void aFullIntakeTellsTheCallerItsRoom() {
+		own(CHUNK, OTHER_CHUNK);
+		var rooms = new ArrayList<Integer>();
+		var intake = new SubServerSnapshotInstall.Intake(ownership, offers, versions, 1, rooms::add);
+		assertTrue(intake.accept(snapshot(CHUNK)));
+
+		assertFalse(intake.accept(snapshot(OTHER_CHUNK)));
+
+		assertEquals(List.of(1), rooms, "a refused arrival says the queue is full, at the moment it becomes full");
+	}
+
+	@Test
 	void aDeferredSnapshotIsOfferedAgainAtTheNextTail() {
 		own(CHUNK);
 		var intake = intake(4);
@@ -494,7 +522,7 @@ class SubServerSnapshotIntakeTest {
 		var deferred = intake.drainAtTickTail(installer());
 
 		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, deferred.getFirst().refusal());
-		assertEquals(1, intake.waiting(), "a snapshot the engine could not read goes back to the intake");
+		assertEquals(0, intake.waiting(), "a deferred snapshot is parked, not queued: it must not hold a slot");
 
 		deferringTicks.remove(TICK);
 		var installed = intake.drainAtTickTail(installer());
@@ -604,7 +632,7 @@ class SubServerSnapshotIntakeTest {
 		var first = intake.drainAtTickTail(installer());
 
 		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, first.getFirst().refusal());
-		assertEquals(2, intake.waiting(), "the deferred older snapshot and the newer one are both waiting");
+		assertEquals(1, intake.waiting(), "the deferred older snapshot is parked and the newer one is queued");
 
 		var second = intake.drainAtTickTail(installer());
 
@@ -662,8 +690,8 @@ class SubServerSnapshotIntakeTest {
 			intake.drainAtTickTail(installer()).getFirst().refusal());
 		var second = intake.drainAtTickTail(installer());
 
-		assertEquals(2, second.size(), "the deferred snapshot and the newer one are both drained");
-		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, second.get(1).refusal(),
+		assertEquals(2, second.size(), "the parked snapshot and the newer one are both drained");
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, second.get(0).refusal(),
 			"the newer snapshot did not go pending");
 		assertEquals(1, intake.pendingCount(), "the newer snapshot is not waiting for its light");
 		assertTrue(versions.boundary(DIMENSION, CHUNK).isEmpty(), "a pending install is not anchored");
