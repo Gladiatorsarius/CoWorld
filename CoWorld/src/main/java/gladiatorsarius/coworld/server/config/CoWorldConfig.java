@@ -182,13 +182,13 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 		}
 	}
 
-	private static List<String> listProperty(Properties properties, String key, List<String> defaultValue) {
+	static List<String> listProperty(Properties properties, String key, List<String> defaultValue) {
 		String value = properties.getProperty(key);
 		if (value == null || value.isBlank()) return defaultValue;
 		return List.of(value.split(",")).stream().map(String::trim).filter(entry -> !entry.isEmpty()).toList();
 	}
 
-	private static boolean booleanProperty(Properties properties, String key, boolean defaultValue) {
+	static boolean booleanProperty(Properties properties, String key, boolean defaultValue) {
 		String value = properties.getProperty(key);
 		if (value == null) return defaultValue;
 		if (value.equalsIgnoreCase("true") || value.equalsIgnoreCase("false")) {
@@ -209,7 +209,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 		}
 	}
 
-	private static long longProperty(Properties properties, String key, long defaultValue, long minimum, long maximum) {
+	static long longProperty(Properties properties, String key, long defaultValue, long minimum, long maximum) {
 		String value = properties.getProperty(key);
 		if (value == null) return defaultValue;
 		try {
