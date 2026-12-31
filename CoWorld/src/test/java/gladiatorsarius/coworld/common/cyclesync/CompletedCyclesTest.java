@@ -621,6 +621,21 @@ class CompletedCyclesTest {
 		assertFalse(receiver().noteInstallFailed(null));
 	}
 
+	@Test
+	void aHeaderBehindAPendingSnapshotIsCheckedAgainstTheAdvertisedOne() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 1, 8, 2);
+		cycles.offerHeader(SESSION, header(2, 12, 4, 6, Set.of()), 102);
+		cycles.offerHeader(SESSION, header(3, 13, 4, 6, Set.of()), 103);
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerHeader(SESSION, header(4, 14, 4, 6, Set.of()), 104));
+		assertTrue(cycles.needsSnapshot());
+		assertEquals(4, cycles.advertised().orElseThrow().sequence());
+
+		// A step that looks right against the installed frontier but not against the advertised
+		// one is a broken chain, not a header worth waiting on a snapshot for.
+		assertEquals(Admission.INVALID, cycles.offerHeader(SESSION, header(2, 12, 5, 6, Set.of()), 105));
+	}
+
 	private static CompletedCycles receiver() {
 		return new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(), NO_ACKNOWLEDGED_INPUTS, 100, 5, 8, 1024);
 	}
