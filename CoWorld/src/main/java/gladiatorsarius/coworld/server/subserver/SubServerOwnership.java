@@ -44,6 +44,12 @@ public final class SubServerOwnership {
 	private final Map<Long, TransferUnit> pending = new ConcurrentHashMap<>();
 	private final Map<TransferUnit, Long> owned = new ConcurrentHashMap<>();
 	/**
+	 * The members of an owned unit this child has dropped: a chunk it could not vouch for is released to the real
+	 * server on its own, and the rest of the unit keeps ticking. Written from the server thread when a chunk is
+	 * abandoned and read from both threads, so the sets are concurrent.
+	 */
+	private final Map<TransferUnit, Set<ChunkPos>> released = new ConcurrentHashMap<>();
+	/**
 	 * Written on the link reader when the client names the session and read from the server thread when a delivery or a
 	 * hand-back asks who owns a chunk, so it is volatile rather than a plain field.
 	 */
@@ -102,10 +108,16 @@ public final class SubServerOwnership {
 		if (unit == null) return false;
 		if (session.equals(owner.sessionId())) {
 			owned.put(unit, generation);
+			// A unit that comes back to this child is whole again: a release it reported before the commit is spent,
+			// and the real server has committed the unit over it.
+			released.remove(unit);
 			tickets.retain(unit);
 			return true;
 		}
-		if (owned.remove(unit) != null) tickets.release(unit);
+		if (owned.remove(unit) != null) {
+			released.remove(unit);
+			tickets.release(unit);
+		}
 		return true;
 	}
 
@@ -126,8 +138,32 @@ public final class SubServerOwnership {
 		Long held = owned.get(unit);
 		if (held == null || held > generation) return false;
 		owned.remove(unit);
+		released.remove(unit);
 		tickets.release(unit);
 		return true;
+	}
+
+	/**
+	 * This child dropped one member of a unit it owns: a chunk whose install it could not vouch for is neither its old
+	 * state nor the snapshot's, so it cannot be ticked and the real server has to take it back. The chunk stops being
+	 * this child's, and every other member of the unit keeps its ownership, its generation and its tickets.
+	 *
+	 * <p>A release of a chunk this child does not own is refused rather than recorded: nothing was handed over, so
+	 * there is nothing to give back, and the caller reports the failure it already had.
+	 *
+	 * @return true when the chunk was this child's and is released now
+	 */
+	public boolean release(TransferUnit unit, ChunkPos chunk) {
+		if (unit == null || chunk == null) return false;
+		Long held = owned.get(unit);
+		if (held == null || !unit.chunks().contains(chunk)) return false;
+		return released.computeIfAbsent(unit, id -> ConcurrentHashMap.newKeySet()).add(chunk);
+	}
+
+	/** The members of a unit this child has released, which are no longer its own. */
+	public Set<ChunkPos> releasedOf(TransferUnit unit) {
+		var dropped = unit == null ? null : released.get(unit);
+		return dropped == null ? Set.of() : Set.copyOf(dropped);
 	}
 
 	/** The attempt ended without a commit. Nothing was loaded, so nothing is released. */
@@ -149,9 +185,12 @@ public final class SubServerOwnership {
 	public OptionalLong generationOf(Identifier dimension, ChunkPos chunk) {
 		if (dimension == null || chunk == null) return OptionalLong.empty();
 		for (var entry : owned.entrySet()) {
-			if (entry.getKey().dimension().equals(dimension) && entry.getKey().chunks().contains(chunk)) {
-				return OptionalLong.of(entry.getValue());
-			}
+			if (!entry.getKey().dimension().equals(dimension) || !entry.getKey().chunks().contains(chunk)) continue;
+			var dropped = released.get(entry.getKey());
+			// A chunk this child released is the real server's again, so it is no longer this child's to authorize a
+			// snapshot for or to tick. The rest of the unit still is.
+			if (dropped != null && dropped.contains(chunk)) continue;
+			return OptionalLong.of(entry.getValue());
 		}
 		return OptionalLong.empty();
 	}

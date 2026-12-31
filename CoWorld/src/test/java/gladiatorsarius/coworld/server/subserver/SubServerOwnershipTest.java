@@ -194,4 +194,50 @@ class SubServerOwnershipTest {
 		assertTrue(ownership.session(CHILD.sessionId()));
 		assertEquals(CHILD.sessionId(), ownership.session().orElseThrow());
 	}
+
+	@Test
+	void aReleasedMemberStopsBeingThisChildsAndTheRestOfTheUnitDoesNot() {
+		ownership.session(CHILD.sessionId());
+		ownership.stopped(3, UNIT);
+		ownership.committed(3, CHILD, 5);
+
+		assertTrue(ownership.release(UNIT, WEST));
+
+		assertFalse(ownership.owns(WORLD, WEST), "a chunk this child gave back is the real server's again");
+		assertTrue(ownership.generationOf(WORLD, WEST).isEmpty());
+		assertTrue(ownership.owns(WORLD, EAST), "the member it kept is still its own to tick and to authorize");
+		assertEquals(5, ownership.generationOf(WORLD, EAST).orElseThrow());
+		assertEquals(Set.of(UNIT), ownership.units());
+		assertEquals(Set.of(WEST), ownership.releasedOf(UNIT));
+	}
+
+	@Test
+	void aReleaseOfAChunkThisChildDoesNotOwnIsRefused() {
+		ownership.session(CHILD.sessionId());
+		assertFalse(ownership.release(UNIT, WEST), "an attempt that was only stopped owns nothing to give back");
+
+		ownership.stopped(3, UNIT);
+		ownership.committed(3, CHILD, 5);
+
+		assertFalse(ownership.release(UNIT, new ChunkPos(9, 9)), "a chunk in no owned unit is not this child's");
+		assertFalse(ownership.release(null, WEST));
+		assertFalse(ownership.release(UNIT, null));
+		assertTrue(ownership.releasedOf(UNIT).isEmpty());
+		assertTrue(ownership.releasedOf(null).isEmpty());
+	}
+
+	@Test
+	void aCommitOfTheUnitAgainSpendsItsRelease() {
+		ownership.session(CHILD.sessionId());
+		ownership.stopped(3, UNIT);
+		ownership.committed(3, CHILD, 5);
+		ownership.release(UNIT, WEST);
+
+		// The real server commits the unit again, whole: the release this child reported before it is spent.
+		ownership.stopped(4, UNIT);
+		assertTrue(ownership.committed(4, CHILD, 9));
+
+		assertEquals(9, ownership.generationOf(WORLD, WEST).orElseThrow());
+		assertTrue(ownership.releasedOf(UNIT).isEmpty());
+	}
 }
