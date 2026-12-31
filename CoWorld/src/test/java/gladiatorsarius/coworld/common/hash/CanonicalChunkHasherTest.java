@@ -2,10 +2,12 @@ package gladiatorsarius.coworld.common.hash;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CanonicalChunkHasherTest {
@@ -34,6 +36,87 @@ class CanonicalChunkHasherTest {
 	@Test
 	void rejectsDigestOfWrongLength() {
 		assertThrows(IllegalArgumentException.class, () -> CanonicalChunkHasher.hex(new byte[31]));
+	}
+
+	/**
+	 * The counter the canonical carries is the level's own, not content of the chunk: it advances between two captures
+	 * of one unchanged chunk, so the format-1 digest of that chunk moves with it. That is the measurement behind run
+	 * 52950796741, where a declared chunk's digest could never equal the server's, and the comparison digest leaves the
+	 * counter out.
+	 */
+	@Test
+	void comparisonHoldsTheLevelCounterOutOfTheDigest() {
+		byte[] before = canonical(11L, 7L);
+		byte[] after = canonical(12L, 7L);
+
+		assertFalse(Arrays.equals(CanonicalChunkHasher.hash(before), CanonicalChunkHasher.hash(after)),
+			"the format-1 digest has to follow the level counter");
+		assertArrayEquals(CanonicalChunkHasher.comparison(before), CanonicalChunkHasher.comparison(after));
+	}
+
+	/** Everything else in the canonical still counts: a chunk whose own state changed is not the same chunk. */
+	@Test
+	void comparisonStillFollowsTheChunksOwnState() {
+		assertFalse(Arrays.equals(CanonicalChunkHasher.comparison(canonical(11L, 7L)),
+			CanonicalChunkHasher.comparison(canonical(11L, 8L))));
+	}
+
+	/** A canonical with no such member has nothing to leave out, and is hashed as it stands. */
+	@Test
+	void comparisonHashesACanonicalWithoutTheCounterAsItStands() {
+		byte[] canonical = withoutCounter();
+
+		assertArrayEquals(CanonicalChunkHasher.hash(canonical), CanonicalChunkHasher.comparison(canonical));
+	}
+
+	/**
+	 * The counter is found by walking the encoding, so the members in front of it are stepped over: a byte, a string,
+	 * an int array and a list of compounds here, which is every shape the walk has to skip.
+	 */
+	@Test
+	void comparisonFindsTheCounterBehindTheMembersBeforeIt() {
+		assertArrayEquals(CanonicalChunkHasher.comparison(canonical(11L, 7L)),
+			CanonicalChunkHasher.comparison(canonical(99L, 7L)));
+	}
+
+	/** A value that does not walk cleanly is hashed as it stands rather than refused: it has no counter to leave out. */
+	@Test
+	void comparisonHashesAValueThatDoesNotWalkAsItStands() {
+		byte[] truncated = Arrays.copyOf(canonical(11L, 7L), 8);
+		byte[] notACompoundRoot = {(byte) 8, 0, 0, 0, 2, 'h', 'i'};
+
+		assertArrayEquals(CanonicalChunkHasher.hash(truncated), CanonicalChunkHasher.comparison(truncated));
+		assertArrayEquals(CanonicalChunkHasher.hash(notACompoundRoot),
+			CanonicalChunkHasher.comparison(notACompoundRoot));
+	}
+
+	private static byte[] canonical(long subTickCount, long inhabitedTime) {
+		CanonicalWriter writer = new CanonicalWriter().rootCompound();
+		writer.putByte("aaa", (byte) 1);
+		writer.putString("aab", "text");
+		writer.putIntArray("aac", new int[] {1, 2, 3});
+		writer.beginList("aad");
+		writer.addCompound();
+		writer.putLong("deep", 5L);
+		writer.end();
+		writer.end();
+		writer.beginCompound("extra");
+		writer.putLong("inhabited_time", inhabitedTime);
+		writer.putLong("sub_tick_count", subTickCount);
+		writer.end();
+		writer.putInt("hash_format", 3);
+		writer.end();
+		return writer.toByteArray();
+	}
+
+	private static byte[] withoutCounter() {
+		CanonicalWriter writer = new CanonicalWriter().rootCompound();
+		writer.beginCompound("extra");
+		writer.putLong("inhabited_time", 7L);
+		writer.end();
+		writer.putInt("hash_format", 3);
+		writer.end();
+		return writer.toByteArray();
 	}
 
 	private static byte[] hex(String value) {

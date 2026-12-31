@@ -1158,14 +1158,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 	}
 
-	/**
-	 * Whether this session already holds the capture the snapshot chain is about to send, which is docs/rejoin.md's
-	 * "a matching hash confirms that snapshot/version without resending its payload".
-	 *
-	 * <p>The capture is hashed here, once, and either skipped or sent: no second capture is taken for a comparison. A
-	 * chunk a sub-server owns is never confirmed from this server's copy, because that owner holds its authoritative
-	 * completed state and a digest here may lag behind it.
-	 */
 	/** The declaration's verdict from the digest this server sent for the chunk, with no capture taken. */
 	private static boolean settleDeclaredDigest(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] digest) {
 		var exchange = rejoinHashes;
@@ -1194,6 +1186,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		return reuse;
 	}
 
+	/**
+	 * Whether this session already holds the capture the snapshot chain is about to send, which is docs/rejoin.md's
+	 * "a matching hash confirms that snapshot/version without resending its payload".
+	 *
+	 * <p>The capture is hashed here, once, and either skipped or sent: no second capture is taken for a comparison. A
+	 * chunk a sub-server owns is never confirmed from this server's copy, because that owner holds its authoritative
+	 * completed state and a digest here may lag behind it.
+	 *
+	 * <p>The digest is the comparison digest, not the format-1 one: the canonical carries the level's own sub-tick
+	 * counter, which advances with the level and belongs to no chunk, so the format-1 digest of an unchanged chunk
+	 * differs between two captures of it and no cross-session comparison could ever match (run 52950796741). The
+	 * canonical value itself keeps the real counter for the install that restores it.
+	 */
 	private static boolean settleDeclaredHash(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical) {
 		var exchange = rejoinHashes;
 		var spine = ownership;
@@ -1202,7 +1207,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		boolean authoritative = spine.ledger().ownership(chunk.dimension(), chunk.position()).owner()
 			== OwnershipLedger.RealServer.INSTANCE;
 		var decision = exchange.settle(session, chunk.dimension(), chunk.position(),
-			CanonicalChunkHasher.hash(canonical), authoritative);
+			CanonicalChunkHasher.comparison(canonical), authoritative);
 		if (decision.isEmpty()) return false;
 		boolean reuse = decision.get() == RejoinPackets.Decision.REUSE;
 		ServerPlayer player = view.player(session);

@@ -293,11 +293,18 @@ public final class ChunkSnapshotSender {
 		hashes.reuseDigest(sessionId, key, remembered);
 	}
 
-	/** Keep the digest of one streamed snapshot, bounded per session. */
+	/**
+	 * Keep the digest of one streamed snapshot, bounded per session.
+	 *
+	 * <p>It is the comparison digest, which is what a declaration carries: a client compares a chunk it kept across
+	 * sessions, and the canonical's level-global sub-tick counter would otherwise make every one of those comparisons
+	 * differ. The digest kept here and the one the child answers with are the same function, so a declaration that
+	 * arrives after its chunk was streamed is settled on the same terms as one that arrives before.
+	 */
 	private void remember(UUID sessionId, ChunkHashComparer.ChunkKey key, byte[] canonical) {
 		var sent = streamed.computeIfAbsent(sessionId, ignored -> new java.util.LinkedHashMap<>());
 		if (sent.size() >= MAX_REMEMBERED_DIGESTS) sent.clear();
-		sent.put(key, gladiatorsarius.coworld.common.hash.CanonicalChunkHasher.hash(canonical));
+		sent.put(key, gladiatorsarius.coworld.common.hash.CanonicalChunkHasher.comparison(canonical));
 	}
 
 	/** Drop this session's queue and its place in the capture budget; it will receive nothing more. */
