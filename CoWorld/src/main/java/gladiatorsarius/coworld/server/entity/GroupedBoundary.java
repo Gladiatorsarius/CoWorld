@@ -20,7 +20,8 @@ import java.util.function.Function;
  * no such exclusion in the capture path: the capture interface offers a carried-member set and nothing on the server
  * passes one. So a unit can carry a member a group payload of the same boundary also names, and a destination that
  * meets it refuses it as {@code REFUSED_IDENTITY_IN_USE}, because it already holds the entity in the chunk the group
- * installed it into, and retries it until the attempt ends - which is what run 53047510115 did 36 times on one pig.
+ * installed it into, and retries it until the attempt ends. Run 53047510115 shows the shape: one pig, 5a1e7874,
+ * held in -35,6 while the unit for -35,5 was refused, one identity-in-use line for it and six snapshot refusals.
  *
  * <p>This is a diagnostic, not a rule: it records what a boundary named and answers whether a captured unit still
  * carries it. It remembers a bounded number of boundaries, because a server that runs for hours must not keep one set
@@ -50,8 +51,8 @@ public final class GroupedBoundary {
 
 	/**
 	 * Names, once, the identities a captured unit still carries that a payload of the same boundary also named. The
-	 * boundary is asked first, so a boundary that named nothing costs one map lookup and filters nothing: this runs on
-	 * the capture path, once per unit per tick.
+	 * boundary is asked first: a boundary that named nothing costs one map lookup and the key string that lookup
+	 * builds, and filters nothing. This runs on the capture path, once per unit per tick.
 	 */
 	public static <T> void reportCarried(Identifier dimension, long completedTick, int unitX, int unitZ,
 			List<T> carrying, Function<T, UUID> identity) {
