@@ -83,4 +83,11 @@ class CachedChunkAnswersTest {
 		for (int index = 0; index < digest.length; index++) digest[index] = (byte) (seed * 31 + index);
 		return digest;
 	}
+
+	@Test
+	void aSummaryCountsAllThreeKindsTogether() {
+		// One of each, so the total is the sum and not any two of them: a settled count that dropped one kind
+		// would still agree with a summary that only ever had two non-zero.
+		assertEquals(3, new CachedChunkAnswers.Summary(1, 1, 1).settled());
+	}
 }
