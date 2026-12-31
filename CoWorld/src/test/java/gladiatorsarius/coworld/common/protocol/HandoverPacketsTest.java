@@ -38,6 +38,40 @@ class HandoverPacketsTest {
 	}
 
 	@Test
+	void installRefusalRejectsAnAttemptThatCannotExist() {
+		Check.rejects(() -> new HandoverPackets.InstallRefused(0L, OVERWORLD, CHUNK.x(), CHUNK.z(), 0L, "reason"));
+		Check.rejects(() -> new HandoverPackets.InstallRefused(-1L, OVERWORLD, CHUNK.x(), CHUNK.z(), 0L, "reason"));
+		Check.rejects(() -> new HandoverPackets.InstallRefused(7L, null, CHUNK.x(), CHUNK.z(), 0L, "reason"));
+		Check.rejects(() -> new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), -1L, "reason"));
+	}
+
+	@Test
+	void installRefusalAcceptsTheFirstAttemptAndGenerationZero() {
+		Check.accepts(() -> new HandoverPackets.InstallRefused(1L, OVERWORLD, CHUNK.x(), CHUNK.z(), 0L, null));
+	}
+
+	@Test
+	void installRefusalKeepsAReasonInsideItsBound() {
+		var atBound = "x".repeat(HandoverPackets.InstallRefused.MAX_REASON_CHARS);
+
+		var refused = new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), 3L, atBound);
+
+		assertEquals(atBound, refused.reason(), "a reason at the bound is kept whole");
+		var over = "x".repeat(HandoverPackets.InstallRefused.MAX_REASON_CHARS + 1);
+		var cut = new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), 3L, over);
+		assertEquals(HandoverPackets.InstallRefused.MAX_REASON_CHARS, cut.reason().length(),
+			"and one past it is cut to the bound");
+		assertEquals(over.substring(0, HandoverPackets.InstallRefused.MAX_REASON_CHARS), cut.reason(),
+			"with the reason's own first characters, not a placeholder");
+	}
+
+	@Test
+	void installRefusalReportsItsOwnType() {
+		assertEquals(HandoverPackets.InstallRefused.TYPE,
+			new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), 0L, "reason").type());
+	}
+
+	@Test
 	void finalStateRejectsMissingParts() {
 		Check.rejects(() -> new HandoverPackets.FinalState(null, BOUNDARY, STATE));
 		Check.rejects(() -> new HandoverPackets.FinalState(Map.of(CHUNK, 4L), null, STATE));

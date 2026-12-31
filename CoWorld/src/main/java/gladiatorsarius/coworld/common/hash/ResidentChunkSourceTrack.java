@@ -236,8 +236,8 @@ public final class ResidentChunkSourceTrack {
 	 * The chunk's authority or eligibility expired between the tail and the capture - the unit changed hands while this
 	 * row was being produced. It is a refusal of this chunk's row, not a fault: the caller drops the track and the child
 	 * keeps ticking, because a throw from the produce tail ends the child and every link after it fails with "no child
-	 * link". It is its own type so a wrong-thread or broken-precondition {@link IllegalStateException} still ends the
-	 * tick loudly.
+	 * link". It is its own type so the track's own wrong-thread and precondition checks, which run outside the read,
+	 * still end the tick loudly; a throw the read makes is contained instead, and {@link CaptureUnavailable} says why.
 	 */
 	public static final class SourceExpired extends IllegalStateException {
 		public SourceExpired(String message) {
