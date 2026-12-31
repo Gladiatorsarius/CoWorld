@@ -407,6 +407,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 
 ## Warnings and errors (always shown)
 
+| `CoWorldServer` | `[redstone]` | `piston move given up position={} direction={} attempts={} held_ticks={}` | A held piston move was deferred for as long as it may be and is left where it is: the piston, the direction it points, how many times it was asked again and how long it was held. A contraption that stops working says so here instead of failing silently; a later neighbour change may still move it. |
 | `CoWorldClient` | `[handshake]` | `hello failed address={} error={}` | Building or sending Hello threw; the join would otherwise stay silent on both sides. |
 | `CoWorldCommon` | `[install]` | `section failed chunk={} section=block-events reason={}` | Replacing the boundary block-event queue threw for a reason other than the snapshot's own rows being refused, so the install reports `REFUSED_BLOCK_EVENTS`: terrain, metadata and schedules are the snapshot's, and whether the queue ended up the snapshot's, the old one or between them is not known here - which is why the caller keeps the chunk paused. |
 | `CoWorldServer` | `[redstone]` | `band rules incomplete coverage={} missing={}` | The dependency rule registry does not cover every family this mod set needs, so every boundary of that dimension stays server-owned. |
