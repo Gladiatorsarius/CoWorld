@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.server.playerborder;
 
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 

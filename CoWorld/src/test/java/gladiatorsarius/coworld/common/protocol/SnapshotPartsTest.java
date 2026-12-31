@@ -3,7 +3,6 @@ package gladiatorsarius.coworld.common.protocol;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;

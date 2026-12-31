@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.server.deltasync;
 
-import gladiatorsarius.coworld.common.inputsync.InputReplayWindow;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.subserver.SubServerInputLane;

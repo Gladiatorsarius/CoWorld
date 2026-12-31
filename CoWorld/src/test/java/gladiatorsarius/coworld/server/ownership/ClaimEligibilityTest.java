@@ -33,7 +33,6 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
-import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Coverage;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Dependency;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Kind;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Node;
