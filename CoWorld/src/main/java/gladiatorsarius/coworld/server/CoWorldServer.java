@@ -82,6 +82,7 @@ import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
 import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import gladiatorsarius.coworld.server.redstone.capture.BandFactCanary;
 import gladiatorsarius.coworld.server.redstone.capture.PistonMoveDeferral;
+import gladiatorsarius.coworld.server.redstone.capture.PistonMoveDeferrals;
 import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
 import gladiatorsarius.coworld.server.deltasync.LevelChunkSlots;
 import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
@@ -412,6 +413,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// A cross-owner piston move only exists while something is offloaded, so the verdict is only worth asking
 			// then; the book stays empty exactly like the consolidation driver it feeds.
 			PistonMoveDeferral.install(consolidation == null ? null : ownership.ledger());
+			// A held piston move is re-triggered from the tick below; the book only exists where offloading does.
+			if (consolidation == null) {
+				PistonMoveDeferrals.clear();
+			} else {
+				PistonMoveDeferrals.install();
+			}
 			// The preparation half of a hold: a source's observation becomes the ledger's receipt for that exact hold,
 			// which is what beginConsolidation needs before any source can be asked to stop.
 			consolidationPreparation = consolidation == null ? null : new ConsolidationPreparation(ownership.ledger());
@@ -610,6 +617,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			BandChangeTrigger.clear();
 			PistonProposalHold.clear();
 			PistonMoveDeferral.clear();
+			PistonMoveDeferrals.clear();
 			ServerChunkMarks.clear();
 			offloaded = java.util.Set.of();
 			offloadedVersion = -1;
@@ -813,6 +821,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (consolidations != null) consolidations.tick(server.getTickCount());
 			var consolidationGroups = consolidationCoordinator;
 			if (consolidationGroups != null) consolidationGroups.tick(server.getTickCount());
+			retriggerDeferredPistons(server);
 			if (driver != null) driver.tick(server);
 			var lanes = cycleLanes;
 			if (lanes != null) closeTimedOutSessions(lanes.tick(server.getTickCount()));
@@ -1508,6 +1517,25 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * connection without an accepted session has no owner here, so its message is dropped rather than attributed
 	 * to the real server.
 	 */
+	/**
+	 * Ask every held piston whose move is due again, through the game's own neighbour path. The piston resolves its
+	 * move from scratch, so the classification runs again before anything can move; a move that still joins owners is
+	 * held again by the mixin, and one whose deferral ran out is dropped by the book itself.
+	 */
+	private static void retriggerDeferredPistons(MinecraftServer server) {
+		if (!PistonMoveDeferrals.installed()) return;
+		long now = server.getTickCount();
+		for (var level : server.getAllLevels()) {
+			var dimension = level.dimension().identifier().toString();
+			for (var position : PistonMoveDeferrals.due(dimension, now)) {
+				if (!level.isLoaded(position)) continue;
+				var state = level.getBlockState(position);
+				if (!(state.getBlock() instanceof net.minecraft.world.level.block.piston.PistonBaseBlock)) continue;
+				level.updateNeighborsAt(position, state.getBlock());
+			}
+		}
+	}
+
 	private static void receiveHandover(OwnershipLedger.Owner reporter, CustomPacketPayload payload,
 										MinecraftServer server) {
 		// A consolidation attempt rides the same link as a handover, but its attempt id is this server's own and the

@@ -3,7 +3,9 @@ package gladiatorsarius.coworld.server.mixin;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveFootprint;
 import gladiatorsarius.coworld.server.redstone.capture.NativePistonProposalAdapter;
+import gladiatorsarius.coworld.server.redstone.VanillaPistonMoveRule.DeferralOutcome;
 import gladiatorsarius.coworld.server.redstone.capture.PistonMoveDeferral;
+import gladiatorsarius.coworld.server.redstone.capture.PistonMoveDeferrals;
 import gladiatorsarius.coworld.server.redstone.capture.PistonProposalHold;
 import gladiatorsarius.coworld.server.redstone.capture.ResidentPositionCoverage;
 import net.minecraft.core.BlockPos;
@@ -39,7 +41,7 @@ public final class PistonStructureResolverMixin {
 	@Shadow @Final private Direction pistonDirection;
 	@Shadow @Final private Direction pushDirection;
 
-	@Inject(method = "resolve", at = @At("RETURN"))
+	@Inject(method = "resolve", at = @At("RETURN"), cancellable = true)
 	private void coworld$holdResolvedProposal(CallbackInfoReturnable<Boolean> result) {
 		if (!Boolean.TRUE.equals(result.getReturnValue()) || level == null || PistonProposalHold.installed() == null) {
 			return;
@@ -81,7 +83,13 @@ public final class PistonStructureResolverMixin {
 		// The move's own cells are the only place the ownership question can be asked before anything changes: the
 		// verdict is recorded per boundary and read by the capture that carries this proposal's layer.
 		if (footprint instanceof VanillaPistonMoveFootprint.Footprint proven) {
-			PistonMoveDeferral.classify(dimension, proven, now);
+			var outcome = PistonMoveDeferral.classify(dimension, proven, now);
+			// A move that would join owners, or one this rule cannot read, is not applied: the piston is held here and
+			// asked again later, and the re-trigger resolves it from scratch, so nothing is ever resumed half-applied.
+			if (outcome != DeferralOutcome.PROCEED && PistonMoveDeferrals.defer(dimension, pistonPos, pistonDirection,
+					now)) {
+				result.setReturnValue(false);
+			}
 		}
 	}
 }
