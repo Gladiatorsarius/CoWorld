@@ -333,6 +333,40 @@ class ChunkSnapshotSenderTest {
 	}
 
 	@Test
+	void aChunkTheSessionIsNotOfferedNeverTakesAUnitsTurn() {
+		var offered = new ChunkPos(1, 1);
+		var newer = new ChunkPos(9, 9);
+		var sender = sender(chunk -> Optional.of(chunk.position().equals(newer)
+			? new ChunkSnapshotSender.Boundary(11L, 4L, 0L) : boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+
+		var first = sender.next(SESSION, null, SAMPLE, List.of(offered), List.of(newer), Map.of(), List.of(offered));
+
+		assertEquals(offered, new ChunkPos(first.orElseThrow().x(), first.orElseThrow().z()),
+			"a newer chunk the session is not being offered is not part of the attempt, so it does not take the"
+				+ " offered unit's turn and the ring order stands");
+	}
+
+	@Test
+	void anOlderUnitOfTheAttemptGivesItsTurnAndTakesTheNewerOnesPlace() {
+		var older = new ChunkPos(1, 1);
+		var newer = new ChunkPos(2, 2);
+		var later = new ChunkPos(3, 3);
+		var sender = sender(chunk -> Optional.of(chunk.position().equals(newer)
+			? new ChunkSnapshotSender.Boundary(12L, 4L, 0L) : boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+		var attempt = List.of(older, newer);
+
+		var first = sender.next(SESSION, null, SAMPLE, List.of(older, newer, later), List.of(), Map.of(), attempt);
+		assertEquals(newer, new ChunkPos(first.orElseThrow().x(), first.orElseThrow().z()),
+			"the newer unit of the attempt takes the turn from the older one");
+
+		var second = sender.next(SESSION, null, SAMPLE, List.of(older, newer, later), List.of(), Map.of(), attempt);
+		assertEquals(older, new ChunkPos(second.orElseThrow().x(), second.orElseThrow().z()),
+			"the held unit takes the newer unit's place instead of the back of the plan, so its turn comes next");
+	}
+
+	@Test
 	void retiringASessionReleasesItsBudgetPlace() {
 		var budget = new ServerCaptureBudget();
 		var sender = sender(chunk -> Optional.of(boundary(0L)), (chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), budget);

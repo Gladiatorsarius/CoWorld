@@ -125,13 +125,30 @@ public final class BackgroundSyncQueue {
 	}
 
 	/**
-	 * Puts an in-flight chunk at the back of the plan, for a send that is still owed but not yet: the chunk keeps its
-	 * place in the plan and loses only its turn, so nothing is dropped and a later step reaches it.
+	 * Gives a waiting chunk the in-flight chunk's turn, and leaves the in-flight chunk in that waiting chunk's place.
+	 *
+	 * <p>For a send that is still owed but not yet, and that may not go out before the chunk it is traded for: the held
+	 * chunk keeps its place in the plan - the place the other one was holding - and loses only this turn, so nothing is
+	 * dropped and no chunk is pushed behind the rest of the plan. Everything else in the plan keeps its order, and the
+	 * plan keeps its length, because the two chunks exchange places.
+	 *
+	 * @return whether the chunk was waiting and took the turn
 	 */
-	public boolean requeueBack(Chunk chunk) {
-		if (chunk == null || chunk != inFlight) return false;
-		inFlight = null;
-		pending.addLast(chunk);
+	public boolean promote(Chunk newer) {
+		if (newer == null || inFlight == null || newer.equals(inFlight)) return false;
+		var ordered = new ArrayDeque<Chunk>(pending.size());
+		boolean waiting = false;
+		for (var chunk : pending) {
+			if (!waiting && chunk.equals(newer)) {
+				ordered.addLast(inFlight);
+				waiting = true;
+			} else {
+				ordered.addLast(chunk);
+			}
+		}
+		if (!waiting) return false;
+		pending = ordered;
+		inFlight = newer;
 		return true;
 	}
 

@@ -147,6 +147,28 @@ class BackgroundSyncQueueTest {
 	}
 
 	@Test
+	void aPromotedChunkTakesTheTurnAndTheChunkItDisplacedTakesItsPlace() {
+		var queue = new BackgroundSyncQueue();
+		var first = pos(0, 0);
+		var second = pos(1, 0);
+		var third = pos(2, 0);
+		queue.replan(null, sample(7, HERE, 0, 0, false), List.of(first, second, third), List.of(), Map.of());
+		var held = queue.beginNext().orElseThrow();
+		assertEquals(chunk(HERE, first), held);
+		var promoted = chunk(HERE, third);
+
+		assertTrue(queue.promote(promoted));
+		assertFalse(queue.promote(promoted), "the chunk already in flight cannot take its own turn");
+		assertFalse(queue.promote(chunk(HERE, pos(9, 9))), "a chunk the plan does not hold cannot take a turn");
+		assertFalse(queue.promote(null));
+		assertEquals(List.of(chunk(HERE, second), held), queue.waiting(),
+			"the held chunk takes the promoted chunk's place, and every other chunk keeps its place");
+
+		assertTrue(queue.finish(promoted));
+		assertEquals(List.of(chunk(HERE, second), held), drain(queue));
+	}
+
+	@Test
 	void negativePositionImmediatelyBelowZeroIsInTheNegativeChunk() {
 		var current = sample(1, HERE, -Double.MIN_VALUE, 0, false);
 

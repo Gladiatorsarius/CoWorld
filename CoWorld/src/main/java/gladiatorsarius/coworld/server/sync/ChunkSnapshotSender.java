@@ -255,22 +255,30 @@ public final class ChunkSnapshotSender {
 			queue.replan(previous, current, ownership, view, background);
 			next = queue.beginNext();
 		}
-		// A unit older than another unit still waiting for this session loses its turn to it. The newest capture is the
-		// one that says where a member that moved ended up, so the destination installs it from that unit; sending the
-		// older one first would put the member where it no longer is and leave the newer unit's copy refused as an
-		// identity already in use. Nothing is dropped: the unit goes to the back of the plan and its turn comes again.
-		int heldBack = 0;
-		while (next.isPresent() && heldBack < queue.waiting().size()) {
-			var newer = newerWaiting(queue, next.get());
-			if (newer.isEmpty()) break;
-			CoWorldLog.info("[sync] unit held back for a newer unit session={} chunk={},{} tick={} version={}"
-					+ " newer={},{} newer_tick={} newer_version={}", sessionId, next.get().position().x(),
-				next.get().position().z(), boundaryTick(next.get()), boundaryVersion(next.get()),
-				newer.get().position().x(), newer.get().position().z(), boundaryTick(newer.get()),
-				boundaryVersion(newer.get()));
-			if (!queue.requeueBack(next.get())) break;
-			heldBack++;
-			next = queue.beginNext();
+		// A unit of this attempt that is older than another unit of the same attempt still waiting for this session gives
+		// its turn to the newer one and takes that unit's place in the plan. The newer capture is the one that says where
+		// a member that moved ended up, so the destination installs it from that unit; sending the older one first would
+		// put the member where it no longer is and leave the newer unit's copy refused as an identity already in use.
+		//
+		// Only the attempt's own units are compared. docs/sync.md fixes the ring order for everything else, and a chunk
+		// this session is not being offered has no capture in this attempt to conflict with, so holding a unit against
+		// it would reorder the plan and buy nothing. The held unit is swapped into the newer unit's place rather than
+		// sent to the back of the plan: a unit pushed behind a whole view square can lose its turn for thousands of
+		// ticks, while a swap moves it one place and takes one newer unit out of the plan, so a unit is held at most
+		// once per newer unit of its attempt and then goes out.
+		if (next.isPresent() && !preparing.isEmpty()) {
+			var attempt = attemptUnits(current.dimension(), preparing);
+			for (int heldBack = 0; heldBack < attempt.size(); heldBack++) {
+				var newer = newerWaiting(queue, next.get(), attempt);
+				if (newer.isEmpty()) break;
+				CoWorldLog.info("[sync] unit held back for a newer unit session={} chunk={},{} tick={} version={}"
+						+ " newer={},{} newer_tick={} newer_version={}", sessionId, next.get().position().x(),
+					next.get().position().z(), boundaryTick(next.get()), boundaryVersion(next.get()),
+					newer.get().position().x(), newer.get().position().z(), boundaryTick(newer.get()),
+					boundaryVersion(newer.get()));
+				if (!queue.promote(newer.get())) break;
+				next = Optional.of(newer.get());
+			}
 		}
 		if (next.isEmpty()) return Optional.empty();
 		BackgroundSyncQueue.Chunk chunk = next.get();
@@ -319,20 +327,24 @@ public final class ChunkSnapshotSender {
 	}
 
 	/**
-	 * The waiting unit with the newest boundary, when that boundary is newer than the one this unit names.
+	 * The waiting unit with the newest boundary, when that boundary is newer than the one this unit names and the unit
+	 * is one of this attempt's own.
 	 *
 	 * <p>Only a boundary comparison: what a unit carries is not known until it is captured, and capturing ahead to
 	 * find out would spend the server's one-capture-a-tick budget on units that are not being sent. A unit with no
-	 * boundary yet is not newer than anything, because there is nothing to compare.
+	 * boundary yet is not newer than anything, because there is nothing to compare. A chunk the session is not being
+	 * offered is not part of the attempt: its capture is not one of the two that can carry the same moved member, and
+	 * letting it hold a unit back would reorder the plan docs/sync.md fixes.
 	 */
 	private Optional<BackgroundSyncQueue.Chunk> newerWaiting(BackgroundSyncQueue queue,
-			BackgroundSyncQueue.Chunk chosen) {
+			BackgroundSyncQueue.Chunk chosen, java.util.Set<BackgroundSyncQueue.Chunk> attempt) {
 		var mine = boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(chosen.dimension(), chosen.position()));
 		if (mine.isEmpty()) return Optional.empty();
 		BackgroundSyncQueue.Chunk best = null;
 		Boundary bestBoundary = null;
 		for (var candidate : queue.waiting()) {
 			if (candidate.equals(chosen)) continue;
+			if (!attempt.contains(candidate)) continue;
 			var boundary = boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(candidate.dimension(),
 				candidate.position()));
 			if (boundary.isEmpty()) continue;
@@ -347,6 +359,16 @@ public final class ChunkSnapshotSender {
 			}
 		}
 		return Optional.ofNullable(best);
+	}
+
+	/** The chunks of this session's active offers in this dimension, as the queue names them: one attempt's units. */
+	private static java.util.Set<BackgroundSyncQueue.Chunk> attemptUnits(Identifier dimension,
+			Collection<ChunkPos> preparing) {
+		var attempt = new java.util.HashSet<BackgroundSyncQueue.Chunk>(Math.max(4, preparing.size() * 2));
+		for (var position : preparing) {
+			if (position != null) attempt.add(new BackgroundSyncQueue.Chunk(dimension, position));
+		}
+		return attempt;
 	}
 
 	private long boundaryTick(BackgroundSyncQueue.Chunk chunk) {
