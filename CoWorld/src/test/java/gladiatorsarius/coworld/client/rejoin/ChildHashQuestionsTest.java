@@ -47,16 +47,16 @@ class ChildHashQuestionsTest {
 		}
 	}
 
+	/**
+	 * The child answers a dimension once, however many messages the question was split into: it keeps one answer per
+	 * dimension and sends it when everything it accepted is answered or given up. A wide area is five messages, and
+	 * counting replies against messages meant the client waited for four more that never came (run 52922938257).
+	 */
 	@Test
-	void aDimensionIsFinishedOnlyWhenEveryMessageIsAnswered() {
+	void oneReplyFinishesADimensionSplitIntoManyMessages() {
 		int sent = questions.ask(area(OVERWORLD, 6), 10, asked::add);
 		assertTrue(sent > 1);
 
-		for (int answer = 1; answer < sent; answer++) {
-			assertTrue(questions.answered(new HashRelay.Reply(OVERWORLD, List.of())).isEmpty(),
-				"a dimension with messages still outstanding is not finished");
-		}
-		assertEquals(1, questions.outstanding(OVERWORLD));
 		assertEquals(OVERWORLD, questions.answered(new HashRelay.Reply(OVERWORLD, List.of())).orElseThrow());
 		assertEquals(0, questions.outstanding(OVERWORLD));
 	}
