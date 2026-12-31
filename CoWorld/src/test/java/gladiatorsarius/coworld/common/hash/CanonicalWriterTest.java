@@ -514,4 +514,32 @@ class CanonicalWriterTest {
 		assertArrayEquals(hex("000000000000000100000000000000020000000000000003"),
 			lastBytes(writer.toByteArray(), 24));
 	}
+
+	/** A compound that starts after an earlier member reports its own start, not the buffer's. */
+	@Test
+	void writesAnEmptyCompoundAfterAnEarlierMember() {
+		var writer = new CanonicalWriter().rootCompound()
+			.putInt("a", 1)
+			.beginCompound("inner")
+			.end()
+			.end();
+
+		assertArrayEquals(hex("0a00000002" + "00000001610300000001"
+			+ "00000005696e6e65720a00000000"), writer.toByteArray());
+	}
+
+	@Test
+	void writesATwoMemberCompoundAfterAnEarlierMember() {
+		var writer = new CanonicalWriter().rootCompound()
+			.putInt("a", 1)
+			.beginCompound("inner")
+			.putInt("b", 2)
+			.putInt("c", 3)
+			.end()
+			.end();
+
+		assertArrayEquals(hex("0a00000002" + "00000001610300000001"
+			+ "00000005696e6e65720a00000002"
+			+ "00000001620300000002" + "00000001630300000003"), writer.toByteArray());
+	}
 }
