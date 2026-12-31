@@ -9,6 +9,8 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CanonicalWriterTest {
 	@Test
@@ -247,6 +249,7 @@ class CanonicalWriterTest {
 	}
 
 	/**
+
 	 * A list's elements count in the frame's member tally without passing through the member bookkeeping, so a list
 	 * that already holds more elements than the tally was sized for still has to take a compound after them.
 	 */
@@ -261,5 +264,74 @@ class CanonicalWriterTest {
 		writer.end();
 
 		assertTrue(writer.toByteArray().length > 0);
+	}
+
+	 * Every member and element call returns the writer itself, so a capture can write a whole compound as one chain.
+	 * A call that handed back null would break the chain at that member and nowhere else.
+	 */
+	@Test
+	void chainsEveryKindOfMemberAndElement() {
+		var writer = new CanonicalWriter().rootCompound()
+			.putByte("a", (byte) 1)
+			.putShort("b", (short) 2)
+			.putInt("c", 3)
+			.putLong("d", 4L)
+			.putFloat("e", 5.5f)
+			.putDouble("f", 6.5d)
+			.putString("g", "seven")
+			.beginList("h")
+			.addByte((byte) 8)
+			.addShort((short) 9)
+			.addInt(10)
+			.addLong(11L)
+			.addFloat(12.5f)
+			.addDouble(13.5d)
+			.addString("fourteen")
+			.end()
+			.end();
+
+		assertTrue(writer.toByteArray().length > 0);
+	}
+
+	@Test
+	void chainsEveryArrayAndNestedValueCall() {
+		var writer = new CanonicalWriter().rootCompound()
+			.putByteArray("a", new byte[]{1})
+			.putIntArray("b", new int[]{2})
+			.putLongArray("c", new long[]{3L})
+			.putUuid("d", new UUID(0L, 4L))
+			.beginList("e")
+			.addByteArray(new byte[]{5})
+			.addIntArray(new int[]{6})
+			.addLongArray(new long[]{7L})
+			.addCompound()
+			.putInt("f", 8)
+			.end()
+			.addList()
+			.addInt(9)
+			.end()
+			.end()
+			.end();
+
+		assertTrue(writer.toByteArray().length > 0);
+	}
+
+	/** A value call is a member or an element of something: outside its parent it has nowhere to go. */
+	@Test
+	void refusesAValueOutsideACompoundOrList() {
+		var outside = new CanonicalWriter();
+
+		assertThrows(IllegalStateException.class, () -> outside.putInt("a", 1));
+		assertThrows(IllegalStateException.class, () -> outside.addByte((byte) 1));
+		assertThrows(IllegalStateException.class, () -> outside.addCompound());
+		assertThrows(IllegalStateException.class, () -> outside.addList());
+	}
+
+	/** An element belongs to a list, not to the root compound, and a member belongs to a compound. */
+	@Test
+	void refusesAnElementInACompoundAndAMemberInAList() {
+		assertThrows(IllegalStateException.class, () -> new CanonicalWriter().rootCompound().addInt(1));
+		assertThrows(IllegalStateException.class,
+			() -> new CanonicalWriter().rootCompound().beginList("a").putInt("b", 1));
 	}
 }
