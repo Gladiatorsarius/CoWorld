@@ -187,6 +187,10 @@ public final class SnapshotEntityRestore {
 			// is. Creating a second entity with the same UUID and adding it in the same tick is what the level refuses
 			// as a duplicate, because the copy that is here has not been processed out of its lookup yet.
 			var entity = present.get(member.uuid());
+			// A copy that is already on its way out cannot be put back - reviving it is the engine's own business, and
+			// `unsetRemoved` is not this code's to call - so such a member is created instead. The entities this chunk
+			// holds are live ones, which is the case that matters here.
+			if (entity != null && entity.isRemoved()) entity = null;
 			if (entity == null) {
 				var created = EntityRestoreCore.create(level, member.uuid(), member.type(), data);
 				if (created.isEmpty()) {
@@ -194,7 +198,6 @@ public final class SnapshotEntityRestore {
 				}
 				entity = created.get();
 			} else {
-				entity.unsetRemoved();
 				EntityRestoreCore.apply(level, entity, data);
 			}
 			for (var passenger : member.passengers()) {
