@@ -17,6 +17,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.Goal.Flag;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
 import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
 import net.minecraft.world.entity.ai.goal.GolemRandomStrollInVillageGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
@@ -44,6 +45,20 @@ import java.util.function.Function;
 final class GoalCoverage {
 	static final int SITE = 9;
 	private static final String SILVERFISH_MERGE = Silverfish.class.getName() + "$SilverfishMergeWithStoneGoal";
+	/**
+	 * Goals whose running state is never restored, because the reference they run on is not part of the goal.
+	 *
+	 * <p>{@code FollowFlockLeaderGoal} keeps no leader of its own: vanilla holds it on the mob
+	 * ({@code AbstractSchoolingFish.leader}, which the goal reads through the mob) and never reaches a running goal
+	 * without one, because the goal only runs between a start that found a leader and a stop that clears it. Its
+	 * {@code stop()} calls {@code mob.stopFollowing()}, which dereferences that leader, so a goal restored running
+	 * without one throws: a child server died on a restored school (NPE in {@code AbstractSchoolingFish.stopFollowing},
+	 * client-gametest run 52971264153). The install cannot rebind the leader either. Every entity of a snapshot is
+	 * created before any of them is in the level, and the level still holds the copies the install is replacing, so a
+	 * lookup at that point names an entity that is about to be discarded. The goal is restored stopped with its
+	 * control flags unlocked, and vanilla restarts it through {@code canUse}, which is also what re-forms the school.
+	 */
+	private static final Set<Class<? extends Goal>> RESTARTS_INSTEAD_OF_RUNNING = Set.of(FollowFlockLeaderGoal.class);
 	private static FieldAccessor goals;
 	private static FieldAccessor targets;
 	private static FieldAccessor running;
@@ -52,6 +67,19 @@ final class GoalCoverage {
 	private static Map<String, List<GoalField>> overlays = Map.of();
 	private static boolean verified;
 	private static volatile Set<String> registered = Set.of();
+
+	/**
+	 * Whether a captured running goal of this class comes back running. The rule is the goal's class, because the
+	 * reference it would run on belongs to the goal's class and not to its captured state. A subclass of a listed
+	 * class inherits the rule: it inherits the dereference with it.
+	 */
+	static boolean restoresRunning(Class<?> goalClass, boolean capturedRunning) {
+		if (!capturedRunning) return false;
+		for (Class<? extends Goal> listed : RESTARTS_INSTEAD_OF_RUNNING) {
+			if (listed.isAssignableFrom(goalClass)) return false;
+		}
+		return true;
+	}
 
 	static synchronized void verifySelectors() throws AdapterAccessor.Mismatch {
 		if (verified) return;
@@ -138,7 +166,10 @@ final class GoalCoverage {
 		for (WrappedGoal goal : ordered) {
 			CompoundTag entry = identity(goal);
 			entry.put("flags", flags(goal.getFlags()));
-			entry.putBoolean("running", goal.isRunning());
+			// The snapshot records what a restore produces, not what the source is running: the install recaptures the
+			// chunk it just restored and compares the rows byte for byte, so a flag captured as running and restored
+			// stopped would refuse the install of its own snapshot.
+			entry.putBoolean("running", restoresRunning(goal.getGoal().getClass(), goal.isRunning()));
 			List<GoalField> fields = overlays.get(goal.getGoal().getClass().getName());
 			if (fields != null) {
 				CompoundTag state = new CompoundTag();
@@ -159,6 +190,8 @@ final class GoalCoverage {
 			if (index < 0 || ordered.get(index) != goal || !goal.getFlags().contains(lock.getKey())) {
 				throw selectorMismatch();
 			}
+			// The same rule as the entry above: a goal the snapshot records stopped holds no flag in the snapshot.
+			if (!restoresRunning(goal.getGoal().getClass(), goal.isRunning())) continue;
 			locks.put(lock.getKey().name(), lockIdentity(goal, index));
 		}
 		data.put("locked_flags", locks);
@@ -180,6 +213,7 @@ final class GoalCoverage {
 		ListTag entries = data.getList("goals").orElseThrow(GoalCoverage::selectorMismatch);
 		if (rebuilt.size() != entries.size()) throw selectorMismatch();
 		boolean[] active = new boolean[rebuilt.size()];
+		boolean[] restoredRunning = new boolean[rebuilt.size()];
 		List<Runnable> restoreStates = new ArrayList<>();
 		for (int index = 0; index < rebuilt.size(); index++) {
 			WrappedGoal goal = rebuilt.get(index);
@@ -187,6 +221,7 @@ final class GoalCoverage {
 			CompoundTag expected = identity(goal);
 			expected.put("flags", flags(goal.getFlags()));
 			active[index] = entry.getBoolean("running").orElseThrow(GoalCoverage::selectorMismatch);
+			restoredRunning[index] = restoresRunning(goal.getGoal().getClass(), active[index]);
 			expected.putBoolean("running", active[index]);
 			List<GoalField> fields = overlays.get(goal.getGoal().getClass().getName());
 			if (fields != null) {
@@ -215,6 +250,8 @@ final class GoalCoverage {
 			if (!goal.getFlags().contains(flag) || !lockIdentity(goal, index.value()).equals(target)) {
 				throw selectorMismatch();
 			}
+			// A lock is what a running goal holds on its flags, so a goal that comes back stopped takes none back.
+			if (!restoredRunning[index.value()]) continue;
 			restoredLocks.put(flag, goal);
 		}
 
@@ -227,7 +264,7 @@ final class GoalCoverage {
 
 		return () -> {
 			for (Runnable restoreState : restoreStates) restoreState.run();
-			for (int index = 0; index < rebuilt.size(); index++) running.set(rebuilt.get(index), active[index]);
+			for (int index = 0; index < rebuilt.size(); index++) running.set(rebuilt.get(index), restoredRunning[index]);
 			Map<Flag, WrappedGoal> currentLocks = locks(selector);
 			currentLocks.clear();
 			currentLocks.putAll(restoredLocks);

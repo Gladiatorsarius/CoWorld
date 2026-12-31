@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
 import net.minecraft.world.entity.monster.Silverfish;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
@@ -11,6 +12,7 @@ import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.SwellGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
+import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -24,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Enumeration;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -36,6 +39,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GoalCoverageTest {
 	private static AdapterManifest load(String entries) throws AdapterManifestException {
@@ -332,6 +336,61 @@ class GoalCoverageTest {
 
 		assertEquals(3.15, speed.get(restored));
 		assertEquals(17, counter.get(restored));
+	}
+
+	/**
+	 * The schooling fish that killed a child server: a running {@code FollowFlockLeaderGoal} carries no leader of its
+	 * own, so it comes back stopped instead of running on nothing.
+	 */
+	@Test
+	void restartsAFlockFollowInsteadOfRestoringItRunning() {
+		assertFalse(GoalCoverage.restoresRunning(FollowFlockLeaderGoal.class, true));
+	}
+
+	@Test
+	void keepsAStoppedFlockFollowStopped() {
+		assertFalse(GoalCoverage.restoresRunning(FollowFlockLeaderGoal.class, false));
+	}
+
+	@Test
+	void restoresEveryOtherGoalRunning() {
+		assertTrue(GoalCoverage.restoresRunning(RandomStrollGoal.class, true));
+	}
+
+	@Test
+	void declaresNoCaptureFieldsForTheFlockFollowGoal() throws Exception {
+		AdapterManifest manifest = AdapterManifestLoader.loadResource(SnapshotAdapter.MANIFEST_RESOURCE);
+
+		var entry = manifest.entries().stream()
+			.filter(candidate -> candidate.target().equals(FollowFlockLeaderGoal.class.getName()))
+			.findFirst().orElseThrow();
+
+		assertEquals(List.of(), entry.fields());
+	}
+
+	/**
+	 * What the install relies on: it recaptures the chunk it just restored and compares the rows byte for byte, so a
+	 * snapshot has to record what a restore produces rather than what the source is running.
+	 */
+	@Test
+	void captureOfAnInstalledSelectorEqualsTheSnapshotItCameFrom() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector source = new GoalSelector();
+		source.addGoal(1, new RandomStrollGoal(null, 1.0));
+		source.addGoal(2, testGoal(true));
+		for (WrappedGoal goal : source.getAvailableGoals()) runningFlag().set(goal, true);
+		var snapshot = GoalCoverage.captureSelector(source);
+		GoalSelector installed = new GoalSelector();
+		installed.addGoal(1, new RandomStrollGoal(null, 1.0));
+		installed.addGoal(2, testGoal(true));
+
+		GoalCoverage.restoreSelector(installed, snapshot);
+
+		assertEquals(snapshot, GoalCoverage.captureSelector(installed));
+	}
+
+	private static AdapterAccessor.FieldAccessor runningFlag() throws AdapterAccessor.Mismatch {
+		return AdapterAccessor.field(GoalCoverage.SITE, WrappedGoal.class, "isRunning", boolean.class);
 	}
 
 	private static GoalSelector duplicateSelector() {
