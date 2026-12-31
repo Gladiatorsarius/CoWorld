@@ -45,8 +45,8 @@ public final class ExtraCapture {
 		verified = true;
 	}
 
-	public static void capture(LevelChunk chunk, CanonicalWriter writer) {
-		capture(chunk, writer, true);
+	public static void captureLive(LevelChunk chunk, CanonicalWriter writer) {
+		captureLive(chunk, writer, true);
 	}
 
 	/**
@@ -60,17 +60,17 @@ public final class ExtraCapture {
 	 * out for the same reason.
 	 */
 	public static void captureWithoutPublishedLight(LevelChunk chunk, CanonicalWriter writer) {
-		capture(chunk, writer, false);
+		captureLive(chunk, writer, false);
 	}
 
-	private static void capture(LevelChunk chunk, CanonicalWriter writer, boolean publishedLight) {
+	private static void captureLive(LevelChunk chunk, CanonicalWriter writer, boolean publishedLight) {
 		ensureVerified();
 		requireNoUpgradeData(chunk.getUpgradeData().isEmpty());
 		requireNoBlendingData(chunk.getBlendingData() != null);
 		writer.beginCompound("extra");
 		writeMetadata(writer, chunk.getPersistedStatus().getName(), chunk.getInhabitedTime(),
 			chunk.isLightCorrect(), (long) subTickCount.get(chunk.getLevel()));
-		BlockEventCapture.capture(chunk.getLevel(), chunk.getPos(), writer);
+		BlockEventCapture.captureLive(chunk.getLevel(), chunk.getPos(), writer);
 		captureBiomes(chunk, writer);
 		if (publishedLight) {
 			ResidentChunkLightBoundary.capturePublishedLayers(chunk.getLevel().getLightEngine(), chunk.getPos(),

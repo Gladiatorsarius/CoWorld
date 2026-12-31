@@ -308,7 +308,8 @@ pitest {
 		'resolveEntityReference', 'resolveMobTarget', 'resolveTarget', 'restoreBlockTicks',
 		'restoreFlagAtPausedTickTail', 'restoreFluidTicks', 'restoreLight', 'restoreOverlay', 'restoreSubTickCount',
 		'sameHeightmapObjects', 'save', 'setSubTickCount', 'startAtTickTail', 'stateName', 'verifyAtPausedTickTail',
-		'withProperty', 'withinLimit', 'writePublishedLayers', 'writeSlots']
+		'captureLive', 'stageArmorStand', 'stageTerrain', 'withProperty', 'withinLimit', 'writePublishedLayers',
+		'writeSlots']
 	// Every entry point of these captures takes a live level, chunk, entity, brain or path, so no unit test can
 	// reach them; the mutation gate covers the unit-testable common code.
 	excludedClasses = ['gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore',

@@ -45,7 +45,7 @@ public final class BlockEntityCapture {
 	}
 
 	/** Writes the chunk's block entities and answers how many rows it wrote. */
-	public static int capture(LevelChunk chunk, CanonicalWriter writer) {
+	public static int captureLive(LevelChunk chunk, CanonicalWriter writer) {
 		List<BlockPos> positions = new ArrayList<>(chunk.getBlockEntitiesPos());
 		positions.sort(BY_YZX);
 		HolderLookup.Provider registries = chunk.getLevel().registryAccess();

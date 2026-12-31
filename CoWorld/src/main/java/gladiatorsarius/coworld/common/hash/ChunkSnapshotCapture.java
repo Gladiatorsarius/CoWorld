@@ -88,12 +88,12 @@ public final class ChunkSnapshotCapture {
 		int[] written = new int[5];
 		byte[] root = encodeRoot(dimension, position, partition, writer -> {
 			written[0] = BlockCapture.capture(chunk, writer);
-			written[1] = BlockEntityCapture.capture(chunk, writer);
-			written[2] = EntityCapture.capture(entities, writer);
+			written[1] = BlockEntityCapture.captureLive(chunk, writer);
+			written[2] = EntityCapture.captureLive(entities, writer);
 			written[3] = ScheduledTickCapture.captureBlockTicks(chunk, completedTick, writer);
 			written[4] = ScheduledTickCapture.captureFluidTicks(chunk, completedTick, writer);
 			if (publishedLight) {
-				ExtraCapture.capture(chunk, writer);
+				ExtraCapture.captureLive(chunk, writer);
 			} else {
 				ExtraCapture.captureWithoutPublishedLight(chunk, writer);
 			}
