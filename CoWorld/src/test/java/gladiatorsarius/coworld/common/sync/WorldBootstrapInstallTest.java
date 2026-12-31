@@ -14,6 +14,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -269,6 +270,64 @@ class WorldBootstrapInstallTest {
 				() -> WorldBootstrapInstall.complete(manifest, staged, level, new int[]{-1}));
 			assertThrows(SyncFailure.class,
 				() -> WorldBootstrapInstall.complete(manifest, staged, level, new int[]{manifest.entryCount()}));
+		}
+	}
+
+	@Test
+	void aHeldEntryNamedTwiceIsRefused() throws Exception {
+		Path level = Files.createDirectories(temp.resolve("child").resolve("world-test"));
+		Path staged = staged();
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldManifestEntry held = staging.manifest().entries().get(0);
+			Path heldFile = WorldBootstrapInstall.destination(level, held);
+			Files.createDirectories(heldFile.getParent());
+			Files.copy(WorldBootstrapInstall.destination(staged, held), heldFile);
+
+			assertThrows(SyncFailure.class,
+				() -> WorldBootstrapInstall.complete(staging.manifest(), staged, level, new int[] {0, 0}),
+				"the held run names each entry once, and a repeat is a protocol violation");
+		}
+	}
+
+	@Test
+	void aReplaceLeavesNoPreviousCopyBesideTheWorld() throws Exception {
+		Path level = temp.resolve("child").resolve("world-test");
+		Path region = Files.createDirectories(level.resolve("region"));
+		Files.writeString(region.resolve("r.0.0.mca"), "chunks", StandardCharsets.UTF_8);
+		Path staged = staged();
+		try (WorldBootstrapStaging staging = capture(save())) {
+			WorldBootstrapInstall.replace(staging.manifest(), staged, level);
+
+			try (Stream<Path> siblings = Files.list(level.getParent())) {
+				assertTrue(siblings.noneMatch(path -> path.getFileName().toString().startsWith(".coworld-previous-")),
+					"the copy the replace moved aside is deleted once the new world is published");
+			}
+		}
+	}
+
+	@Test
+	void aReplaceOfALevelDirectoryThatIsAFileIsRefused() throws Exception {
+		Path level = temp.resolve("child").resolve("world-test");
+		Files.createDirectories(level.getParent());
+		Files.writeString(level, "not a directory", StandardCharsets.UTF_8);
+		Path staged = staged();
+		try (WorldBootstrapStaging staging = capture(save())) {
+			SyncFailure failure = assertThrows(SyncFailure.class,
+				() -> WorldBootstrapInstall.replace(staging.manifest(), staged, level));
+
+			assertTrue(failure.getMessage().contains("not a plain directory"), failure.getMessage());
+		}
+	}
+
+	@Test
+	void aReplaceReportsTheWorldItInstalled() throws Exception {
+		Path level = temp.resolve("child").resolve("world-test");
+		Path staged = staged();
+		try (WorldBootstrapStaging staging = capture(save())) {
+			var installed = WorldBootstrapInstall.replace(staging.manifest(), staged, level);
+
+			assertNotNull(installed);
+			assertEquals(staging.manifest().entryCount(), installed.entries());
 		}
 	}
 }
