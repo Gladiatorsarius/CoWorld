@@ -12,6 +12,7 @@ import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.SwellGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
+import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -365,6 +366,31 @@ class GoalCoverageTest {
 			.findFirst().orElseThrow();
 
 		assertEquals(List.of(), entry.fields());
+	}
+
+	/**
+	 * What the install relies on: it recaptures the chunk it just restored and compares the rows byte for byte, so a
+	 * snapshot has to record what a restore produces rather than what the source is running.
+	 */
+	@Test
+	void captureOfAnInstalledSelectorEqualsTheSnapshotItCameFrom() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector source = new GoalSelector();
+		source.addGoal(1, new RandomStrollGoal(null, 1.0));
+		source.addGoal(2, testGoal(true));
+		for (WrappedGoal goal : source.getAvailableGoals()) runningFlag().set(goal, true);
+		var snapshot = GoalCoverage.captureSelector(source);
+		GoalSelector installed = new GoalSelector();
+		installed.addGoal(1, new RandomStrollGoal(null, 1.0));
+		installed.addGoal(2, testGoal(true));
+
+		GoalCoverage.restoreSelector(installed, snapshot);
+
+		assertEquals(snapshot, GoalCoverage.captureSelector(installed));
+	}
+
+	private static AdapterAccessor.FieldAccessor runningFlag() throws AdapterAccessor.Mismatch {
+		return AdapterAccessor.field(GoalCoverage.SITE, WrappedGoal.class, "isRunning", boolean.class);
 	}
 
 	private static GoalSelector duplicateSelector() {

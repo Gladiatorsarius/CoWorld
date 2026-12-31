@@ -17,6 +17,10 @@ import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.animal.fish.AbstractSchoolingFish;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -85,8 +89,16 @@ public final class FlockLeaderRestoreGameTest {
 					followerId.set(follower.getUUID());
 					leader.discard();
 					follower.discard();
-					if (!restore(level, leaderId.get(), leaderState) || !restore(level, followerId.get(), followerState)) {
+					if (restore(level, leaderId.get(), leaderState) == null
+						|| restore(level, followerId.get(), followerState) == null) {
 						result.set("the school could not be restored");
+						return true;
+					}
+					// The install recaptures the row it just installed and refuses the chunk when the two differ, so the
+					// row a restore produces has to be the row the snapshot carried, byte for byte.
+					var difference = difference(followerState, EntityStateBytes.capture(level.getEntity(followerId.get())));
+					if (difference != null) {
+						result.set(difference);
 						return true;
 					}
 					return false;
@@ -117,10 +129,25 @@ public final class FlockLeaderRestoreGameTest {
 		});
 	}
 
-	private static boolean restore(ServerLevel level, UUID member, byte[] state) {
+	private static Entity restore(ServerLevel level, UUID member, byte[] state) {
 		var data = EntityRestoreCore.withoutPassengers(EntityStateBytes.decode(state, LIMITS));
 		Entity restored = EntityRestoreCore.create(level, member, Identifier.parse("minecraft:cod"), data).orElse(null);
-		return restored != null && level.addFreshEntity(restored);
+		if (restored == null || !level.addFreshEntity(restored)) return null;
+		return restored;
+	}
+
+	/** What the install's own check asks: the installed row has to capture back to the row it came from. */
+	private static String difference(byte[] snapshot, byte[] recaptured) {
+		if (Arrays.equals(snapshot, recaptured)) return null;
+		var want = CanonicalReader.decodeRoot(snapshot, LIMITS);
+		var have = CanonicalReader.decodeRoot(recaptured, LIMITS);
+		var keys = new TreeSet<String>(want.keySet());
+		keys.addAll(have.keySet());
+		var differ = new ArrayList<String>();
+		for (String key : keys) {
+			if (!Objects.equals(want.get(key), have.get(key))) differ.add(key);
+		}
+		return "the restored follower does not capture back to its snapshot: " + differ;
 	}
 
 	private static WrappedGoal followGoal(Mob mob) {

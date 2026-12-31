@@ -70,10 +70,15 @@ final class GoalCoverage {
 
 	/**
 	 * Whether a captured running goal of this class comes back running. The rule is the goal's class, because the
-	 * reference it would run on belongs to the goal's class and not to its captured state.
+	 * reference it would run on belongs to the goal's class and not to its captured state. A subclass of a listed
+	 * class inherits the rule: it inherits the dereference with it.
 	 */
 	static boolean restoresRunning(Class<?> goalClass, boolean capturedRunning) {
-		return capturedRunning && !RESTARTS_INSTEAD_OF_RUNNING.contains(goalClass);
+		if (!capturedRunning) return false;
+		for (Class<? extends Goal> listed : RESTARTS_INSTEAD_OF_RUNNING) {
+			if (listed.isAssignableFrom(goalClass)) return false;
+		}
+		return true;
 	}
 
 	static synchronized void verifySelectors() throws AdapterAccessor.Mismatch {
@@ -161,7 +166,10 @@ final class GoalCoverage {
 		for (WrappedGoal goal : ordered) {
 			CompoundTag entry = identity(goal);
 			entry.put("flags", flags(goal.getFlags()));
-			entry.putBoolean("running", goal.isRunning());
+			// The snapshot records what a restore produces, not what the source is running: the install recaptures the
+			// chunk it just restored and compares the rows byte for byte, so a flag captured as running and restored
+			// stopped would refuse the install of its own snapshot.
+			entry.putBoolean("running", restoresRunning(goal.getGoal().getClass(), goal.isRunning()));
 			List<GoalField> fields = overlays.get(goal.getGoal().getClass().getName());
 			if (fields != null) {
 				CompoundTag state = new CompoundTag();
@@ -182,6 +190,8 @@ final class GoalCoverage {
 			if (index < 0 || ordered.get(index) != goal || !goal.getFlags().contains(lock.getKey())) {
 				throw selectorMismatch();
 			}
+			// The same rule as the entry above: a goal the snapshot records stopped holds no flag in the snapshot.
+			if (!restoresRunning(goal.getGoal().getClass(), goal.isRunning())) continue;
 			locks.put(lock.getKey().name(), lockIdentity(goal, index));
 		}
 		data.put("locked_flags", locks);
