@@ -465,7 +465,7 @@ public final class CycleEnvelopeCodec {
 		return sorted;
 	}
 
-	private static int compareTargets(Target left, Target right) {
+	static int compareTargets(Target left, Target right) {
 		int kind = Integer.compare(targetKind(left), targetKind(right));
 		if (kind != 0) return kind;
 		int dimension = dimensionOf(left).compareTo(dimensionOf(right));
@@ -477,18 +477,27 @@ public final class CycleEnvelopeCodec {
 		return ((Group) left).id().compareTo(((Group) right).id());
 	}
 
-	private static int targetKind(Target target) {
+	static int targetKind(Target target) {
 		if (target instanceof Chunk) return CHUNK_TARGET;
 		if (target instanceof Group) return GROUP_TARGET;
 		throw new IllegalArgumentException("unsupported cycle target");
 	}
 
-	private static List<Map.Entry<History, Frontier>> sortedHistories(Map<History, Frontier> frontiers) {
+	/** The canonical history order: by dimension name, then by id. */
+	static int compareHistories(History left, History right) {
+		int dimension = left.dimension().compareTo(right.dimension());
+		return dimension != 0 ? dimension : left.id().compareTo(right.id());
+	}
+
+	/** The canonical chunk order: by x, then by z. */
+	static int compareChunks(Chunk left, Chunk right) {
+		int x = Integer.compare(left.x(), right.x());
+		return x != 0 ? x : Integer.compare(left.z(), right.z());
+	}
+
+	static List<Map.Entry<History, Frontier>> sortedHistories(Map<History, Frontier> frontiers) {
 		var entries = new ArrayList<>(frontiers.entrySet());
-		entries.sort((left, right) -> {
-			int dimension = left.getKey().dimension().compareTo(right.getKey().dimension());
-			return dimension != 0 ? dimension : left.getKey().id().compareTo(right.getKey().id());
-		});
+		entries.sort((left, right) -> compareHistories(left.getKey(), right.getKey()));
 		return entries;
 	}
 
@@ -499,12 +508,9 @@ public final class CycleEnvelopeCodec {
 		return sorted;
 	}
 
-	private static List<Map.Entry<Chunk, Boundary>> sortedChunks(Map<Chunk, Boundary> chunks) {
+	static List<Map.Entry<Chunk, Boundary>> sortedChunks(Map<Chunk, Boundary> chunks) {
 		var entries = new ArrayList<>(chunks.entrySet());
-		entries.sort((left, right) -> {
-			int x = Integer.compare(left.getKey().x(), right.getKey().x());
-			return x != 0 ? x : Integer.compare(left.getKey().z(), right.getKey().z());
-		});
+		entries.sort((left, right) -> compareChunks(left.getKey(), right.getKey()));
 		return entries;
 	}
 
