@@ -5,6 +5,7 @@ import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
@@ -144,6 +145,31 @@ class SubServerSnapshotInstallTest {
 		assertFalse(new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.FAILED,
 			new SubServerSnapshotInstall.Anchor(new ChunkPos(4, 5), 100, 3, 1, new BlockPos(4 * 16, 0, 5 * 16)))
 			.installed());
+	}
+
+	@Test
+	void aDestinationThatDiffersOutsideItsOneBlockSlotTakesTheGeneralInstall() {
+		// The one-slot step writes one block and compares the whole chunk afterwards. A destination whose entities or
+		// extra metadata are its own is refused only after that write, which costs the chunk, so it must not be routed
+		// there: one block slot apart and nothing else is the whole condition.
+		var blocks = new CompoundTag();
+		blocks.putString("row", "the snapshot's");
+		var before = new CompoundTag();
+		before.put("blocks", blocks);
+		before.putString("entities", "the destination's");
+		before.putString("extra", "the destination's");
+		var wanted = new CompoundTag();
+		wanted.put("blocks", blocks);
+		wanted.putString("entities", "the snapshot's");
+		wanted.putString("extra", "the destination's");
+		assertFalse(SubServerSnapshotInstall.differsOnlyInBlocks(before, wanted));
+		var sameEntities = new CompoundTag();
+		sameEntities.put("blocks", blocks);
+		sameEntities.putString("entities", "the destination's");
+		sameEntities.putString("extra", "the destination's");
+		assertTrue(SubServerSnapshotInstall.differsOnlyInBlocks(sameEntities, wanted));
+		sameEntities.putString("only_here", "the destination's");
+		assertFalse(SubServerSnapshotInstall.differsOnlyInBlocks(sameEntities, wanted));
 	}
 
 	@Test

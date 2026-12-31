@@ -45,6 +45,19 @@ final class PublishedLightGateTest {
 	}
 
 	@Test
+	void aRefusalSaysWhichReadItWas() {
+		// A reader waits for the next tail whichever kind it meets; an install that owns the column answers a queued
+		// column by replacing it, so the two refusals have to be tellable apart at the catch.
+		assertTrue(new PublishedLightGate.Busy().gate());
+		assertFalse(new PublishedLightGate.Busy().queuedColumn());
+		assertFalse(PublishedLightGate.Busy.queuedColumn("queued").gate());
+		assertTrue(PublishedLightGate.Busy.queuedColumn("queued").queuedColumn());
+		assertEquals("queued", PublishedLightGate.Busy.queuedColumn("queued").getMessage());
+		assertEquals(PublishedLightGate.Busy.Kind.MOVED, PublishedLightGate.Busy.moved("moved").kind());
+		assertFalse(PublishedLightGate.Busy.moved("moved").queuedColumn());
+	}
+
+	@Test
 	void failedReadAndNativeUpdateReleaseTheGate() {
 		var gate = new PublishedLightGate();
 		var fault = new IllegalStateException("fixture");

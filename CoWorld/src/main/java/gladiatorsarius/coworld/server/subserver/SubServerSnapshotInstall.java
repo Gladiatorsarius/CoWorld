@@ -117,6 +117,25 @@ public final class SubServerSnapshotInstall {
 		return new BlockPos(position.getMinBlockX() + 8, y, position.getMinBlockZ() + 8);
 	}
 
+	/**
+	 * Whether two captures disagree in the block list and nowhere else.
+	 *
+	 * <p>The one-slot step writes exactly one block slot and then compares the whole chunk with the snapshot, so every
+	 * other field has to be the source's already. A destination that differs in one block slot by coincidence - a chunk
+	 * loaded from a world save whose entities, extra metadata or random partition are its own - would be routed to that
+	 * step and refused only after its write, which drops the chunk. This decides the routing from the two roots the
+	 * caller already holds, so a destination that agrees in blocks and nowhere else takes the general install instead.
+	 */
+	static boolean differsOnlyInBlocks(CompoundTag before, CompoundTag wanted) {
+		for (String key : wanted.keySet()) {
+			if (!key.equals("blocks") && !Objects.equals(before.get(key), wanted.get(key))) return false;
+		}
+		for (String key : before.keySet()) {
+			if (!key.equals("blocks") && !wanted.contains(key)) return false;
+		}
+		return true;
+	}
+
 	/** The slot a chunk with nothing to write is anchored at. */
 	public record Anchor(ChunkPos position, long completedTick, long version, long generation, BlockPos selected) {
 		public Anchor {
@@ -301,16 +320,32 @@ public final class SubServerSnapshotInstall {
 				.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
 			var partitions = new RngCapture.Partitions();
 			partitions.install(position, partition);
-			byte[] before;
+			byte[] before = null;
 			try {
 				before = ChunkSnapshotCapture.captureAtTickTail(level, chunk, captureTick, entities, partitions);
 			} catch (PublishedLightGate.Busy busy) {
-				// The column's light has not settled, so this snapshot cannot be read at this tail. Nothing has been
-				// written and nothing has been compared: the caller offers the snapshot again rather than dropping the
-				// chunk, which is what FAILED from here used to do through untrustworthy().
-				CoWorldLog.debug("[subserver] snapshot deferred before reading chunk={} reason={}",
+				if (!busy.queuedColumn()) {
+					// The engine's worker holds the publication gate, or the publication moved under the read: this
+					// column cannot be read at this tail and the next one can. Nothing has been written and nothing
+					// compared, so the caller offers the snapshot again rather than dropping the chunk, which is what
+					// FAILED from here used to do through untrustworthy().
+					CoWorldLog.debug("[subserver] snapshot deferred before reading chunk={} reason={}",
+						position.x() + "," + position.z(), busy.getMessage());
+					return new Result(Outcome.PENDING_VERIFICATION, null, null);
+				}
+				// This column's own rows are queued and the engine has not published them. Waiting for a later tail is
+				// the wrong answer here, because nothing guarantees one: a chunk this child generated itself can hold
+				// queued light its unloaded neighbours never let the engine reconcile, and a reader then defers every
+				// tail until the snapshot is abandoned and re-offered, forever. This step is not only a reader - the
+				// general install replaces the column's light - so what is queued is work the install supersedes.
+				CoWorldLog.debug("[subserver] snapshot not compared chunk={} reason={}",
 					position.x() + "," + position.z(), busy.getMessage());
-				return new Result(Outcome.PENDING_VERIFICATION, null, null);
+			}
+			if (before == null) {
+				// Nothing was read, so there is nothing to compare against: a destination whose own light has not
+				// settled cannot be shown to hold the source's state, and the general step is the install for it.
+				return generalInstall(level, chunk, position, snapshot, session, limits, entities, randoms,
+					wanted, wantedRoot, captureTick, scope, boundary);
 			}
 			BlockPos slot;
 			if (Arrays.equals(before, wanted)) {
@@ -322,9 +357,12 @@ public final class SubServerSnapshotInstall {
 				var beforeBlocks = beforeRoot.getList("blocks")
 					.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
 				var only = SnapshotSlotDiff.between(level, position, beforeBlocks, wantedBlocks).only().orElse(null);
-				if (only == null) {
-					// More than one slot differs, so this destination never held the source's state: the general
-					// install replaces terrain, block entities, metadata, scheduled queues and light instead.
+				if (only == null || !differsOnlyInBlocks(beforeRoot, wantedRoot)) {
+					// Either more than one slot differs, or the captures disagree outside the blocks as well. Both are
+					// a destination that does not hold the source's state: the one-slot step writes one block and
+					// compares the whole chunk afterwards, so a difference it does not write can only fail there -
+					// after the write, which costs the chunk. The general install replaces terrain, block entities,
+					// metadata, scheduled queues and light instead, and is the step that reaches the snapshot.
 					return generalInstall(level, chunk, position, snapshot, session, limits, entities, randoms,
 						wanted, wantedRoot, captureTick, scope, boundary);
 				}

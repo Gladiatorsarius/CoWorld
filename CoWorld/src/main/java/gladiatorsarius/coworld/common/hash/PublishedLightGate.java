@@ -17,17 +17,40 @@ public final class PublishedLightGate {
 	 * package; the native tail capture that declines it is in this one.
 	 */
 	public static final class Busy extends IllegalStateException {
-		private final boolean gate;
+		/** What a caller that cannot read the light this tail is being told, in the terms it has to answer it. */
+		public enum Kind {
+			/** The engine's worker holds the gate: the publication pass is running right now. */
+			GATE,
+			/**
+			 * A section of the column being read has rows queued that the engine has not published. A caller that
+			 * only reads has to wait for a later tail; one that is about to replace the column's light does not,
+			 * because what is queued is the work its own install supersedes.
+			 */
+			QUEUED_COLUMN,
+			/** The publication moved under the read: the engine swapped its maps while this column was being read. */
+			MOVED
+		}
+
+		private final Kind kind;
 
 		Busy() {
 			super("native light reconciliation is in progress");
-			gate = true;
+			kind = Kind.GATE;
+		}
+
+		private Busy(Kind kind, String reason) {
+			super(reason);
+			this.kind = kind;
+		}
+
+		/** The same one-shot refusal from a read of a column whose own queued rows the engine has not published. */
+		public static Busy queuedColumn(String reason) {
+			return new Busy(Kind.QUEUED_COLUMN, reason);
 		}
 
 		/** The same one-shot refusal from a read that found the light mid-publication, with what it saw. */
-		Busy(String reason) {
-			super(reason);
-			gate = false;
+		public static Busy moved(String reason) {
+			return new Busy(Kind.MOVED, reason);
 		}
 
 		/**
@@ -35,7 +58,20 @@ public final class PublishedLightGate {
 		 * settled: the two are the same answer to a caller that retries, and not the same news in a log.
 		 */
 		public boolean gate() {
-			return gate;
+			return kind == Kind.GATE;
+		}
+
+		/**
+		 * Whether the column itself has queued rows the engine has not published. A reader waits for a later tail; an
+		 * install that owns the column replaces those rows instead of reading them, so this is not a reason to defer.
+		 */
+		public boolean queuedColumn() {
+			return kind == Kind.QUEUED_COLUMN;
+		}
+
+		/** What this refusal is, for a caller that answers each kind differently. */
+		public Kind kind() {
+			return kind;
 		}
 	}
 

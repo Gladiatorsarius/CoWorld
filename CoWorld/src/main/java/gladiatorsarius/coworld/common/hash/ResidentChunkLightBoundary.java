@@ -271,7 +271,7 @@ public final class ResidentChunkLightBoundary {
 	private static DataLayer publishedLayer(View view, long key) {
 		if (view.queued().containsKey(key)) {
 			// A section this column queued has not been published yet: the read is worth another tail, not a failure.
-			throw new PublishedLightGate.Busy("native target light still has queued layers");
+			throw PublishedLightGate.Busy.queuedColumn("native target light still has queued layers");
 		}
 		return view.published().getLayer(key);
 	}
@@ -281,7 +281,7 @@ public final class ResidentChunkLightBoundary {
 			if (access.visible().get(view.storage()) != view.published()) {
 				// The engine swapped its publication while this was read; the next tail reads a settled one. compare()
 				// already reads this as a queue, and a capture now reads it as a tail that cannot be read.
-				throw new PublishedLightGate.Busy("native light publication changed during verification");
+				throw PublishedLightGate.Busy.moved("native light publication changed during verification");
 			}
 		}
 	}
