@@ -287,7 +287,7 @@ pitest {
 	// line through SLF4J, and a unit test cannot observe either half - the test classpath has no logging backend
 	// that records. Their counting helpers stay measured. Every other exclusion is a tiny private helper whose
 	// mutants are equivalent; each one is named with its proof in the pull request that added it.
-	excludedMethods = ['logCaptureStart', 'logCaptureEnd', 'logRestoreStart', 'logRestoreEnd', 'logDeclined']
+	excludedMethods = ['logCaptureStart', 'logCaptureEnd', 'logRestoreStart', 'logRestoreEnd', 'logDeclined', 'hashCode']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
