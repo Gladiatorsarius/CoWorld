@@ -202,4 +202,59 @@ class WorldTransferReceiverTest {
 			assertArrayEquals(revision(), receiver.revisionId(), "a caller's later change must not move the revision");
 		}
 	}
+
+	@Test
+	void anEntryIsHeldOnlyWhenEveryRecordedByteIsHere() throws Exception {
+		byte[] data = content(10);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		try (WorldTransferReceiver receiver = new WorldTransferReceiver(manifest(entry), revision(),
+			temp.resolve("staging"))) {
+			assertFalse(receiver.holds(0));
+
+			receiver.accept(0, 0L, data);
+
+			assertTrue(receiver.holds(0), "the last byte is what makes the entry held");
+			assertFalse(receiver.holds(-1));
+			assertFalse(receiver.holds(1));
+			assertEquals(0L, receiver.received(1), "an entry this manifest does not have holds no bytes");
+		}
+	}
+
+	@Test
+	void aHeldListThatRepeatsAnIndexOrOverrunsTheManifestIsRefused() throws Exception {
+		byte[] data = content(4);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		try (WorldTransferReceiver receiver = new WorldTransferReceiver(manifest(entry), revision(),
+			temp.resolve("staging"))) {
+			assertThrows(SyncFailure.class, () -> receiver.verify(new int[] {0, 0}));
+			assertThrows(SyncFailure.class, () -> receiver.verify(new int[] {1}));
+			assertThrows(SyncFailure.class, () -> receiver.verify(new int[] {-1}));
+		}
+	}
+
+	@Test
+	void aClosedReceiverRefusesToVerify() throws Exception {
+		byte[] data = content(4);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		WorldTransferReceiver receiver = new WorldTransferReceiver(manifest(entry), revision(),
+			temp.resolve("staging"));
+		receiver.accept(0, 0L, data);
+		receiver.close();
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> receiver.verify(new int[0]));
+		assertTrue(failure.getMessage().contains("closed"), failure.getMessage());
+	}
+
+	@Test
+	void theRefusalNamesTheFirstMissingEntryNotTheLast() throws Exception {
+		WorldManifestEntry first = entry(WorldRoot.WORLD, "level.dat", content(4));
+		WorldManifestEntry second = entry(WorldRoot.PLAYERS, "player.dat", content(6));
+		try (WorldTransferReceiver receiver = new WorldTransferReceiver(manifest(first, second), revision(),
+			temp.resolve("staging"))) {
+			SyncFailure failure = assertThrows(SyncFailure.class, () -> receiver.verify(new int[0]));
+
+			assertTrue(failure.getMessage().contains("level.dat"), failure.getMessage());
+			assertFalse(failure.getMessage().contains("player.dat"), failure.getMessage());
+		}
+	}
 }
