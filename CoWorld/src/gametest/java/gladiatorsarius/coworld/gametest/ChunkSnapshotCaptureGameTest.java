@@ -2,7 +2,7 @@ package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.RngCapture;
-import gladiatorsarius.coworld.gametest.support.TickProbe;
+import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
 import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
@@ -24,6 +24,11 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class ChunkSnapshotCaptureGameTest {
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
+	/**
+	 * The window a case waits in for a tail its captures are readable at. A quiet tail is what the case needs and the
+	 * batch decides how often one comes, so the window is the case's own rather than the framework's default.
+	 */
+	private static final int WINDOW_TICKS = 200;
 
 	private static RngCapture.PartitionState seed(long value) {
 		var draws = new CompoundTag();
@@ -35,19 +40,18 @@ public final class ChunkSnapshotCaptureGameTest {
 		return RngCapture.PartitionState.read(draws);
 	}
 
-	@GameTest
+	@GameTest(maxTicks = WINDOW_TICKS)
 	public void twoCapturesAtTheSameTickAreIdentical(GameTestHelper helper) {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
-		var result = new AtomicReference<String>("no tail was tried");
+		var result = new AtomicReference<String>("no quiet tail was reached");
 		// A capture may decline for a reason that has nothing to do with this test: the neighbor-update queue is
-		// level-global, and the light engine publishes on its own thread, so one arbitrary tail can be one this capture
-		// refuses - the same refusal a live sender answers by asking again on a later tick. Taking the first tail as
-		// the verdict made that a flake ("No value present on tick 22"): the step now keeps its two captures for a
-		// tail where both are readable, and says how many tails declined if it never finds one.
-		var probe = TickProbe.open(80, server -> {
+		// level-global, the light engine publishes on its own thread, and every case in a batch shares the level. So the
+		// step opens at a tail those two guards are clear at (SnapshotTails), and a capture that still declines there -
+		// a chunk the level is done with, a boundary that no longer matches - is one it answers by asking again, the way
+		// a live sender does, and names if it never finds a tail where both are readable.
+		var probe = SnapshotTails.open(helper.getLevel(), WINDOW_TICKS, level -> {
 			try {
-				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
 				var randoms = new ServerChunkRandoms(ignored -> seed(9L));
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
@@ -77,12 +81,11 @@ public final class ChunkSnapshotCaptureGameTest {
 		});
 	}
 
-	@GameTest
+	@GameTest(maxTicks = WINDOW_TICKS)
 	public void anUnloadedChunkIsNotCaptured(GameTestHelper helper) {
-		var result = new AtomicReference<String>();
-		var probe = TickProbe.open(server -> {
+		var result = new AtomicReference<String>("no quiet tail was reached");
+		var probe = SnapshotTails.open(helper.getLevel(), WINDOW_TICKS, level -> {
 			try {
-				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), new ChunkPos(9_000, 9_000));
 				var randoms = new ServerChunkRandoms(ignored -> seed(9L));
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
