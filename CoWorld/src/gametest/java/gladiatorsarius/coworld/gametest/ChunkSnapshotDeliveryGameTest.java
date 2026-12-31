@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
@@ -16,7 +15,6 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
@@ -27,6 +25,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 import static gladiatorsarius.coworld.gametest.support.SnapshotChainFixtures.*;
 
 /**
@@ -50,16 +49,6 @@ public final class ChunkSnapshotDeliveryGameTest {
 	/** One fixed seed, so a second capture of the same chunk at the same tick is comparable byte for byte. */
 	private static final long SEED = 4711L;
 
-	private static RngCapture.PartitionState seed() {
-		var draws = new CompoundTag();
-		draws.putString("kind", RngCapture.State.LEGACY);
-		draws.putLong("seed", SEED);
-		draws.putByte("have_next_next_gaussian", (byte) 0);
-		draws.putDouble("next_next_gaussian", 0.0);
-		draws.putInt("position_state", 0);
-		return RngCapture.PartitionState.read(draws);
-	}
-
 	@GameTest(maxTicks = WINDOW_TICKS)
 	public void aSessionReceivesTheSnapshotOfItsChunk(GameTestHelper helper) {
 		var level = helper.getLevel();
@@ -74,7 +63,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 		var chain = new ServerChunkSnapshotChain(level.getServer()::getTickCount,
 			new ServerChunkCaptures(
 				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
-				new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed()), LIMITS),
+				new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed(SEED)), LIMITS),
 			owning(dimension, session, List.of(chunkPos)), still(dimension, 1, 0, origin), marks);
 		chain.join(session);
 
@@ -95,7 +84,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 						SnapshotPackets.Snapshot first = sent.get(0);
 						var bytes = new ServerChunkCaptures(
 							d -> tail.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
-							new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed()), LIMITS)
+							new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed(SEED)), LIMITS)
 							.capture(chunk, new ChunkSnapshotSender.Boundary(first.completedTick(), first.version(),
 								first.generation()))
 							.bytes();

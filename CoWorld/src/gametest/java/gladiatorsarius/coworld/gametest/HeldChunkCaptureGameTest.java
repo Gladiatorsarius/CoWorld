@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.gametest.support.HeldChunk;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
@@ -10,7 +9,6 @@ import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.StreamTagVisitor;
 import net.minecraft.nbt.TagType;
 import net.minecraft.world.level.ChunkPos;
@@ -28,6 +26,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
+
 /**
  * What a child may hold for a rejoin question, against a live level.
  *
@@ -44,16 +44,6 @@ public final class HeldChunkCaptureGameTest {
 	 * twenty ticks is a limit on the structure's setup, not on a chunk that is being loaded for the first time.
 	 */
 	private static final int VERDICT_TICKS = 200;
-
-	private static RngCapture.PartitionState seed(long value) {
-		var draws = new CompoundTag();
-		draws.putString("kind", RngCapture.State.LEGACY);
-		draws.putLong("seed", value);
-		draws.putByte("have_next_next_gaussian", (byte) 0);
-		draws.putDouble("next_next_gaussian", 0.0);
-		draws.putInt("position_state", 0);
-		return RngCapture.PartitionState.read(draws);
-	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChunkHeldWithoutTickingCapturesTheSameBytesTwice(GameTestHelper helper) {

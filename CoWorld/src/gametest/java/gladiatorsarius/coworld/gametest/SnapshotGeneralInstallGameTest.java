@@ -11,13 +11,11 @@ import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.RngCapture;
-import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.gametest.support.HeldChunk;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
-import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -41,6 +39,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 
 /**
  * The general install against a real chunk that does not match the snapshot.
@@ -742,7 +742,7 @@ public final class SnapshotGeneralInstallGameTest {
 			AtomicReference<SubServerSnapshotInstall.Pending> pending) {
 		if (result.get() != null) return;
 		if (pending.get() == null) {
-			var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)),
+			var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk, GENERATION)),
 				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, entities,
 				new SubServerChunkRandoms());
 			if (install.awaitsVerification()) {
@@ -876,24 +876,5 @@ public final class SnapshotGeneralInstallGameTest {
 	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes) {
 		return new Snapshot(new UUID(0L, 0xAA), level.dimension().identifier(), position.x(), position.z(),
 			level.getGameTime(), 1, GENERATION, bytes);
-	}
-
-	private static SubServerOwnership owning(ChunkPos position) {
-		var session = new UUID(0L, 0xAA);
-		var ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
-			@Override
-			public void retain(TransferUnit unit) {
-			}
-
-			@Override
-			public void release(TransferUnit unit) {
-			}
-		});
-		ownership.session(session);
-		var unit = new TransferUnit(net.minecraft.resources.Identifier.withDefaultNamespace("overworld"),
-			Set.of(position));
-		ownership.stopped(1, unit);
-		ownership.committed(1, new OwnerRef(session), GENERATION);
-		return ownership;
 	}
 }

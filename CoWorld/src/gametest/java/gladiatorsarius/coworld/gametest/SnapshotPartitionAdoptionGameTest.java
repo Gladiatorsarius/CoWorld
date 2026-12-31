@@ -5,14 +5,11 @@ import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
-import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
-import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.gametest.support.HeldChunk;
 import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
-import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -23,10 +20,11 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 
 /**
  * What a destination draws from after it installs a baseline.
@@ -233,7 +231,7 @@ public final class SnapshotPartitionAdoptionGameTest {
 			randoms.adopt(level.dimension().identifier(), chunk,
 				new RngCapture.PartitionState(destinationState(), 0));
 		}
-		var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)),
+		var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk, GENERATION)),
 			snapshot(level, chunk, bytes), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), randoms);
 		if (install.awaitsVerification()) {
 			awaiting.set(install.pending());
@@ -259,24 +257,5 @@ public final class SnapshotPartitionAdoptionGameTest {
 	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes) {
 		return new Snapshot(new UUID(0L, 0xAA), level.dimension().identifier(), position.x(), position.z(),
 			level.getGameTime(), 1, GENERATION, bytes);
-	}
-
-	private static SubServerOwnership owning(ChunkPos position) {
-		var session = new UUID(0L, 0xAA);
-		var ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
-			@Override
-			public void retain(TransferUnit unit) {
-			}
-
-			@Override
-			public void release(TransferUnit unit) {
-			}
-		});
-		ownership.session(session);
-		var unit = new TransferUnit(net.minecraft.resources.Identifier.withDefaultNamespace("overworld"),
-			Set.of(position));
-		ownership.stopped(1, unit);
-		ownership.committed(1, new OwnerRef(session), GENERATION);
-		return ownership;
 	}
 }

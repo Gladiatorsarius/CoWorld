@@ -4,14 +4,11 @@ import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.RngCapture;
-import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
-import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.gametest.support.HeldChunk;
 import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
-import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -23,9 +20,10 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 
 /**
  * The child's snapshot install against a real chunk.
@@ -92,7 +90,7 @@ public final class SnapshotInstallGameTest {
 				// later tail, and one that wrote the chunk and queued its light is verified at a later tail.
 				if (pending.get() == null) {
 					var install = SubServerSnapshotInstall.install(level,
-						SubServerSnapshotInstall.ownership(owning(position)), captured.get(),
+						SubServerSnapshotInstall.ownership(owning(position, GENERATION)), captured.get(),
 						new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms());
 					if (install.awaitsVerification()) {
 						pending.set(install.pending());
@@ -184,7 +182,7 @@ public final class SnapshotInstallGameTest {
 				// later tail, and one that wrote the chunk and queued its light is verified at a later tail.
 				if (pending.get() == null) {
 					var install = SubServerSnapshotInstall.install(level,
-						SubServerSnapshotInstall.ownership(owning(position)),
+						SubServerSnapshotInstall.ownership(owning(position, GENERATION)),
 						snapshot(level, position, captured.get()), new ChunkCatchUpSession(UUID.randomUUID()),
 						LIMITS, List.of(), new SubServerChunkRandoms());
 					if (install.awaitsVerification()) {
@@ -246,24 +244,5 @@ public final class SnapshotInstallGameTest {
 	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes) {
 		return new Snapshot(new UUID(0L, 0xAA), level.dimension().identifier(), position.x(), position.z(),
 			level.getGameTime(), 1, GENERATION, bytes);
-	}
-
-	private static SubServerOwnership owning(ChunkPos position) {
-		var session = new UUID(0L, 0xAA);
-		var ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
-			@Override
-			public void retain(TransferUnit unit) {
-			}
-
-			@Override
-			public void release(TransferUnit unit) {
-			}
-		});
-		ownership.session(session);
-		var unit = new TransferUnit(net.minecraft.resources.Identifier.withDefaultNamespace("overworld"),
-			Set.of(position));
-		ownership.stopped(1, unit);
-		ownership.committed(1, new OwnerRef(session), GENERATION);
-		return ownership;
 	}
 }
