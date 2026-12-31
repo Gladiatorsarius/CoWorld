@@ -851,6 +851,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.AbortApplied.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.InstallRefused.TYPE,
+			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(HandoverShadowPackets.ShadowHashReport.TYPE,
 			(payload, context) -> receiveShadowReport(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.SubServerFailed.TYPE,

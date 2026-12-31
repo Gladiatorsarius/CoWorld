@@ -59,6 +59,43 @@ class HandoverCoordinatorTest {
 		assertEquals(OwnershipLedger.ReservationStatus.ACTIVE, reservationStatus(0L));
 	}
 
+	/**
+	 * A destination that answered that it cannot install this unit is not offered it again. Without this the unit came
+	 * back on every round, was refused again, and burned the offer timeout until the caller's deadline ran out - while
+	 * the real server already held the state and could have gone on simulating it.
+	 */
+	@Test
+	void aUnitTheDestinationRefusedIsNotOfferedThereAgain() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		coordinator.receive(CLIENT, new HandoverPackets.InstallRefused(offer.id(), OVERWORLD, CHUNK.x(), CHUNK.z(),
+			0L, "install REFUSED_ENTITIES"), 1L);
+
+		assertTrue(reservation(offer.id()).isEmpty(), "the attempt ended on the refusal instead of at its timeout");
+		assertTrue(coordinator.begin(UNIT, SERVER, CLIENT, 2L).isEmpty(),
+			"and the unit is not offered to that destination again");
+		assertTrue(coordinator.begin(OTHER_UNIT, SERVER, CLIENT, 3L).isPresent(),
+			"while another unit still is: one refused chunk does not bar the destination");
+	}
+
+	@Test
+	void aRefusalFromARoleTheAttemptDoesNotNameEndsNothing() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		coordinator.receive(SERVER, new HandoverPackets.InstallRefused(offer.id(), OVERWORLD, CHUNK.x(), CHUNK.z(),
+			0L, "install REFUSED_ENTITIES"), 1L);
+
+		assertEquals(OwnershipLedger.ReservationStatus.ACTIVE, reservationStatus(offer.id()),
+			"the reporter comes from the connection, and the source is not the destination this attempt names");
+		coordinator.abort(offer.id(), 2L);
+		assertTrue(coordinator.begin(UNIT, SERVER, CLIENT, 3L).isPresent(),
+			"and nothing was remembered against the unit, so it is offered again once the attempt ends");
+	}
+
 	@Test
 	void beginRefusesARoleWithoutAPeer() {
 		connect(SERVER);

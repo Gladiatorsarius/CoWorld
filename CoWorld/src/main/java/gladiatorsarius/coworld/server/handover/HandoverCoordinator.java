@@ -117,6 +117,18 @@ public final class HandoverCoordinator {
 	private final StopEligibility eligibility;
 	private final Function<OwnershipLedger.Owner, Peer> peers;
 	private final Map<Long, OwnershipLedger.Offer> active = new LinkedHashMap<>();
+	/**
+	 * Units a destination has said it cannot install, with the reason it gave, so no later round offers one there
+	 * again. Bounded because a session can refuse many units over a long life and this map outlives them; the oldest
+	 * entry goes first, which only costs a retry of the unit that was refused longest ago.
+	 */
+	private final Map<RefusedUnit, String> refusedUnits = new LinkedHashMap<>();
+
+	/** One destination's refusal of one unit, which is what the next offer would repeat. */
+	private record RefusedUnit(OwnershipLedger.Owner destination, TransferUnit unit) { }
+
+	/** How many refused units are remembered before the oldest is forgotten. */
+	private static final int MAX_REFUSED_UNITS = 512;
 	/** The attempts this coordinator began itself, which the caller's own stop-time rule answers for. */
 	private final Set<Long> begun = new LinkedHashSet<>();
 	/** Told about every commit before the commit payload leaves, so a listener's message reaches a role first. */
@@ -160,6 +172,17 @@ public final class HandoverCoordinator {
 		if (unit == null || source == null || destination == null
 				|| peers.apply(source) == null || peers.apply(destination) == null) {
 			return Optional.empty();
+		}
+		if (unit != null && destination != null) {
+			var refused = refusedUnits.get(new RefusedUnit(destination, unit));
+			if (refused != null) {
+				// This destination already answered that it cannot install this unit, and said why. Offering it again
+				// would burn the offer timeout on every round until a caller's deadline, which is exactly what a chunk
+				// this child cannot read used to cost while the real server already held the state.
+				CoWorldLog.debug("[handover] offer skipped unit={} destination={} reason={}", unit, destination,
+					refused);
+				return Optional.empty();
+			}
 		}
 		var started = ledger.offer(unit, source, destination, now).flatMap(offer -> start(offer, now));
 		started.ifPresent(offer -> begun.add(offer.id()));
@@ -402,6 +425,8 @@ public final class HandoverCoordinator {
 			case HandoverPackets.Ready ready -> ready(ready, message.reporter(), message.now());
 			case HandoverPackets.FinalMarker marker -> finalMarker(marker, message.reporter(), message.now());
 			case HandoverPackets.Installed installed -> installed(installed, message.reporter(), message.now());
+			case HandoverPackets.InstallRefused refused ->
+				installRefused(refused, message.reporter(), message.now());
 			case HandoverPackets.AbortApplied applied -> abortApplied(applied, message.reporter(), message.now());
 			default -> { }
 		}
@@ -474,6 +499,37 @@ public final class HandoverCoordinator {
 		CoWorldLog.debug("[handover] final marker attempt={} tick={} destination={}", offer.id(), now,
 			offer.destination());
 		send(offer.destination(), offer.id(), marker, now);
+	}
+
+	/**
+	 * The destination's answer that this attempt's unit will not install there, with the cause it gave.
+	 *
+	 * <p>The attempt ends here rather than at its offer timeout, and the unit is not offered to that destination again
+	 * for the session. A chunk whose own state this child cannot read refuses every attempt at the same state, so
+	 * retrying it only spends the deadline the caller is waiting on; the real server keeps simulating the unit in the
+	 * meantime, which is the safe side of the choice.
+	 */
+	private void installRefused(HandoverPackets.InstallRefused refused, OwnershipLedger.Owner reporter, long now) {
+		var offer = active.get(refused.attemptId());
+		if (offer == null) {
+			CoWorldLog.debug("[handover] install refusal for an attempt this coordinator does not hold attempt={}",
+				refused.attemptId());
+			return;
+		}
+		if (!offer.destination().equals(reporter)) {
+			// The reporter is taken from the authenticated connection, so a refusal from a role this attempt does not
+			// name is another session's message or a stale one, and neither may end this attempt.
+			CoWorldLog.info("[handover] install refusal from a role the attempt does not name attempt={} reporter={}",
+				refused.attemptId(), reporter);
+			return;
+		}
+		CoWorldLog.info("[handover] install refused attempt={} unit={} reason={}", refused.attemptId(), offer.unit(),
+			refused.reason());
+		refusedUnits.put(new RefusedUnit(offer.destination(), offer.unit()), refused.reason());
+		while (refusedUnits.size() > MAX_REFUSED_UNITS) {
+			refusedUnits.remove(refusedUnits.keySet().iterator().next());
+		}
+		abort(refused.attemptId(), now);
 	}
 
 	private void installed(HandoverPackets.Installed installed, OwnershipLedger.Owner reporter, long now) {
