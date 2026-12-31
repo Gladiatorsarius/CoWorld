@@ -111,6 +111,17 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		return asking.size();
 	}
 
+	/**
+	 * Drop a question this child never answered: the key is released so a later question can probe the chunk again,
+	 * and the chunk is recorded absent, which is the answer a chunk this child cannot prove it holds gets.
+	 */
+	@Override
+	public void forget(Identifier dimension, ChunkPos position) {
+		Key key = Key.of(dimension, position);
+		asking.remove(key);
+		answers.put(key, ChildChunkHashes.Presence.ABSENT);
+	}
+
 	@Override
 	public ChildChunkHashes.Presence exists(Identifier dimension, ChunkPos position) {
 		Objects.requireNonNull(dimension, "dimension");
