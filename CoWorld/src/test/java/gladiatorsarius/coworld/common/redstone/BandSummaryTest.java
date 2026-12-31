@@ -792,4 +792,39 @@ class BandSummaryTest {
 
         assertArrayEquals(indices, BandSummary.fromBytes(band.toBytes()).indices());
     }
+
+    /** The base is checked on its own: its cell can sit outside the height while the head stays inside it. */
+    @Test
+    void refusesAProposalWhoseBaseAloneIsOutsideTheBuildHeight() {
+        var proposal = new BandSummary.Proposal(-18, MIN_Y - 1, -24, -18, MIN_Y, -24, List.of(), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    @Test
+    void refusesAProposalWhoseHeadAloneIsOutsideTheBuildHeight() {
+        var proposal = new BandSummary.Proposal(-18, MIN_Y, -24, -18, MIN_Y - 1, -24, List.of(), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    /** The band's own bottom is inside it, and the cell one above its top is not. */
+    @Test
+    void keepsProposalCellsToTheBuildHeight() {
+        var onTheFloor = new BandSummary.Proposal(-18, MIN_Y, -24, -18, MIN_Y + 1, -24, List.of(), List.of());
+        assertEquals(List.of(onTheFloor), withProposals(List.of(onTheFloor)).proposals());
+
+        var aboveTheTop = new BandSummary.Proposal(-18, MAX_Y, -24, -18, MAX_Y - 1, -24, List.of(), List.of());
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(aboveTheTop)));
+    }
+
+    /** The identity strings travel with the summary, so each of them has to survive the wire at its full length. */
+    @Test
+    void roundTripsADimensionAtItsCharBound() {
+        var dimension = "d".repeat(BandSummary.MAX_DIMENSION_CHARS);
+        var summary = summary(dimension, "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y, -2, List.of("minecraft:air"),
+                List.of(), List.of(), List.of(), List.of());
+
+        assertEquals(dimension, BandSummary.fromBytes(summary.toBytes()).dimension());
+    }
 }
