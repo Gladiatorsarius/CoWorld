@@ -184,7 +184,9 @@ jobs:
           curl -sSL -o "server/mods/fabric-api-$fabricapiversion.jar" \
             "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/$fabricapiversion/fabric-api-$fabricapiversion.jar"
           printf 'eula=true\n' > server/eula.txt
-          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\n' > server/server.properties
+          # Creative, because the forwarded-action test breaks blocks: a survival break is a start-and-finish pair
+          # the server times itself, and an instant one is refused before it can be forwarded.
+          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\ngamemode=creative\n' > server/server.properties
           # The chain's later links are debug lines only, and the child inherits this config through the synced
           # revision, so the child's own install lines exist only when the real server's log level is debug.
           # The offer timeout is the real server's budget for one uncommitted attempt, and its 100-tick (5 second)
@@ -192,7 +194,9 @@ jobs:
           # client relays them over a loopback link to a child that installs them at a paused tail, and the child then
           # answers readiness. At the default the attempt aborted before that answer, so the chain never reached the
           # stop at all. The timeout is raised for this job only; the shipped default stays 100.
-          printf 'log_level=debug\nhandover_offer_timeout_ticks=12000\n' > server/config/coworld-server.properties
+          # Player-input forwarding is switched on here and only here, so the forwarded-action test has an action to
+          # forward: the shipped default stays off.
+          printf 'log_level=debug\nhandover_offer_timeout_ticks=12000\nforward_player_input=true\n' > server/config/coworld-server.properties
           # The launch verdict is per mod file: a jar the table does not know vetoes the launch, so mods/ holds only
           # these two. The digests are printed beside the pin the shipped table carries, because a pin that no longer
           # matches its jar vetoes the launch for every client, and that is invisible from the verdict alone.
@@ -275,6 +279,25 @@ jobs:
           if grep -rFq 'Failed to open OpenAL device' build/run/clientGameTest/logs/; then
             echo 'the client could not open its audio device, so it ran with sound off'
             exit 1
+          fi
+      - name: report whether a player action reached the owner of the chunk it touched
+        # A report, not a gate. The forwarded half of the action path cannot be produced from this job: a client moves
+        # only its own copy of the player, the real server refuses that move, and the action is then rejected before any
+        # write carries the mark, so the server's log holds no forwarded action and not even the "player action not
+        # forwarded" line. Forwarding and the confirmed drop are proven in the gametest job, by
+        # ForwardedActionServerGameTest, where the unit and the acting player are both under the test's control.
+        # The lines are still printed when they do appear, because a run that produces them is worth seeing.
+        if: ${{ always() && github.event.inputs.client_gametest_only == '' }}
+        run: |
+          if grep -Fq '[deltasync] input forwarded session=' server.log; then
+            echo '::notice::a player action was forwarded to the owner of the chunk it touched'
+          else
+            echo '::notice::no player action was forwarded from this client run (expected: the server refuses a client-side move, so nothing lands in an owned chunk)'
+          fi
+          if grep -Fq '[deltasync] input drop confirmed player=' server.log; then
+            echo '::notice::a forwarded break was confirmed and its drop produced'
+          else
+            echo '::notice::no forwarded break was confirmed in this client run (expected: see ForwardedActionServerGameTest in the gametest job)'
           fi
       - name: stop the dedicated server after the accepting run
         run: |
