@@ -287,7 +287,7 @@ pitest {
 		'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.protocol.*',
 		'gladiatorsarius.coworld.common.redstone.*', 'gladiatorsarius.coworld.common.simdistance.*',
 		'gladiatorsarius.coworld.common.sync.*', 'gladiatorsarius.coworld.common.types.*']
-	targetTests = ['gladiatorsarius.coworld.common.hash.*']
+	targetTests = ['gladiatorsarius.coworld.common.*']
 	// The adapter's five log methods are not measured: each one asks the shared debug switch and then writes one
 	// line through SLF4J, and a unit test cannot observe either half - the test classpath has no logging backend
 	// that records. Their counting helpers stay measured. Every other exclusion is a tiny private helper whose
