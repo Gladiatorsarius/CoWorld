@@ -180,6 +180,46 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	public static BorderBandCaptureDriver bandCapture() {
 		return borders;
 	}
+
+	/**
+	 * The owners a game test claims its chunk at, and the player an action for that chunk is sent to. Both are null on
+	 * a shipped server, which reads its own ledger and its own session view instead.
+	 */
+	private static java.util.function.Function<ChunkHashComparer.ChunkKey,
+		java.util.Optional<InputScope<ChunkHashComparer.ChunkKey>>> inputOwnersForTest;
+	private static java.util.function.Function<UUID, ServerPlayer> inputOwnerPlayerForTest;
+
+	/**
+	 * The input path's wiring for one game test: the path, the owner its chunk is claimed at, the owner's player and
+	 * the drop ledger, in the same shape as {@link #bandCapture()}. A game test that proves the forwarding chain needs
+	 * a chunk a child owns, a session with a player and a route for it, and none of those exist without a client.
+	 *
+	 * <p>The returned action puts every shipped value back, so a test that fails halfway leaves the server as it found
+	 * it. Nothing here changes what the server does on its own: with nothing installed every read below is the one the
+	 * server has always made.
+	 */
+	public static Runnable installInputWiringForTest(ServerInputPath path,
+			java.util.function.Function<ChunkHashComparer.ChunkKey,
+				java.util.Optional<InputScope<ChunkHashComparer.ChunkKey>>> owners,
+			java.util.function.Function<UUID, ServerPlayer> ownerPlayer, PendingDrops drops) {
+		var previousPath = inputPath;
+		var previousOwners = inputOwnersForTest;
+		var previousPlayer = inputOwnerPlayerForTest;
+		var previousDrops = pendingDrops;
+		var previousForward = forwardPlayerInput;
+		inputPath = path;
+		inputOwnersForTest = owners;
+		inputOwnerPlayerForTest = ownerPlayer;
+		pendingDrops = drops;
+		forwardPlayerInput = true;
+		return () -> {
+			inputPath = previousPath;
+			inputOwnersForTest = previousOwners;
+			inputOwnerPlayerForTest = previousPlayer;
+			pendingDrops = previousDrops;
+			forwardPlayerInput = previousForward;
+		};
+	}
 	private static ConsolidationDriver consolidation;
 	private static ConsolidationPreparation consolidationPreparation;
 	private static ConsolidationCoordinator consolidationCoordinator;
@@ -1678,6 +1718,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static java.util.Optional<InputScope<
 			ChunkHashComparer.ChunkKey>> committedOwner(
 			ChunkHashComparer.ChunkKey chunk) {
+		var test = inputOwnersForTest;
+		if (test != null) return test.apply(chunk);
 		var spine = ownership;
 		if (spine == null) return java.util.Optional.empty();
 		var committed = spine.ledger().ownership(chunk.dimension(), chunk.position());
@@ -1858,13 +1900,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (forwarding.decision() != ServerInputForwarding.Decision.FORWARDED) {
 			return false;
 		}
+		var test = inputOwnerPlayerForTest;
 		var view = snapshotSessions;
-		var player = view == null ? null : view.player(owner);
+		var player = test != null ? test.apply(owner) : (view == null ? null : view.player(owner));
 		if (player == null) return false;
 		var delivery = InputRelay.delivery(forwarding.frame().orElseThrow());
 		long bytes = InputPackets.accountedBytes(delivery);
 		var sync = CoWorldServer.sync;
-		if (sync == null || !sync.chargeRelay(player, (int) Math.min(Integer.MAX_VALUE, bytes))) {
+		// A player a game test installed has no session and so no transfer budget: charging it would refuse the action
+		// before it could be sent, which is a property of the fixture rather than of the path.
+		if (test == null
+				&& (sync == null || !sync.chargeRelay(player, (int) Math.min(Integer.MAX_VALUE, bytes)))) {
 			CoWorldLog.debug("[deltasync] input not sent session={} bytes={} reason=budget", owner, bytes);
 			return false;
 		}
