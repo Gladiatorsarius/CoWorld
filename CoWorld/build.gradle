@@ -309,7 +309,7 @@ pitest {
 		'restoreFlagAtPausedTickTail', 'restoreFluidTicks', 'restoreLight', 'restoreOverlay', 'restoreSubTickCount',
 		'sameHeightmapObjects', 'save', 'setSubTickCount', 'startAtTickTail', 'stateName', 'verifyAtPausedTickTail',
 		'applyLive', 'applyNextAtPausedTickTailLive', 'lambda$applyNextAtPausedTickTailLive$*', 'blockIdLive',
-		'changedSlotsLive', 'copySelectedBlockEntityRowLive', 'declaresVersionLive', 'removeDirectoriesLive', 'sweepStagingLive', 'writeIndicesLive', 'stageBlockPalettesLive', 'lambda$changedSlotsLive$*', 'dispatchLive', 'lambda$dispatchLive$*', 'entryLive',
+		'changedSlotsLive', 'copySelectedBlockEntityRowLive', 'declaresVersionLive', 'removeDirectoriesLive', 'sweepStagingLive', 'writeIndicesLive', 'stageBlockPalettesLive', 'lambda$changedSlotsLive$*', 'loadManifest', 'dispatchLive', 'lambda$dispatchLive$*', 'entryLive',
 		'onChunkEdgeLive', 'captureHeightmapsLive', 'captureLive', 'captureTarget', 'compareLive', 'currentHeightmapsLive',
 		'differingEntityLive', 'ensureLiveVerified', 'entityIdsLive', 'fluidIdLive', 'copySlots', 'ended', 'hasRoom', 'positionOf', 'release', 'snapshotBytes', 'readCooldown', 'readFlag', 'readUnreachableSince', 'sensorKey', 'verifyCoverage', 'verifySites', 'stageTerrain', 'tokenText', 'unpackLive',
 		'withEntitiesLive', 'withProperty', 'withinLimit', 'writePublishedLayers',
