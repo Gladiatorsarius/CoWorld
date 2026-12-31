@@ -469,4 +469,49 @@ class CanonicalWriterTest {
 
 		assertArrayEquals(hex("0a00000001" + "00000005696e6e6572" + "0a00000000"), writer.toByteArray());
 	}
+
+	/**
+	 * A compound that starts after an earlier member is moved down over the space that member left behind, so its
+	 * start is not the buffer's own start: the writer has to keep the two apart.
+	 */
+	@Test
+	void writesACompoundAfterAnEarlierMember() {
+		var writer = new CanonicalWriter().rootCompound()
+			.putInt("a", 1)
+			.beginCompound("inner")
+			.putInt("b", 2)
+			.end()
+			.end();
+
+		assertArrayEquals(hex("0a00000002" + "00000001610300000001"
+			+ "00000005696e6e65720a0000000100000001620300000002"), writer.toByteArray());
+	}
+
+	/** A member's length is what the compound's own size is built from, so a string member has to carry its length. */
+	@Test
+	void writesATwoMemberCompoundWithAString() {
+		var writer = new CanonicalWriter().rootCompound()
+			.putString("a", "x")
+			.putInt("b", 2)
+			.end();
+
+		assertArrayEquals(hex("0a00000002" + "0000000161080000000178" + "00000001620300000002"),
+			writer.toByteArray());
+	}
+
+	/** An array's elements sit one element width apart, not all at the first element's offset. */
+	@Test
+	void writesEveryElementOfAnIntArrayAtItsOwnOffset() {
+		var writer = new CanonicalWriter().rootCompound().beginList("l").addIntArray(new int[]{1, 2, 3}).end().end();
+
+		assertArrayEquals(hex("000000010000000200000003"), lastBytes(writer.toByteArray(), 12));
+	}
+
+	@Test
+	void writesEveryElementOfALongArrayAtItsOwnOffset() {
+		var writer = new CanonicalWriter().rootCompound().beginList("l").addLongArray(new long[]{1L, 2L, 3L}).end().end();
+
+		assertArrayEquals(hex("000000000000000100000000000000020000000000000003"),
+			lastBytes(writer.toByteArray(), 24));
+	}
 }
