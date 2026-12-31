@@ -278,9 +278,10 @@ pitest {
 	}
 	// Every package of the shared language both endpoints must agree on is measured, and a package
 	// stays in only while its unit tests reach every mutant in it. What is left out is what only exists
-	// inside a running game: the mixins, which rewrite game classes as they load, and CoWorldCommon, the
-	// mod initializer. Nothing else is excluded.
-	targetClasses = ['gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.cyclesync.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.common.hash.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.redstone.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.simulation.*', 'gladiatorsarius.coworld.common.sync.*', 'gladiatorsarius.coworld.common.types.*']
+	// inside a running game: the mixins, which rewrite game classes as they load; CoWorldCommon, the mod
+	// initializer; and common.simulation, whose one class asks a live ServerLevel and LevelChunk whether a
+	// resident chunk may dispatch its scheduled ticks, so no unit test can drive it. Nothing else is excluded.
+	targetClasses = ['gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.cyclesync.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.common.hash.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.redstone.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.sync.*', 'gladiatorsarius.coworld.common.types.*']
 	targetTests = ['gladiatorsarius.coworld.common.*']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
