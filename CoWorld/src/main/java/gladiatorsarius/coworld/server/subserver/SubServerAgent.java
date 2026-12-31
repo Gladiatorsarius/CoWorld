@@ -1043,15 +1043,6 @@ public final class SubServerAgent {
 	}
 
 	/**
-	 * Tell the real server that one attempt's unit will not install here, with the cause this child gave. Until this
-	 * frame existed the refusal was silent: the server saw a stalled attempt, waited out the offer timeout, and offered
-	 * the unit again, so a chunk whose own state cannot be read was retried until the caller's deadline ran out. The
-	 * real server ends the attempt on this frame and stops offering the unit to this child for the session.
-	 *
-	 * <p>Only an attempt this child was offered is reported. A view chunk's snapshot is authorized by no offer, and a
-	 * refusal of one ends nothing the server is waiting on.
-	 */
-	/**
 	 * Whether a refused install is one this child cannot recover from at all, which is the only kind worth ending the
 	 * attempt over.
 	 *
@@ -1069,6 +1060,15 @@ public final class SubServerAgent {
 		};
 	}
 
+	/**
+	 * Tell the real server that one attempt's unit will not install here, with the cause this child gave. Until this
+	 * frame existed the refusal was silent: the server saw a stalled attempt, waited out the offer timeout, and offered
+	 * the unit again, so a refusal that cannot clear was retried until the caller's deadline ran out. The real server
+	 * ends the attempt on this frame and stops offering the unit to this child for the session.
+	 *
+	 * <p>Only an attempt this child was offered is reported. A view chunk's snapshot is authorized by no offer, and a
+	 * refusal of one ends nothing the server is waiting on.
+	 */
 	private void reportInstallRefused(SnapshotPackets.Snapshot snapshot, SubServerSnapshotInstall.Outcome refusal) {
 		var session = ownership.session();
 		if (session.isEmpty()) {
