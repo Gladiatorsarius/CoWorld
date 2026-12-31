@@ -18,6 +18,23 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EntityCaptureTest {
+	@Test
+	void theSavedRotationAcceptsItsOwnLimits() {
+		assertEquals(-90.0F, rotationPitch(-90.0F));
+		assertEquals(90.0F, rotationPitch(90.0F));
+		assertThrows(IllegalStateException.class, () -> rotationPitch(-90.5F));
+		assertThrows(IllegalStateException.class, () -> rotationPitch(90.5F));
+	}
+
+	private static float rotationPitch(float pitch) {
+		var data = new CompoundTag();
+		var rotation = new ListTag();
+		rotation.add(FloatTag.valueOf(0.0F));
+		rotation.add(FloatTag.valueOf(pitch));
+		data.put("Rotation", rotation);
+		return EntityCapture.readSavedRotation(data).y;
+	}
+
 	private static final UUID UUID_A = new UUID(0x0000000000000000L, 0x0000000000000000L);
 	private static final UUID UUID_B = new UUID(0x7fffffffffffffffL, 0xffffffffffffffffL);
 	private static final UUID UUID_C = new UUID(0x8000000000000000L, 0x0000000000000000L);
