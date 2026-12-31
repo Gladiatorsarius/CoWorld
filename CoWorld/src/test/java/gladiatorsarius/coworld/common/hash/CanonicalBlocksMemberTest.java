@@ -190,6 +190,15 @@ class CanonicalBlocksMemberTest {
 	}
 
 	@Test
+	void anEmptyArrayWhoseLengthEndsTheRootIsComplete() {
+		// The length field is the last four bytes and says zero: the value ends exactly with the array.
+		byte[] element = concat(new byte[]{7}, intBytes(0));
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), element)));
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	@Test
 	void aScalarThatEndsExactlyAtTheRootIsAScalar() {
 		// Each tag's payload is the last bytes of the array: the value is complete, so the walk must accept it.
 		int[][] scalars = {{1, 1}, {2, 2}, {3, 4}, {4, 8}};
