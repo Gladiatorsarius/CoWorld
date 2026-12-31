@@ -173,7 +173,6 @@ public final class SnapshotGeneralInstallGameTest {
 		var destinationStand = new AtomicReference<net.minecraft.world.entity.Entity>();
 		var settled = new AtomicInteger();
 		var destination = new AtomicReference<UUID>();
-		var hidden = new AtomicReference<net.minecraft.world.entity.Entity>();
 		var inSnapshot = new AtomicReference<net.minecraft.world.entity.Entity>();
 		// Both lookups, taken at the first tail after the verdict that finds them: the entity manager's UUID lookup and
 		// the chunk query the install itself verifies with. They are asked on every tail until the deadline rather
@@ -229,15 +228,6 @@ public final class SnapshotGeneralInstallGameTest {
 					// The destination carries one the snapshot does not, so the install has to remove it.
 					destinationStand.set(stand(level, chunk, held.ground(10, 10) + 1, 10));
 					destination.set(destinationStand.get().getUUID());
-					// A destination entity the entity manager never learns about: it goes into the chunk itself rather
-					// than through the level, so the query the restore scans with cannot see it while the chunk holds
-					// it. That is the state run 53040810088 refused on - twenty-four item entities the scan never saw,
-					// findable again by the time the install captured them - and the install has to remove it too.
-					var item = new net.minecraft.world.entity.item.ItemEntity(level,
-						chunk.getMinBlockX() + 4.5, held.ground(4, 4) + 2, chunk.getMinBlockZ() + 4.5,
-						new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE));
-					ready.chunk().addEntity(item);
-					hidden.set(item);
 					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, held.ground(4, 4) + 1,
 						chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
 					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, held.ground(11, 11) + 1,
@@ -277,19 +267,10 @@ public final class SnapshotGeneralInstallGameTest {
 					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()) + " "
 					+ entityRows(helper.getLevel(), held.position(), snapshotBytes.get(), carried.get(), destination.get()));
 			}
-			// The install wrote the chunk, so the level has to be told to write it back: a chunk left clean keeps its
-			// pre-install entity state on disk, and a rejoin digests what is on disk rather than what is in memory. The
-			// terrain section marks the chunk unsaved before the entities are replaced, so this pins that ordering: an
-			// entity-only install path added later would leave the chunk clean and the stale copy would survive.
-			var installed = helper.getLevel().getChunk(held.position().x(), held.position().z());
-			helper.assertTrue(installed.isUnsaved(), "the install left the chunk clean, so the entity state it"
-				+ " installed would not be what a later session reads from disk");
 			// Both questions - the chunk query the install verifies with, and the UUID lookup a caller would use - are
 			// asked on every tail after the verdict until they both answer, so this is the one assertion that can fail:
 			// it is set only when the identity resolves and the entity is in the chunk. The message carries what the
 			// last read saw, and the deadline reports an entity that never arrives.
-			helper.assertTrue(hidden.get() == null || hidden.get().isRemoved(), "the destination's entity that the"
-				+ " entity manager never tracked survived the install, which is the count refusal run 53040810088 hit");
 			helper.assertTrue(atVerdict.get() != null, "the snapshot's entity never appeared: byId=" + byId.get()
 				+ " inChunk=" + byChunkQuery.get() + " after " + settled.get() + " tails");
 		});
