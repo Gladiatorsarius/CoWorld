@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.common.handover;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
+import gladiatorsarius.coworld.common.protocol.ConsolidationPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -9,6 +10,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -208,6 +210,31 @@ class HandoverRelayTest {
 		var decoded = assertInstanceOf(HandoverShadowPackets.ShadowHashReport.class, HandoverRelay.payload(frame));
 		assertEquals(7L, decoded.attemptId());
 		assertArrayEquals(new byte[HandoverShadowPackets.HASH_BYTES], decoded.digest(EAST));
+	}
+
+	@Test
+	void framesAPrepareRequestWithItsOwnTag() {
+		var request = new ConsolidationPackets.PrepareRequest(OVERWORLD, Set.of(WEST, EAST));
+
+		assertRelays(HandoverRelay.PREPARE_REQUEST, request);
+		assertEquals(request, HandoverRelay.payload(HandoverRelay.frame(request)));
+	}
+
+	@Test
+	void framesAPreparedObservationWithItsOwnTag() {
+		var prepared = new ConsolidationPackets.Prepared(List.of(new ConsolidationPackets.History(
+			OVERWORLD, STATE, 5, Map.of(WEST, 3L, EAST, 4L))));
+
+		assertRelays(HandoverRelay.PREPARED, prepared);
+		assertEquals(prepared, HandoverRelay.payload(HandoverRelay.frame(prepared)));
+	}
+
+	@Test
+	void framesAnAttemptAnswerWithItsOwnTag() {
+		var attempt = new ConsolidationPackets.Attempt(7L, true);
+
+		assertRelays(HandoverRelay.ATTEMPT, attempt);
+		assertEquals(attempt, HandoverRelay.payload(HandoverRelay.frame(attempt)));
 	}
 
 	@Test

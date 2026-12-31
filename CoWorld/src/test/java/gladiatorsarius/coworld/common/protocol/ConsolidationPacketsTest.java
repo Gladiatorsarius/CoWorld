@@ -270,6 +270,7 @@ class ConsolidationPacketsTest {
         assertEquals(ConsolidationPackets.Applied.TYPE, applied.type());
         assertEquals(ConsolidationPackets.PrepareRequest.TYPE,
                 new ConsolidationPackets.PrepareRequest(WORLD, Set.of(new ChunkPos(0, 0))).type());
+        assertEquals(ConsolidationPackets.Attempt.TYPE, new ConsolidationPackets.Attempt(7L, true).type());
     }
 
     @Test
