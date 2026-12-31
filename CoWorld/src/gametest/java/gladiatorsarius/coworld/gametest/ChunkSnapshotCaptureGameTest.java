@@ -39,17 +39,31 @@ public final class ChunkSnapshotCaptureGameTest {
 	public void twoCapturesAtTheSameTickAreIdentical(GameTestHelper helper) {
 		var position = helper.absolutePos(new BlockPos(0, 1, 0));
 		var chunkPos = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
-		var result = new AtomicReference<String>();
-		var probe = TickProbe.open(server -> {
+		var result = new AtomicReference<String>("no tail was tried");
+		// A capture may decline for a reason that has nothing to do with this test: the neighbor-update queue is
+		// level-global, and the light engine publishes on its own thread, so one arbitrary tail can be one this capture
+		// refuses - the same refusal a live sender answers by asking again on a later tick. Taking the first tail as
+		// the verdict made that a flake ("No value present on tick 22"): the step now keeps its two captures for a
+		// tail where both are readable, and says how many tails declined if it never finds one.
+		var probe = TickProbe.open(80, server -> {
 			try {
 				var level = helper.getLevel();
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos);
 				var randoms = new ServerChunkRandoms(ignored -> seed(9L));
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
 				var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
-				byte[] first = captures.capture(chunk, boundary).bytes().orElseThrow();
-				byte[] second = captures.capture(chunk, boundary).bytes().orElseThrow();
-				result.set(java.util.Arrays.equals(first, second) ? "same" : "different");
+				var first = captures.capture(chunk, boundary);
+				if (first.bytes().isEmpty()) {
+					result.set("the first capture declined at tick " + boundary.completedTick());
+					return false;
+				}
+				var second = captures.capture(chunk, boundary);
+				if (second.bytes().isEmpty()) {
+					result.set("the second capture declined at tick " + boundary.completedTick());
+					return false;
+				}
+				result.set(java.util.Arrays.equals(first.bytes().orElseThrow(), second.bytes().orElseThrow())
+					? "same" : "different");
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
