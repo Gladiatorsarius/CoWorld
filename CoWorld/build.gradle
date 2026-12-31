@@ -311,7 +311,7 @@ pitest {
 		'applyLive', 'applyNextAtPausedTickTailLive', 'lambda$applyNextAtPausedTickTailLive$*', 'blockIdLive',
 		'changedSlotsLive', 'copySelectedBlockEntityRowLive', 'declaresVersionLive', 'removeDirectoriesLive', 'sweepStagingLive', 'writeIndicesLive', 'stageBlockPalettesLive', 'lambda$changedSlotsLive$*', 'dispatchLive', 'lambda$dispatchLive$*', 'entryLive',
 		'onChunkEdgeLive', 'captureHeightmapsLive', 'captureLive', 'compareLive', 'currentHeightmapsLive',
-		'differingEntityLive', 'ensureLiveVerified', 'entityIdsLive', 'fluidIdLive', 'stageTerrain', 'unpackLive',
+		'differingEntityLive', 'ensureLiveVerified', 'entityIdsLive', 'fluidIdLive', 'stageTerrain', 'tokenText', 'unpackLive',
 		'withEntitiesLive', 'withProperty', 'withinLimit', 'writePublishedLayers',
 		]
 	// Every entry point of these captures takes a live level, chunk, entity, brain or path, so no unit test can
