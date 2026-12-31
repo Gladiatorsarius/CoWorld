@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -58,6 +59,8 @@ public final class FlockLeaderRestoreGameTest {
 		var installedAt = new AtomicLong(-1);
 		var leaderId = new AtomicReference<UUID>();
 		var followerId = new AtomicReference<UUID>();
+		var restoredLeader = new AtomicReference<Entity>();
+		var restoredFollower = new AtomicReference<Entity>();
 		var probe = TickProbe.open(MAX_TICKS, server -> {
 			if (result.get() != null) return true;
 			try {
@@ -71,7 +74,14 @@ public final class FlockLeaderRestoreGameTest {
 					if (ready.chunk() == null) return false;
 					level.getChunkSource().addTicketWithRadius(HeldChunk.HOLD, ready.chunk().getPos(),
 						ENTITY_TICKING_RADIUS);
-					var problem = install(level, held, ready.chunk().getPos(), leaderId, followerId);
+					// The hold left the chunk at the level it asked for, block ticking, and the radius-two ticket is
+					// what puts the entity loop's range over it. The level's entity storage keys a chunk's section on
+					// that status, so a member added while the chunk still sits at the hold's level is added to a
+					// section the next status update replaces. The install waits for the level it needs instead of
+					// racing the update that gives it.
+					if (!ready.chunk().getFullStatus().isOrAfter(FullChunkStatus.ENTITY_TICKING)) return false;
+					var problem = install(level, held, ready.chunk().getPos(), leaderId, followerId,
+						restoredLeader, restoredFollower);
 					if (problem != null) {
 						result.set(problem);
 						return true;
@@ -82,12 +92,12 @@ public final class FlockLeaderRestoreGameTest {
 				if (level.getGameTime() - installedAt.get() < TICKS_BEFORE_VERDICT) return false;
 				if (level.getEntity(leaderId.get()) == null) {
 					result.set("the restored leader left the level: " + where(level, held.position(),
-						followerId.get()));
+						followerId.get(), restoredLeader.get()));
 					return true;
 				}
 				if (!(level.getEntity(followerId.get()) instanceof AbstractSchoolingFish follower)) {
 					result.set("the restored follower left the level: " + where(level, held.position(),
-						leaderId.get()));
+						leaderId.get(), restoredFollower.get()));
 					return true;
 				}
 				var follow = followGoal(follower);
@@ -109,7 +119,8 @@ public final class FlockLeaderRestoreGameTest {
 
 	/** Captures a running school in the held chunk, installs it back, and answers what went wrong. */
 	private static String install(ServerLevel level, HeldChunk held, ChunkPos chunk, AtomicReference<UUID> leaderId,
-			AtomicReference<UUID> followerId) {
+			AtomicReference<UUID> followerId, AtomicReference<Entity> restoredLeaderRef,
+			AtomicReference<Entity> restoredFollowerRef) {
 		var leaderOrigin = new BlockPos(chunk.getMinBlockX() + 3, held.ground(3, 3) + 1, chunk.getMinBlockZ() + 3);
 		var followerOrigin = new BlockPos(chunk.getMinBlockX() + 4, held.ground(4, 4) + 1, chunk.getMinBlockZ() + 4);
 		AbstractSchoolingFish leader = EntityTypes.COD.create(level, EntitySpawnReason.STRUCTURE);
@@ -146,6 +157,8 @@ public final class FlockLeaderRestoreGameTest {
 		var restoredLeader = restore(level, leaderId.get(), leaderState);
 		var restoredFollower = restore(level, followerId.get(), followerState);
 		if (restoredLeader == null || restoredFollower == null) return "the school could not be restored";
+		restoredLeaderRef.set(restoredLeader);
+		restoredFollowerRef.set(restoredFollower);
 		// The install recaptures the row it just installed and refuses the chunk when the two differ, so the row a
 		// restore produces has to be the row the snapshot carried, byte for byte. The row is read off the object the
 		// restore returned: an addition is in the level at the next tail, not at this one.
@@ -157,10 +170,12 @@ public final class FlockLeaderRestoreGameTest {
 	 * chunk or only the member left it. A member that is gone while its chunk is still loaded was removed; a member
 	 * that is gone with the chunk points at the hold instead.
 	 */
-	private static String where(ServerLevel level, ChunkPos chunk, UUID other) {
+	private static String where(ServerLevel level, ChunkPos chunk, UUID other, Entity member) {
 		var loaded = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
 		return "the held chunk " + chunk + " is "
 			+ (loaded == null ? "not loaded" : loaded.getFullStatus().toString())
+			+ ", the member " + (member == null ? "was never returned"
+				: member.isRemoved() ? "was removed: " + member.getRemovalReason() : "was not removed")
 			+ ", the other member " + (level.getEntity(other) == null ? "is gone too" : "is still there");
 	}
 
