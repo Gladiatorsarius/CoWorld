@@ -1,12 +1,9 @@
 package gladiatorsarius.coworld.server.deltasync;
 
-import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Admission;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Boundary;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Change;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier;
-import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
-import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Target;
 import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
 import gladiatorsarius.coworld.common.protocol.CyclePackets.Cycle;
 import gladiatorsarius.coworld.common.types.TransferUnit;

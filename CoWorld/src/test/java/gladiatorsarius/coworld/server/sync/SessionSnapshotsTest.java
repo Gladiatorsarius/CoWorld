@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
-import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;

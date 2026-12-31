@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.common.hash;
 
-import java.util.Map;
 import java.util.Set;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;

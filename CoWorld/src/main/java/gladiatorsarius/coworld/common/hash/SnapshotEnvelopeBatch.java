@@ -120,11 +120,6 @@ public final class SnapshotEnvelopeBatch {
 		return envelopes.get(position).completedTick();
 	}
 
-	/** Checks just the selected block-entity position; the caller validates the complete block_entities field. */
-	List<PalettedContainer<BlockState>> stageBlockPalettes(ChunkPos position, BlockPos selected, LevelHeightAccessor target) {
-		return stageBlockPalettes(position, List.of(selected), target);
-	}
-
 	/** Stages the block palettes, refusing a snapshot block entity at any slot the caller is about to replace. */
 	List<PalettedContainer<BlockState>> stageBlockPalettes(ChunkPos position, Collection<BlockPos> selected,
 			LevelHeightAccessor target) {
@@ -149,22 +144,6 @@ public final class SnapshotEnvelopeBatch {
 		var extra = envelope.root().getCompound("extra").orElseThrow();
 		return new ResidentMetadata(envelope.completedTick(), extra.getLong("inhabited_time").orElseThrow(),
 			extra.getList("heightmaps").orElseThrow().copy());
-	}
-
-	record SelectedBlockEntityRow(long completedTick, ListTag rows) {}
-
-	/** Selects exactly one absolute position without copying or interpreting the other block entities. */
-	SelectedBlockEntityRow copySelectedBlockEntityRow(ChunkPos chunk, BlockPos position) {
-		var envelope = envelopes.get(chunk);
-		var selected = new ListTag();
-		for (var node : envelope.root().getList("block_entities").orElseThrow()) {
-			if (!(node instanceof CompoundTag row) || !IntTag.valueOf(position.getX()).equals(row.get("x"))
-				|| !IntTag.valueOf(position.getY()).equals(row.get("y")) || !IntTag.valueOf(position.getZ()).equals(row.get("z"))) continue;
-			if (!selected.isEmpty()) throw new IllegalArgumentException("duplicate selected snapshot block entity");
-			selected.add(row.copy());
-		}
-		if (selected.isEmpty()) throw new IllegalArgumentException("selected snapshot block entity missing");
-		return new SelectedBlockEntityRow(envelope.completedTick(), selected);
 	}
 
 	/** Copy only the validated entity list, without copying unrelated terrain sections. */

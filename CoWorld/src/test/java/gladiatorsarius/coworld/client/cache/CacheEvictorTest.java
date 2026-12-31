@@ -8,7 +8,6 @@ import java.util.UUID;
 
 import gladiatorsarius.coworld.common.sync.CachePins;
 import gladiatorsarius.coworld.common.sync.CachePublisher;
-import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
