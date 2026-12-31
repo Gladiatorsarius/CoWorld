@@ -605,6 +605,31 @@ class BlockSectionFormatTest {
 		return cells;
 	}
 
+	private static List<BlockSectionFormat.PaletteEntry> paletteOfSize(int size) {
+		String[] states = new String[size];
+		for (int index = 0; index < size; index++) states[index] = String.format("minecraft:block%04d", index);
+		return palette(states);
+	}
+
+	@Test
+	void everyPaletteWidthRefusesAnIndexJustOutsideIt() {
+		for (int size : new int[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64}) {
+			int[] cells = new int[BlockSectionFormat.CELLS];
+			for (int cell = 0; cell < cells.length; cell++) cells[cell] = cell % size;
+			BlockSectionFormat.validateSection(BlockSectionFormat.encode(0, paletteOfSize(size), cells));
+			// A power of two fills its width exactly, so one past the palette cannot be packed at all.
+			if (size == 1 || Integer.bitCount(size) == 1) continue;
+
+			for (int cell : new int[] {0, 1, 2, 3, 20, 21, 4094, 4095}) {
+				int[] outOfRange = cells.clone();
+				outOfRange[cell] = size;
+				assertEquals("snapshot block palette index out of range",
+					refusal(BlockSectionFormat.encode(0, paletteOfSize(size), outOfRange)),
+					"palette of " + size + ", cell " + cell);
+			}
+		}
+	}
+
 	private static List<BlockSectionFormat.PaletteEntry> palette(String... states) {
 		var palette = new ArrayList<BlockSectionFormat.PaletteEntry>(states.length);
 		for (String state : states) palette.add(new BlockSectionFormat.PaletteEntry(state, new CompoundTag()));
