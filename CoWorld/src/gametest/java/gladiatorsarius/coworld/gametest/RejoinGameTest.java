@@ -11,6 +11,7 @@ import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.protocol.RejoinPackets;
 import gladiatorsarius.coworld.common.sync.IdentityStore;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
+import gladiatorsarius.coworld.gametest.support.HeldChunk;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.rejoin.ActiveCacheArea;
 import gladiatorsarius.coworld.server.rejoin.CacheCompatibilityValidator;
@@ -166,9 +167,18 @@ public final class RejoinGameTest {
 	 * same value - so the raise is what makes the difference a test can hold: it is the same value an install writes
 	 * back into the level, taken from the chunk's own `extra`. It is a floor, not an exact value: the level's own
 	 * sub-tick work carries the counter further in the ticks that follow, which is why the check is that it moved up.
+	 *
+	 * <p>The chunk it captures is {@link HeldChunk}'s, not the test structure's. The gametest plots are laid out a few
+	 * blocks apart, so every chunk inside the grid holds parts of up to four plots and a neighbouring fixture's writes,
+	 * entities and light land in it: this case asserted that nothing but the counter changed between two captures while
+	 * another plot was moving a mob through its chunk, and it failed on main for exactly that (push run 52984636999,
+	 * `changed/moved/raised/0->11 on tick 22`, and the same shape on other heads). A held chunk is forty-eight chunks
+	 * outside the grid, loaded and never simulated, so the counter this case raises by hand is the only thing in it that
+	 * can move.
 	 */
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theComparisonDigestHoldsWhileTheLevelCounterMoves(GameTestHelper helper) {
+		var held = HeldChunk.inert(helper);
 		var randoms = new ServerChunkRandoms(ignored -> seed(9L));
 		var before = new AtomicReference<byte[]>();
 		var beforeComparison = new AtomicReference<byte[]>();
@@ -176,10 +186,17 @@ public final class RejoinGameTest {
 		var ticks = new AtomicInteger();
 		var raisedAt = new AtomicInteger();
 		var result = new AtomicReference<String>();
-		var probe = TickProbe.open(60, server -> {
+		var probe = TickProbe.open(VERDICT_TICKS, server -> {
 			if (result.get() != null) return true;
 			try {
-				var chunk = structureChunk(helper);
+				var ready = held.at(helper.getLevel());
+				if (ready.problem() != null) {
+					result.set("failed: " + ready.problem());
+					return true;
+				}
+				if (ready.chunk() == null) return false;
+				var chunk = new ChunkHashComparer.ChunkKey(helper.getLevel().dimension().identifier(),
+					ready.chunk().getPos());
 				int tick = ticks.incrementAndGet();
 				if (before.get() == null) {
 					byte[] captured = capture(helper, captures(helper, randoms), chunk);
@@ -220,6 +237,12 @@ public final class RejoinGameTest {
 					+ "digest held: " + result.get());
 		});
 	}
+
+	/**
+	 * How long this case may take. A held chunk has to generate and load before it can be captured, which the default
+	 * twenty ticks does not allow.
+	 */
+	private static final int VERDICT_TICKS = 200;
 
 	/** How far the test raises the level's own sub-tick counter: one chunk's counter, moved on by hand. */
 	private static final long COUNTER_RAISE = 5L;
