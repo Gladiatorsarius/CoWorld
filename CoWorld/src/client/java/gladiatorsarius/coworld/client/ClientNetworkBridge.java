@@ -130,6 +130,13 @@ public final class ClientNetworkBridge {
 	private boolean handBackAfterAnswer;
 	private int handBackWaitTicks;
 	/**
+	 * Whether this session has already put the question it wants answered on the way out.
+	 *
+	 * <p>The leave is where it belongs, and the disconnect is the fallback for a connection that never leaves cleanly.
+	 * Asking twice would throw away the first answer, so the second ask is only a repeat of the same question.
+	 */
+	private boolean wayOutAsked;
+	/**
 	 * The area this session asked its child about, kept so the question can be put again on the way out.
 	 *
 	 * <p>The connection is already going when the handback runs, so the player it would read a position from may be
@@ -516,15 +523,19 @@ public final class ClientNetworkBridge {
 	/**
 	 * Asks the child which chunks it holds before it is handed back, so the next join can declare them.
 	 *
-	 * <p>This is the last moment the question can be put: the handback saves the world and stops the child. What it
-	 * answers is kept past the disconnect, because the world it was read from is the world the next session stages.
+	 * <p>The leave is the moment to put it: the connection is still whole, the child has not started the session's
+	 * ending, and nothing has claimed the chunks it is about to be asked for. The disconnect asks too, for a connection
+	 * that never leaves cleanly, and the second call is a repeat rather than a new question. What the child answers is
+	 * kept past the disconnect, because the world it was read from is the world the next session stages.
 	 *
 	 * @return whether an answer is outstanding, which the handback waits for rather than racing
 	 */
 	private boolean askOnTheWayOut() {
+		if (wayOutAsked) return hashQuestions.pending();
 		if (accepted == null || childLink == null) return false;
 		ActiveCacheArea area = areaNow();
 		if (area == null) return false;
+		wayOutAsked = true;
 		// Nothing from an earlier answer survives into the next session unless this one names it: the world was
 		// written again on the way out, and this answer is what says what it still holds.
 		digests.clear();
@@ -1074,6 +1085,7 @@ public final class ClientNetworkBridge {
 				worldTransfer = null;
 				sessionId = payload.sessionId();
 				accepted = payload;
+				wayOutAsked = false;
 				// A child already running serves the session it was launched for, and a child that is never told the
 				// new one refuses every snapshot of it as another session until the unit's prepare wait expires.
 				// A session accepted with no lane has no child to tell: the child a session gets is launched when the
@@ -1193,7 +1205,14 @@ public final class ClientNetworkBridge {
 				CleanShutdownGate.replied();
 			}));
 		CleanShutdownGate.install(new CleanShutdownGate(new CleanShutdown(CLEAN_SHUTDOWN_TIMEOUT_TICKS),
-			this::canHandBack, () -> ClientPlayNetworking.send(new CoWorldPackets.Leaving())));
+			this::canHandBack, () -> {
+				// The question about the cached chunks goes here, before the leave starts the session's own ending: a
+				// child that is already handing a unit back has those chunks claimed by that handback, and a question
+				// asked then waits for chunks the handback is holding. Run 53017130229 is that - fifteen handbacks
+				// went without an answer and four got one, all with the bound already raised to the child's arithmetic.
+				askOnTheWayOut();
+				ClientPlayNetworking.send(new CoWorldPackets.Leaving());
+			}));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			// A held close runs on its own once the wait is over, so a leave can never hang.
 			CleanShutdownGate.tick();
