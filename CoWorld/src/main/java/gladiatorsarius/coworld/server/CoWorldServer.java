@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server;
 
+import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.networking.v1.PacketSender;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -322,7 +323,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	@Override
 	public void onInitializeServer() {
 		CoWorldLog.info("Server loading");
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		stateDomains = ModStateDomains.load(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir()
 			.resolve("coworld/state-domains.json"));
 		stateDomains.report();

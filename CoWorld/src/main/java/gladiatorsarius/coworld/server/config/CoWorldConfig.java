@@ -3,7 +3,6 @@ package gladiatorsarius.coworld.server.config;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.config.OffloadLevel;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
-import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -61,11 +60,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			CoWorldDefaults.OFFLOAD_LEVEL);
 	}
 
-	public static CoWorldConfig load() {
-		return load(FabricLoader.getInstance().getConfigDir());
-	}
-
-	static CoWorldConfig load(Path configDirectory) {
+	public static CoWorldConfig load(Path configDirectory) {
 		CoWorldConfig defaults = defaults();
 		Path file = configDirectory.resolve("coworld-server.properties");
 		if (!Files.isRegularFile(file)) {
