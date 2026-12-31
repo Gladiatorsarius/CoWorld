@@ -341,6 +341,33 @@ class GoalCoverageTest {
 	}
 
 	@Test
+	void aGoalWhoseCapturedTargetCameBackNullIsRestoredStopped() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector selector = new GoalSelector();
+		selector.addGoal(2, new SwellGoal(null));
+		var state = GoalCoverage.captureSelector(selector);
+		var entry = state.getList("goals").orElseThrow().getCompound(0).orElseThrow();
+		// A snapshot written before the rule: the goal was running and carried a target the destination does not hold.
+		entry.putBoolean("running", true);
+		var targetField = new CompoundTag();
+		EntityCapture.writeMobTarget(targetField, new UUID(7L, 19L));
+		entry.put("state", targetField);
+
+		GoalCoverage.restoreSelector(selector, state, id -> null);
+
+		assertFalse(selector.getAvailableGoals().iterator().next().isRunning(),
+			"a goal that acts on an entity the snapshot does not carry comes back stopped, never running");
+	}
+
+	@Test
+	void aGoalThatActsOnAnEntityIsNeverRestoredRunning() {
+		assertFalse(GoalCoverage.restoresRunning(SwellGoal.class, true),
+			"the capture writes the stopped flag this produces, so the install's recapture agrees with the snapshot");
+		assertTrue(GoalCoverage.restoresRunning(RandomStrollGoal.class, true),
+			"a goal with no captured entity reference keeps its running flag");
+	}
+
+	@Test
 	void restoresCaravanFollowSpeedAndCounter() throws AdapterAccessor.Mismatch {
 		GoalCoverage.verifySelectors();
 		var speed = AdapterAccessor.field(GoalCoverage.SITE, LlamaFollowCaravanGoal.class, "speedModifier", double.class);

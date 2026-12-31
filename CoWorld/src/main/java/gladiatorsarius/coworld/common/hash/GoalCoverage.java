@@ -126,11 +126,35 @@ final class GoalCoverage {
 	 */
 	static boolean restoresRunning(Class<?> goalClass, boolean capturedRunning) {
 		if (!capturedRunning) return false;
+		if (carriesAnEntityReference(goalClass)) return false;
 		for (Class<?> type = goalClass; type != null; type = type.getSuperclass()) {
 			if (RESTARTS_INSTEAD_OF_RUNNING.contains(type)) return false;
 			if (RESTARTS_INSTEAD_OF_RUNNING_NAMES.contains(type.getName())) return false;
 		}
 		return true;
+	}
+
+	/**
+	 * Whether a goal keeps an entity it acts on in a field of its own, which the snapshot carries as a UUID. Such a
+	 * goal is restored stopped: the destination resolves that UUID among the entities the snapshot itself carries, so
+	 * the reference can come back null, and a goal running on a null target throws on its tick path or silently stops
+	 * the wrong way. The capture writes the stopped flag this produces, so the install's recapture agrees with the
+	 * snapshot it installed; vanilla restarts the goal through {@code canUse} one tick later.
+	 */
+	static boolean carriesAnEntityReference(Class<?> goalClass) {
+		try {
+			verifySelectors();
+		} catch (AdapterAccessor.Mismatch mismatch) {
+			throw new IllegalStateException("goal coverage access unavailable", mismatch);
+		}
+		for (Class<?> type = goalClass; type != null; type = type.getSuperclass()) {
+			var fields = overlays.get(type.getName());
+			if (fields == null) continue;
+			for (var field : fields) {
+				if (field.entityReference()) return true;
+			}
+		}
+		return false;
 	}
 
 	static synchronized void verifySelectors() throws AdapterAccessor.Mismatch {
@@ -283,7 +307,11 @@ final class GoalCoverage {
 				for (GoalField field : fields) {
 					Tag value = state.get(field.key());
 					if (value != null) present++;
-					restoreStates.add(field.prepare(goal.getGoal(), value, lookup));
+					Restore restore = field.prepare(goal.getGoal(), value, lookup);
+					restoreStates.add(restore.apply());
+					// The snapshot may have been written before this rule, so a goal whose reference did not resolve is
+					// stopped here rather than trusted to the flag it carries.
+					if (!restore.mayRun()) restoredRunning[index] = false;
 				}
 				if (state.size() != present) throw selectorMismatch();
 				expected.put("state", state);
@@ -339,6 +367,11 @@ final class GoalCoverage {
 	}
 
 	private record GoalField(String key, Class<?> type, FieldAccessor accessor) {
+		/** Whether this field holds an entity the goal acts on, which the snapshot carries as a UUID. */
+		boolean entityReference() {
+			return type == LivingEntity.class;
+		}
+
 		@SuppressWarnings("removal") // DoubleTag.valueOf folds negative zero.
 		Tag capture(Goal goal) {
 			return switch (accessor.get(goal)) {
@@ -355,7 +388,7 @@ final class GoalCoverage {
 			};
 		}
 
-		Runnable prepare(Goal goal, Tag tag, Function<UUID, ? extends Entity> lookup) {
+		Restore prepare(Goal goal, Tag tag, Function<UUID, ? extends Entity> lookup) {
 			Object value;
 			if (type == double.class && tag instanceof DoubleTag number) value = number.value();
 			else if (type == int.class && tag instanceof IntTag number) value = checkedInt(number.value());
@@ -366,7 +399,11 @@ final class GoalCoverage {
 			} else if (type == Direction.class && tag == null) value = null;
 			else if (type == LivingEntity.class) value = EntityCapture.resolveLooseTarget(tag, lookup);
 			else throw selectorMismatch();
-			return () -> accessor.set(goal, value);
+			// A captured reference the destination does not hold comes back null, and a goal that acts on it may not
+			// come back running: vanilla reaches such a goal running only after a start() that filled the field, so a
+			// restored-running instance runs on null and throws on its tick path (adapter.md's rule).
+			boolean carried = !entityReference() || tag == null || value != null;
+			return new Restore(() -> accessor.set(goal, value), carried);
 		}
 
 		private int checkedInt(int value) {
@@ -374,6 +411,9 @@ final class GoalCoverage {
 			return value;
 		}
 	}
+
+	/** One field's restore: what it writes, and whether a goal carrying it may come back running. */
+	private record Restore(Runnable apply, boolean mayRun) {}
 
 	private static CompoundTag lockIdentity(WrappedGoal goal, int index) {
 		CompoundTag target = identity(goal);

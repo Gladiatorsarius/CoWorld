@@ -342,6 +342,25 @@ class EntityCaptureTest {
 	}
 
 	@Test
+	void dropsAMobTargetThatIsAbsentAltogether() {
+		assertNull(EntityCapture.resolveMobTarget(data(), id -> null), "a mob with no target row has no target");
+	}
+
+	@Test
+	void refusesATargetTheLookupAnswersWithAnotherIdentity() {
+		assertEquals("unresolved mob target UUID",
+			assertThrows(IllegalStateException.class,
+				() -> EntityCapture.acceptReference(UUID_C, UUID_D, null)).getMessage());
+	}
+
+	@Test
+	void refusesATargetThatIsNotALivingEntity() {
+		assertEquals("target is not a living entity",
+			assertThrows(IllegalStateException.class,
+				() -> EntityCapture.acceptReference(UUID_C, UUID_C, null)).getMessage());
+	}
+
+	@Test
 	void refusesAMobTargetThatIsNotAUuid() {
 		CompoundTag data = data();
 		data.putString("target", "not-a-uuid");

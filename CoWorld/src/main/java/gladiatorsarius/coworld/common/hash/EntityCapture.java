@@ -362,8 +362,18 @@ public final class EntityCapture {
 		UUID id = readUuid(value);
 		Entity target = lookup.apply(id);
 		if (target == null) return null;
-		if (!id.equals(target.getUUID())) throw new IllegalStateException("unresolved mob target UUID");
-		if (!(target instanceof LivingEntity living)) throw new IllegalStateException("target is not a living entity");
+		return acceptReference(id, target.getUUID(),
+			target instanceof LivingEntity living ? living : null);
+	}
+
+	/**
+	 * The rule a resolved reference is held to, split from the lookup so each branch is provable without a level: the
+	 * entity the lookup answered has to be the one the row names, and it has to be a living entity. A reference the
+	 * lookup answered nothing for never reaches this - that one comes back loose.
+	 */
+	static LivingEntity acceptReference(UUID wanted, UUID resolved, LivingEntity living) {
+		if (!wanted.equals(resolved)) throw new IllegalStateException("unresolved mob target UUID");
+		if (living == null) throw new IllegalStateException("target is not a living entity");
 		return living;
 	}
 
