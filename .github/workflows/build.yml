@@ -74,6 +74,40 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # build is the cheap gate: it decides within about two minutes whether the change is viable at all,
+  # while the five jobs below run in parallel with it. Without this job a red build left the game tests
+  # running for another eight to ten minutes on a change that could not merge. This job runs only after
+  # a red build, and it cancels the run, which stops every job that is still going.
+  # Cancelling cannot turn a red build green: a cancelled job's conclusion is "cancelled", which no
+  # required check accepts, and build's own failure is already recorded when this job starts.
+  stop-on-build-failure:
+    needs: build
+    # failure() is the red build. !cancelled() keeps a run that a newer push already cancelled from
+    # asking to be cancelled a second time.
+    if: ${{ failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # Cancelling its own run is the only thing this job does; it checks nothing out and writes nothing.
+      actions: write
+    steps:
+      - name: cancel the run so the jobs still running stop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # The cancel endpoint refuses a run that has already finished, and a run that is already
+          # cancelled needs nothing, so the current status decides.
+          status=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID" --jq .status)
+          case "$status" in
+            queued|in_progress|pending|waiting|requested)
+              gh api --method POST "repos/${{ github.repository }}/actions/runs/$RUN_ID/cancel"
+              ;;
+            *)
+              echo "the run is already $status; nothing to cancel"
+              ;;
+          esac
+
   gametest:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
