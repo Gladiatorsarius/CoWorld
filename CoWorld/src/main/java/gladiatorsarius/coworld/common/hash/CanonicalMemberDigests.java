@@ -55,7 +55,7 @@ public final class CanonicalMemberDigests {
 		return line.toString();
 	}
 
-	/** The members of the root compound at {@code at}, and of {@code extra} one level further in. */
+	/** The members of the compound whose tag byte sits at {@code at}, and of {@code extra} one level in. */
 	private static void walk(byte[] canonical, int at, Map<String, String> digests, String prefix) {
 		if (canonical.length - at < 5 || canonical[at] != TAG_COMPOUND) return;
 		var buffer = ByteBuffer.wrap(canonical);
@@ -73,7 +73,7 @@ public final class CanonicalMemberDigests {
 				skip(buffer, tag);
 				digests.put(prefix + key, digest(canonical, tagStart, buffer.position()));
 				if (tag == TAG_COMPOUND && EXTRA.equals(key) && prefix.isEmpty()) {
-					walk(canonical, tagStart + 1, digests, EXTRA + ".");
+					walk(canonical, tagStart, digests, EXTRA + ".");
 				}
 			}
 		} catch (BufferUnderflowException | IllegalArgumentException malformed) {
