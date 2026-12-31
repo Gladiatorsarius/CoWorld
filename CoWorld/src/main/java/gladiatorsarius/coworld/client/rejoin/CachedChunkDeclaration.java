@@ -72,7 +72,7 @@ public final class CachedChunkDeclaration {
 	 */
 	static List<ChunkPos> area(ActiveCacheArea area) {
 		int radius = Math.max(area.baseOwnershipRadius(), area.viewRadius());
-		var positions = new ArrayList<ChunkPos>((2 * radius + 1) * (2 * radius + 1));
+		var positions = new ArrayList<ChunkPos>();
 		for (int dx = -radius; dx <= radius; dx++) {
 			for (int dz = -radius; dz <= radius; dz++) {
 				var position = new ChunkPos(area.center().x() + dx, area.center().z() + dz);
