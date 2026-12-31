@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.handover;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
@@ -82,7 +83,20 @@ public final class HandBackSnapshotIntake {
 		}
 	}
 
+	/**
+	 * Where a consolidation attempt's own offer comes from. A consolidation holds the same kind of offer a hand-back
+	 * does - a unit, its sources and the generation each member is held at - but it is not one of the ledger's
+	 * ordinary offers, so the gate asks this for it instead of finding it in {@code liveAttempts}.
+	 */
+	@FunctionalInterface
+	public interface ConsolidationMembers {
+		/** The live consolidation attempt's offer covering this chunk at this generation, or empty when none does. */
+		Optional<OwnershipLedger.Offer> offerFor(UUID session, Identifier dimension, ChunkPos chunk, long generation,
+				long now);
+	}
+
 	private final OwnershipLedger ledger;
+	private ConsolidationMembers consolidation = (session, dimension, chunk, generation, now) -> Optional.empty();
 	private final HandBackSnapshotAssembly assembly = new HandBackSnapshotAssembly();
 	/** Bytes each session has already been allowed for the attempt it is currently sending. */
 	private final Map<UUID, Long> spent = new HashMap<>();
@@ -134,6 +148,11 @@ public final class HandBackSnapshotIntake {
 		return completedTick < frontier.completedTick() || version < frontier.version();
 	}
 
+	/** Route a consolidation attempt's members through the same gate. Without one, only ordinary hand-backs pass. */
+	public void consolidation(ConsolidationMembers consolidation) {
+		this.consolidation = Objects.requireNonNull(consolidation);
+	}
+
 	/** The buffer the install seam takes a completed member from. */
 	public HandBackSnapshotAssembly assembly() {
 		return assembly;
@@ -162,26 +181,44 @@ public final class HandBackSnapshotIntake {
 		if (!connectionSession.equals(payloadSession)) return new Verdict(Decision.FOREIGN_SESSION, null);
 		if (bytes < 1) return new Verdict(Decision.NOT_A_MEMBER, null);
 		var session = new OwnershipLedger.SubServer(connectionSession);
-		var live = ledger.liveAttempts(session, now);
-		if (live.isEmpty()) return new Verdict(Decision.NO_LIVE_ATTEMPT, null);
 		var chunk = new ChunkPos(x, z);
+		var live = ledger.liveAttempts(session, now);
 		for (var offer : live) {
-			TransferUnit unit = offer.unit();
-			if (!unit.dimension().equals(dimension) || !unit.chunks().contains(chunk)) continue;
-			Long recorded = offer.sourceGenerations().get(chunk);
-			if (recorded == null || recorded != generation) return new Verdict(Decision.WRONG_GENERATION, offer);
-			long allowance = (long) unit.chunks().size() * STATES_PER_MEMBER * SnapshotPackets.SNAPSHOT_LIMIT;
-			long used = spendingOn.getOrDefault(connectionSession, -1L) == offer.id()
-				? spent.getOrDefault(connectionSession, 0L) : 0L;
-			if (used + bytes > allowance) {
-				spendingOn.put(connectionSession, offer.id());
-				spent.put(connectionSession, used);
-				return new Verdict(Decision.OVER_BUDGET, offer);
-			}
-			spendingOn.put(connectionSession, offer.id());
-			spent.put(connectionSession, used + bytes);
-			return new Verdict(Decision.ACCEPTED, offer);
+			var admitted = admit(connectionSession, offer, dimension, chunk, generation, bytes);
+			if (admitted != null) return admitted;
 		}
+		// A consolidation attempt is the same shape of authority as a hand-back - one unit, its sources and the
+		// generation each member is held at - so its members pass the same checks; only the book that finds it differs.
+		var consolidating = consolidation.offerFor(connectionSession, dimension, chunk, generation, now).orElse(null);
+		if (consolidating != null) {
+			var admitted = admit(connectionSession, consolidating, dimension, chunk, generation, bytes);
+			if (admitted != null) return admitted;
+		}
+		if (live.isEmpty() && consolidating == null) return new Verdict(Decision.NO_LIVE_ATTEMPT, null);
 		return new Verdict(Decision.NOT_A_MEMBER, null);
+	}
+
+	/**
+	 * Whether this one attempt carries the payload, and what it does with that attempt's byte allowance.
+	 *
+	 * @return the verdict when this attempt is the one that carries the chunk, or null when it does not
+	 */
+	private Verdict admit(UUID connectionSession, OwnershipLedger.Offer offer, Identifier dimension, ChunkPos chunk,
+			long generation, int bytes) {
+		TransferUnit unit = offer.unit();
+		if (!unit.dimension().equals(dimension) || !unit.chunks().contains(chunk)) return null;
+		Long recorded = offer.sourceGenerations().get(chunk);
+		if (recorded == null || recorded != generation) return new Verdict(Decision.WRONG_GENERATION, offer);
+		long allowance = (long) unit.chunks().size() * STATES_PER_MEMBER * SnapshotPackets.SNAPSHOT_LIMIT;
+		long used = spendingOn.getOrDefault(connectionSession, -1L) == offer.id()
+			? spent.getOrDefault(connectionSession, 0L) : 0L;
+		if (used + bytes > allowance) {
+			spendingOn.put(connectionSession, offer.id());
+			spent.put(connectionSession, used);
+			return new Verdict(Decision.OVER_BUDGET, offer);
+		}
+		spendingOn.put(connectionSession, offer.id());
+		spent.put(connectionSession, used + bytes);
+		return new Verdict(Decision.ACCEPTED, offer);
 	}
 }

@@ -18,6 +18,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -176,21 +177,82 @@ class ConsolidationCoordinatorTest {
         coordinator.requestStops(group, true, 6);
 
         assertTrue(coordinator.handles(attemptId), "the exposed attempt is this server's");
-        var marker = new HandoverPackets.FinalMarker(attemptId, new HandoverPackets.FinalState(
-            Map.of(A, 2L, B, 2L),
-            new HandoverPackets.Boundary(Map.of(A, new HandoverPackets.Frontier(3, 2),
-                B, new HandoverPackets.Frontier(3, 2))),
-            new UUID(0, 99)));
+        var marker = stopMarker(attemptId, group);
         assertTrue(coordinator.received(ALICE, marker, 7), "the stop is this server's to record");
         assertFalse(coordinator.received(ALICE, new HandoverPackets.FinalMarker(attemptId + 1, marker.state()), 7),
             "an attempt this server never exposed belongs to the handover book");
         assertFalse(coordinator.received(new SubServer(new UUID(0, 2)), marker, 7),
             "another source cannot answer for an attempt it does not hold");
+    }
+
+    @Test
+    void aStoppedSourceInstallsAndTheGroupCommitsAsOneSet() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+        coordinator.requestStops(group, true, 6);
+        assertTrue(coordinator.received(ALICE, stopMarker(attemptId, group), 7), "the stop is recorded");
+
+        var offer = group.sources().get(ALICE).offer();
+        assertTrue(coordinator.installed(offer, A, 8), "the first member is this attempt's");
+        assertTrue(coordinator.installed(offer, B, 8), "the second member is this attempt's");
+
+        var commit = assertInstanceOf(HandoverPackets.Commit.class, sent.getLast());
+        assertEquals(offer.id(), commit.attemptId());
+        assertEquals(HandoverPackets.OwnerRef.REAL_SERVER, commit.owner());
+        var view = ledger.view(new TransferUnit(WORLD, Set.of(A, B)), 8).members();
+        for (var member : view.values()) {
+            assertEquals(INSTANCE, member.ownership().owner(), "every member of the set is the real server's");
+            assertEquals(group.destination().generation(), member.ownership().generation(),
+                "the whole set moved at one generation");
+        }
+    }
+
+    @Test
+    void anAbortCarriesTheStateASourceStoppedAt() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+        coordinator.requestStops(group, true, 6);
+        var marker = stopMarker(attemptId, group);
+        assertTrue(coordinator.received(ALICE, marker, 7), "the stop is recorded");
 
         assertTrue(coordinator.expire(hold, 40), "the hold's deadline passed");
+
         var abort = assertInstanceOf(HandoverPackets.Abort.class, sent.getLast());
-        assertEquals(attemptId, abort.attemptId());
-        assertTrue(abort.cancelStop(), "an aborted hold tells the source to let the attempt go");
+        assertNotNull(abort.stopped(), "the abort resumes the source from the state it stopped at");
+        assertEquals(marker.state().boundary().chunks().get(A), abort.stopped().boundary().chunks().get(A));
+    }
+
+    /**
+     * The state a source stops at, built from the histories the group actually holds: one completed tick past the
+     * history's own, at the version that history carries. Anything else is a state the ledger rightly refuses.
+     */
+    private HandoverPackets.FinalMarker stopMarker(long attemptId, ConsolidationAttempts.Group group) {
+        var histories = group.sources().get(ALICE).histories();
+        var ticks = new HashMap<ChunkPos, Long>();
+        var boundary = new HashMap<ChunkPos, HandoverPackets.Frontier>();
+        for (var frontier : histories.values()) {
+            for (var chunk : frontier.chunks().entrySet()) {
+                var pos = new ChunkPos(chunk.getKey().x(), chunk.getKey().z());
+                ticks.put(pos, frontier.tick());
+                boundary.put(pos, new HandoverPackets.Frontier(frontier.tick() + 1, chunk.getValue().version()));
+            }
+        }
+        return new HandoverPackets.FinalMarker(attemptId, new HandoverPackets.FinalState(ticks,
+            new HandoverPackets.Boundary(boundary), new UUID(0, 99)));
     }
 
     private CompletedCycles cycles() {
