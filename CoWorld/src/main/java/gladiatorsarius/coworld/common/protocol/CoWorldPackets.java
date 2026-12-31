@@ -495,7 +495,12 @@ public final class CoWorldPackets {
 			if (previous != null) {
 				int comparedRoot = Integer.compare(previous.rootKind(), entry.rootKind());
 				int comparedPath = comparedBytes(previous.path(), entry.path());
-				if (comparedRoot > 0 || (comparedRoot == 0 && isNonNegativeComparison(comparedPath))) {
+				// A path that is equal to the previous one, or behind it, breaks the order. `> -1` is `>= 0` for an int:
+				// the boundary mutant of `>= 0` differs only on the repeated path, which CacheDeclaration refuses itself,
+				// so no test could tell it from the original and the mutation check had to exclude the whole comparison.
+				// At `> -1` the boundary case is the neighbouring path, which a canonical pair exercises, so every
+				// mutant here is measured instead of excluded.
+				if (comparedRoot > 0 || (comparedRoot == 0 && comparedPath > -1)) {
 					throw new IllegalArgumentException("manifest entries are not canonical");
 				}
 			}
@@ -511,9 +516,5 @@ public final class CoWorldPackets {
 	static int comparedBytes(String left, String right) {
 		return Arrays.compareUnsigned(left.getBytes(StandardCharsets.UTF_8),
 			right.getBytes(StandardCharsets.UTF_8));
-	}
-
-	private static boolean isNonNegativeComparison(int value) {
-		return value >= 0;
 	}
 }
