@@ -395,6 +395,11 @@ jobs:
           # that starts a dev server writes this first; this leg never did, because the claim chain failed before
           # reaching it on every head.
           printf 'eula=true\n' > run/eula.txt
+          # A dedicated server with no server.properties of its own generates the default one, which is online-mode=true,
+          # and this client runs with dev auth: the login is then closed in the same second it opens, before the client
+          # reaches its play listener, so the client logs no handshake line and the server logs no Hello. The accepting
+          # server above writes its own file; this leg needs the same line in its own game directory.
+          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\n' > run/server.properties
           # offload_enabled=false makes the server decline every Hello, and require_coworld is on in the same
           # file, so the rejection rule is live too. A CoWorld client still sends its Hello, so it gets the
           # Decline and plays normally, which is exactly what the second client run asserts.
