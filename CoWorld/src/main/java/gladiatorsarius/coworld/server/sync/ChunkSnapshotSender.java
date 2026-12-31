@@ -255,6 +255,23 @@ public final class ChunkSnapshotSender {
 			queue.replan(previous, current, ownership, view, background);
 			next = queue.beginNext();
 		}
+		// A unit older than another unit still waiting for this session loses its turn to it. The newest capture is the
+		// one that says where a member that moved ended up, so the destination installs it from that unit; sending the
+		// older one first would put the member where it no longer is and leave the newer unit's copy refused as an
+		// identity already in use. Nothing is dropped: the unit goes to the back of the plan and its turn comes again.
+		int heldBack = 0;
+		while (next.isPresent() && heldBack < queue.waiting().size()) {
+			var newer = newerWaiting(queue, next.get());
+			if (newer.isEmpty()) break;
+			CoWorldLog.info("[sync] unit held back for a newer unit session={} chunk={},{} tick={} version={}"
+					+ " newer={},{} newer_tick={} newer_version={}", sessionId, next.get().position().x(),
+				next.get().position().z(), boundaryTick(next.get()), boundaryVersion(next.get()),
+				newer.get().position().x(), newer.get().position().z(), boundaryTick(newer.get()),
+				boundaryVersion(newer.get()));
+			if (!queue.requeueBack(next.get())) break;
+			heldBack++;
+			next = queue.beginNext();
+		}
 		if (next.isEmpty()) return Optional.empty();
 		BackgroundSyncQueue.Chunk chunk = next.get();
 		try {
@@ -299,6 +316,47 @@ public final class ChunkSnapshotSender {
 		} finally {
 			queue.finish(chunk);
 		}
+	}
+
+	/**
+	 * The waiting unit with the newest boundary, when that boundary is newer than the one this unit names.
+	 *
+	 * <p>Only a boundary comparison: what a unit carries is not known until it is captured, and capturing ahead to
+	 * find out would spend the server's one-capture-a-tick budget on units that are not being sent. A unit with no
+	 * boundary yet is not newer than anything, because there is nothing to compare.
+	 */
+	private Optional<BackgroundSyncQueue.Chunk> newerWaiting(BackgroundSyncQueue queue,
+			BackgroundSyncQueue.Chunk chosen) {
+		var mine = boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(chosen.dimension(), chosen.position()));
+		if (mine.isEmpty()) return Optional.empty();
+		BackgroundSyncQueue.Chunk best = null;
+		Boundary bestBoundary = null;
+		for (var candidate : queue.waiting()) {
+			if (candidate.equals(chosen)) continue;
+			var boundary = boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(candidate.dimension(),
+				candidate.position()));
+			if (boundary.isEmpty()) continue;
+			if (boundary.get().completedTick() < mine.get().completedTick()) continue;
+			if (boundary.get().completedTick() == mine.get().completedTick()
+				&& boundary.get().version() <= mine.get().version()) continue;
+			if (bestBoundary == null || boundary.get().completedTick() > bestBoundary.completedTick()
+				|| (boundary.get().completedTick() == bestBoundary.completedTick()
+					&& boundary.get().version() > bestBoundary.version())) {
+				best = candidate;
+				bestBoundary = boundary.get();
+			}
+		}
+		return Optional.ofNullable(best);
+	}
+
+	private long boundaryTick(BackgroundSyncQueue.Chunk chunk) {
+		return boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(chunk.dimension(), chunk.position()))
+			.map(Boundary::completedTick).orElse(-1L);
+	}
+
+	private long boundaryVersion(BackgroundSyncQueue.Chunk chunk) {
+		return boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(chunk.dimension(), chunk.position()))
+			.map(Boundary::version).orElse(-1L);
 	}
 
 	/**

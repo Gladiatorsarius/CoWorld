@@ -119,6 +119,22 @@ public final class BackgroundSyncQueue {
 		return true;
 	}
 
+	/** The units still waiting for their turn, in the plan's order. A snapshot of the plan, not a view of it. */
+	public java.util.List<Chunk> waiting() {
+		return java.util.List.copyOf(pending);
+	}
+
+	/**
+	 * Puts an in-flight chunk at the back of the plan, for a send that is still owed but not yet: the chunk keeps its
+	 * place in the plan and loses only its turn, so nothing is dropped and a later step reaches it.
+	 */
+	public boolean requeueBack(Chunk chunk) {
+		if (chunk == null || chunk != inFlight) return false;
+		inFlight = null;
+		pending.addLast(chunk);
+		return true;
+	}
+
 	/** Ends this exact send. The caller decides whether a failed send should be pending on a later replan. */
 	public boolean finish(Chunk sent) {
 		if (sent == null || sent != inFlight) return false;
