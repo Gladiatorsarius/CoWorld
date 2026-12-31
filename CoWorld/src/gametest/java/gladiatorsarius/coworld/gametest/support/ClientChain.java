@@ -142,6 +142,11 @@ public final class ClientChain {
 	 * relay. That makes this the row a client test without a claim can prove, and the install the row a claim adds.
 	 */
 	public static final String CHILD_SNAPSHOT_RECEIVED = "[subserver] snapshot received chunk=";
+	/**
+	 * The child wrote its world while it runs. A rejoin reads that world, so this is the line that says a session has
+	 * left something behind: a child that installed a chunk but never wrote it leaves the next session nothing.
+	 */
+	public static final String CHILD_WORLD_SAVED = "[subserver] world saved while running";
 	public static final String CHILD_COMMIT = "[subserver] commit attempt=";
 	/**
 	 * The post-offer links, one child line each, in the order the transfer walks them: readiness for the unit it
