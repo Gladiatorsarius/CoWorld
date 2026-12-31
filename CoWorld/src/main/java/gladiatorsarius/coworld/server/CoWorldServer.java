@@ -1147,9 +1147,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		// A declaration can arrive after the chunks it names have already been streamed, and the send path is the only
 		// other place a declared hash is compared: those chunks would never be settled, and the client would wait out
 		// its whole window for a verdict that cannot come (run 52931967167: `declared=14 kept=14` on this line and no
-		// ChunkAnswers at all). Each declared chunk goes back through the chain, which settles it exactly as it settles
-		// a send - REUSE answers without a payload, anything else sends the chunk - and the authoritative-owner rule is
-		// the chain's own: a chunk a sub-server owns is never confirmed from this server's copy.
+		// ChunkAnswers at all). Each declared chunk is settled from the digest this server sent for it, with no capture
+		// taken; a chunk that turns out to be replaced is left to the plan, which offers it on its own schedule. The
+		// authoritative-owner rule is the chain's own: a chunk a sub-server owns is never confirmed from this server's
+		// copy.
 		var chain = chunkSnapshots;
 		if (chain == null) return;
 		for (var entry : hashes.entries()) {

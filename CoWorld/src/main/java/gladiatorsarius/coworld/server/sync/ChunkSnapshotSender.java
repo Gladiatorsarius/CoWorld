@@ -273,8 +273,9 @@ public final class ChunkSnapshotSender {
 	 *
 	 * <p>A declaration can arrive after its chunk has already been streamed, and the plan only reaches a chunk again
 	 * when the resend window opens: the declared hash is then never compared and the session waits for a verdict that
-	 * cannot come (run 52938942369: `declared=24 kept=24` and no ChunkAnswers in 3600 ticks). The capture is taken here
-	 * the way the send path takes it - one capture, hashed once - and the answer goes out on the same callback.
+	 * cannot come (run 52938942369: `declared=24 kept=24` and no ChunkAnswers in 3600 ticks). The digest this server sent
+	 * for the chunk is remembered, and it is compared as it stands: no capture is taken for a declaration and the capture
+	 * budget is untouched, and the answer goes out on the same callback.
 	 *
 	 * <p>Nothing is sent from here: a chunk that turns out to be replaced is left to the plan, which offers it on its
 	 * own schedule.
