@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
+import net.fabricmc.loader.api.FabricLoader;
 import gladiatorsarius.coworld.client.deltasync.ResendHistory;
 import gladiatorsarius.coworld.common.config.OffloadLevel;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
@@ -62,7 +63,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void theOwnershipSpineTakesItsArbiterLimitsFromTheConfig(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		ClaimArbiter arbiter = OwnershipSpine.from(config).arbiter();
 		helper.assertTrue(arbiter.maxSetChunks() == config.redstoneTakeoverMaxChunks(),
 			"the arbiter holds max_set_chunks=" + arbiter.maxSetChunks() + " but redstone_takeover_max_chunks="
@@ -76,7 +77,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void theOwnershipSpineTakesItsTpsGuardFromTheConfig(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		TpsGuard guard = OwnershipSpine.from(config).tpsGuard();
 		helper.assertTrue(guard.minimumTps() == config.minSubserverTps(),
 			"the guard holds minimum_tps=" + guard.minimumTps() + " but min_subserver_tps="
@@ -89,7 +90,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void theClaimFactsTakeTheOffloadLevelFromTheConfig(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		var sessions = new OwnershipSessions();
 		var session = UUID.randomUUID();
 		sessions.bind(UUID.randomUUID(), session);
@@ -112,7 +113,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void aChunkExactlyAtTheReleaseDistanceStaysProtected(GameTestHelper helper) {
-		int distance = CoWorldConfig.load().vanillaPlayerHandoverReleaseDistance();
+		int distance = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir()).vanillaPlayerHandoverReleaseDistance();
 		ClaimArbiter.Position atTheEdge = new ClaimArbiter.Position(OVERWORLD, blockX(distance), blockX(0));
 		ClaimArbiter.Position oneFurther = new ClaimArbiter.Position(OVERWORLD, blockX(distance + 1), blockX(0));
 		helper.assertFalse(ClaimArbiter.movedBeyond(ORIGIN, atTheEdge, distance),
@@ -124,7 +125,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void aMemberExactlyAtTheClaimRadiusIsRequested(GameTestHelper helper) {
-		int radius = CoWorldConfig.load().redstoneClaimRadiusChunks();
+		int radius = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir()).redstoneClaimRadiusChunks();
 		TransferUnit unit = new TransferUnit(OVERWORLD, Set.of(ORIGIN));
 		ClaimArbiter.Position atTheEdge = new ClaimArbiter.Position(OVERWORLD, blockX(radius), blockX(0));
 		ClaimArbiter.Position oneFurther = new ClaimArbiter.Position(OVERWORLD, blockX(radius + 1), blockX(0));
@@ -146,7 +147,7 @@ public final class ServerConfigGameTest {
 	 */
 	@GameTest
 	public void theClaimReachIsTheConfiguredRadiusCappedByTheSession(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		int configured = config.redstoneClaimRadiusChunks();
 		int wideRadius = configured + 24;
 		SessionManager sessions = new SessionManager(2);
@@ -174,7 +175,7 @@ public final class ServerConfigGameTest {
 	 */
 	@GameTest
 	public void aVanishedOwnerIsReclaimedAtTheConfiguredTimeout(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		int configured = config.disconnectTimeoutTicks();
 		Reclaim atConfigured = Reclaim.of(config);
 		Reclaim longer = Reclaim.of(configured + 50);
@@ -294,7 +295,7 @@ public final class ServerConfigGameTest {
 	}
 	@GameTest
 	public void theSessionCapRefusesOneSessionMoreThanTheConfig(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		SessionManager sessions = new SessionManager(config.maxSubServers());
 		acceptSessions(sessions, config.maxSubServers());
 		helper.assertTrue(sessions.reservedSlots() == config.maxSubServers(),
@@ -307,7 +308,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void theAcceptRadiusCapIsTheConfiguredOne(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		SessionManager sessions = new SessionManager(1);
 		UUID sessionId = sessions.acceptSession(32, 32);
 		sessions.applySimulationDistance(sessionId, 32, 1, config.maxOwnershipRadius());
@@ -319,7 +320,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void aWindowAtTheMinimumTpsKeepsTheRadius(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		TpsGuard guard = new TpsGuard(config.minSubserverTps(), config.subserverTpsWindowTicks());
 		int window = config.subserverTpsWindowTicks();
 		helper.assertTrue(guard.reductionAfterSample(0, window, elapsedNanos(window), completedAtMinimum(config, window)) == 0,
@@ -332,7 +333,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void aWindowBelowTheMinimumTpsReducesOneChunk(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		TpsGuard guard = new TpsGuard(config.minSubserverTps(), config.subserverTpsWindowTicks());
 		int window = config.subserverTpsWindowTicks();
 		long short_ = Math.max(0, completedAtMinimum(config, window) - 1);
@@ -348,7 +349,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void theSyncBucketHoldsOneSecondOfAllowance(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		long[] clock = {0L};
 		TokenBucket bucket = new TokenBucket(config.syncSpeedLimit(), () -> clock[0]);
 		helper.assertTrue(bucket.credit() == (double) config.syncSpeedLimit(),
@@ -367,7 +368,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void anOfferExpiresAtItsConfiguredTimeout(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		OwnershipSpine spine = OwnershipSpine.from(config);
 		OwnershipLedger ledger = spine.ledger();
 		int timeout = config.handoverOfferTimeoutTicks();
@@ -390,7 +391,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void theGraceRunsBeforeAnyChunkIsReturned(GameTestHelper helper) {
-		int grace = CoWorldConfig.load().disconnectGraceTicks();
+		int grace = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir()).disconnectGraceTicks();
 		OwnershipReclaimer reclaimer = new OwnershipReclaimer(grace);
 		var session = new OwnershipLedger.SubServer(UUID.randomUUID());
 		reclaimer.begin(session, 0L);
@@ -405,7 +406,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void aRetainedBatchIsDroppedWhenItsAgeReachesTheConfiguredLimit(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		ResendHistory history = new ResendHistory(config.resendHistoryTicks(), config.resendHistoryBytes());
 		var chunk = new CompletedCycles.Chunk(OVERWORLD.toString(), 0, 0);
 		helper.assertTrue(history.retain(1L, Map.of(chunk, 1L), new byte[] {1, 2, 3}, 3L, 0L),
@@ -419,7 +420,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void aBatchOverTheByteBoundIsRefusedAndTheOldestGoesFirst(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		long bound = config.resendHistoryBytes();
 		ResendHistory history = new ResendHistory(config.resendHistoryTicks(), bound);
 		var oldest = new CompletedCycles.Chunk(OVERWORLD.toString(), 0, 0);
@@ -439,7 +440,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void theHighPingCounterAsksOncePerStretch(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		int interval = PingMonitor.SAMPLE_INTERVAL_TICKS;
 		SustainedPingCounter counter = new SustainedPingCounter(config.maxPing(), config.highPingTicks(), interval);
 		int samplesToThreshold = (config.highPingTicks() + interval - 1) / interval;
@@ -456,7 +457,7 @@ public final class ServerConfigGameTest {
 
 	@GameTest
 	public void theCrossingHorizonIsTheConfiguredPrediction(GameTestHelper helper) {
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		var start = new CrossingPredictor.Position(OVERWORLD.toString(), blockX(0) + 7.5, blockX(0));
 		var owners = new CrossingPredictor.OwnerLookup<String>() {
 			@Override
