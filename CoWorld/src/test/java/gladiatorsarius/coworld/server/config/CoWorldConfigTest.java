@@ -341,4 +341,49 @@ class CoWorldConfigTest {
 
 		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
 	}
+
+	/**
+	 * configs.md documents the freeze as off by default, because the round trip it depends on is not complete yet. The
+	 * flag is read from the file, so the written default and the loaded override are what this proves.
+	 */
+	@Test
+	void writesTheDocumentedPlayerFreezeFlagOff() throws Exception {
+		CoWorldConfig.load(configDirectory);
+
+		assertEquals("false", readProperties().getProperty("player_freeze_enabled"));
+		assertFalse(CoWorldConfig.defaults().playerFreezeEnabled());
+	}
+
+	@Test
+	void loadsThePlayerFreezeFlag() throws Exception {
+		Files.writeString(configFile(), "player_freeze_enabled=true");
+
+		assertTrue(CoWorldConfig.load(configDirectory).playerFreezeEnabled());
+	}
+
+	@Test
+	void writesTheDocumentedPositionCorrectionThreshold() throws Exception {
+		CoWorldConfig.load(configDirectory);
+
+		assertEquals("0.500", readProperties().getProperty("player_position_correction_threshold"));
+		assertEquals(0.5, CoWorldConfig.defaults().playerPositionCorrectionThreshold(), 1e-12);
+	}
+
+	@Test
+	void acceptsTheDocumentedPositionCorrectionThresholdBounds() throws Exception {
+		Files.writeString(configFile(), "player_position_correction_threshold=0.001");
+		assertEquals(0.001, CoWorldConfig.load(configDirectory).playerPositionCorrectionThreshold(), 1e-12);
+
+		Files.writeString(configFile(), "player_position_correction_threshold=1000");
+		assertEquals(1000.0, CoWorldConfig.load(configDirectory).playerPositionCorrectionThreshold(), 1e-12);
+	}
+
+	@Test
+	void rejectsAPositionCorrectionThresholdOutsideTheDocumentedBounds() throws Exception {
+		Files.writeString(configFile(), "player_position_correction_threshold=0.0009");
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
+
+		Files.writeString(configFile(), "player_position_correction_threshold=1000.1");
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
+	}
 }
