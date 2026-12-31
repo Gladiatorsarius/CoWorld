@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.CoWorldCommon;
-import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
