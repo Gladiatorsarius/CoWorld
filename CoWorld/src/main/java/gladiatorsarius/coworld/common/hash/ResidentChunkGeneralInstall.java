@@ -528,8 +528,10 @@ public final class ResidentChunkGeneralInstall {
 			}
 			return;
 		}
-		if (want instanceof ListTag wantList && have instanceof ListTag haveList && wantList.size() == haveList.size()
-			&& carryIds(wantList) && carryIds(haveList)) {
+		// A list of self-naming rows is matched by id over both sides, sizes and order aside: a row one side states and
+		// the other does not is the difference, and it is named as the absent side rather than as a whole-list leaf.
+		if (want instanceof ListTag wantList && have instanceof ListTag haveList && carryIds(wantList)
+			&& carryIds(haveList)) {
 			var wantById = byId(wantList);
 			var haveById = byId(haveList);
 			var ids = new java.util.TreeSet<String>(wantById.keySet());
@@ -547,7 +549,7 @@ public final class ResidentChunkGeneralInstall {
 	private static boolean carryIds(ListTag list) {
 		for (int index = 0; index < list.size(); index++) {
 			var row = list.getCompound(index).orElse(null);
-			if (row == null || !row.contains("id")) return false;
+			if (row == null || !(row.get("id") instanceof net.minecraft.nbt.StringTag)) return false;
 		}
 		return true;
 	}
@@ -556,7 +558,9 @@ public final class ResidentChunkGeneralInstall {
 		var rows = new java.util.LinkedHashMap<String, CompoundTag>();
 		for (int index = 0; index < list.size(); index++) {
 			var row = list.getCompound(index).orElseThrow();
-			rows.put(String.valueOf(row.get("id")), row);
+			// The value, not the tag's own rendering: a StringTag prints its quotes, which would turn every path into
+			// attributes["minecraft:generic.max_health"] and read as a different member from the snapshot's own name.
+			rows.put(((net.minecraft.nbt.StringTag) row.get("id")).value(), row);
 		}
 		return rows;
 	}
