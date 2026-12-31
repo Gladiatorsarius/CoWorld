@@ -9,6 +9,7 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.UUID;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.sync.IdentityStore;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
@@ -168,7 +169,13 @@ public final class ClientWorldTransfer {
 		try {
 			// The world this transfer carries is the only world whose chunk state may be kept: a directory that names
 			// another world (or none) is replaced whole, because its region files are not this world's chunks.
-			transfer.install(levelDirectory, carriesThisWorld(levelDirectory));
+			boolean carried = carriesThisWorld(levelDirectory);
+			// Which world the directory claimed, and which world the transfer carries, at the moment the decision is
+			// taken. A replace of a directory that names this world is the whole cost of a rejoin: it drops the chunk
+			// partitions and the identity record the session before left, so the child can no longer hash what it holds.
+			CoWorldLog.debug("[rejoin] world install record={} manifest={} carried={}",
+				recordedWorld(levelDirectory), offeredWorld(), carried);
+			transfer.install(levelDirectory, carried);
 			status = Status.INSTALLED;
 			recordWorld(levelDirectory);
 			return true;
@@ -216,6 +223,23 @@ public final class ClientWorldTransfer {
 			// A world without its record keeps nothing on a later replace, which is the safe direction: no chunk of
 			// another world is ever carried into this one.
 		}
+	}
+
+	/** The world the level directory names in its record, or {@code absent} when it names none. */
+	private static String recordedWorld(Path levelDirectory) {
+		Path record = levelDirectory.resolve(IdentityStore.WORLD_FILE);
+		try {
+			if (!Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS)) return "absent";
+			return Files.readString(record, StandardCharsets.UTF_8).trim();
+		} catch (IOException unreadable) {
+			return "unreadable";
+		}
+	}
+
+	/** The world this transfer carries, or {@code none} when no manifest has arrived. */
+	private String offeredWorld() {
+		SyncPackets.WorldManifest offered = wire;
+		return offered == null ? "none" : offered.worldUuid().toString();
 	}
 
 	/**
