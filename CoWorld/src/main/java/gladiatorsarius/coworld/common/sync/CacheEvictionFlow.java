@@ -114,12 +114,12 @@ public final class CacheEvictionFlow {
 				return 0;
 			}
 			try (world) {
-				return sweepStaging(world, fileSystem, activeRevisions);
+				return sweepStagingLive(world, fileSystem, activeRevisions);
 			}
 		}
 	}
 
-	private long sweepStaging(SecureDirectoryStream<Path> world, java.nio.file.FileSystem fileSystem,
+	private long sweepStagingLive(SecureDirectoryStream<Path> world, java.nio.file.FileSystem fileSystem,
 							  Set<String> activeRevisions) throws IOException {
 		SecureDirectoryStream<Path> staging;
 		try {
@@ -159,7 +159,7 @@ public final class CacheEvictionFlow {
 			var settlement = new Settlement();
 			boolean admitted = guard.runIfCurrent(candidate,
 				handle -> deleteContents(handle, false, true, settlement));
-			boolean removed = admitted && removeDirectories(identity, worldKey, serverKey);
+			boolean removed = admitted && removeDirectoriesLive(identity, worldKey, serverKey);
 			return new Pass(settlement.reclaimed, settlement.credited, removed, admitted);
 		}
 	}
@@ -169,7 +169,7 @@ public final class CacheEvictionFlow {
 	 * world of that installation is still cached. Each name is deleted only while it is still the
 	 * directory whose key was captured before the deletion pass.
 	 */
-	private boolean removeDirectories(SyncIdentity identity, Object worldKey, Object serverKey)
+	private boolean removeDirectoriesLive(SyncIdentity identity, Object worldKey, Object serverKey)
 			throws IOException {
 		Path world = directory(identity);
 		Path server = world.getParent();

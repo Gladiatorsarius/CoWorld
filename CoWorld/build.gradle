@@ -309,7 +309,7 @@ pitest {
 		'restoreFlagAtPausedTickTail', 'restoreFluidTicks', 'restoreLight', 'restoreOverlay', 'restoreSubTickCount',
 		'sameHeightmapObjects', 'save', 'setSubTickCount', 'startAtTickTail', 'stateName', 'verifyAtPausedTickTail',
 		'applyLive', 'applyNextAtPausedTickTailLive', 'lambda$applyNextAtPausedTickTailLive$*', 'blockIdLive',
-		'changedSlotsLive', 'lambda$changedSlotsLive$*', 'dispatchLive', 'lambda$dispatchLive$*', 'entryLive',
+		'changedSlotsLive', 'copySelectedBlockEntityRowLive', 'declaresVersionLive', 'removeDirectoriesLive', 'sweepStagingLive', 'writeIndicesLive', 'stageBlockPalettesLive', 'lambda$changedSlotsLive$*', 'dispatchLive', 'lambda$dispatchLive$*', 'entryLive',
 		'onChunkEdgeLive', 'captureHeightmapsLive', 'captureLive', 'compareLive', 'currentHeightmapsLive',
 		'differingEntityLive', 'ensureLiveVerified', 'entityIdsLive', 'fluidIdLive', 'stageTerrain', 'unpackLive',
 		'withEntitiesLive', 'withProperty', 'withinLimit', 'writePublishedLayers',

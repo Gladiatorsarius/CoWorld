@@ -121,12 +121,12 @@ public final class SnapshotEnvelopeBatch {
 	}
 
 	/** Checks just the selected block-entity position; the caller validates the complete block_entities field. */
-	List<PalettedContainer<BlockState>> stageBlockPalettes(ChunkPos position, BlockPos selected, LevelHeightAccessor target) {
-		return stageBlockPalettes(position, List.of(selected), target);
+	List<PalettedContainer<BlockState>> stageBlockPalettesLive(ChunkPos position, BlockPos selected, LevelHeightAccessor target) {
+		return stageBlockPalettesLive(position, List.of(selected), target);
 	}
 
 	/** Stages the block palettes, refusing a snapshot block entity at any slot the caller is about to replace. */
-	List<PalettedContainer<BlockState>> stageBlockPalettes(ChunkPos position, Collection<BlockPos> selected,
+	List<PalettedContainer<BlockState>> stageBlockPalettesLive(ChunkPos position, Collection<BlockPos> selected,
 			LevelHeightAccessor target) {
 		var root = envelopes.get(position).root();
 		for (var node : root.getList("block_entities").orElseThrow()) {
@@ -154,7 +154,7 @@ public final class SnapshotEnvelopeBatch {
 	record SelectedBlockEntityRow(long completedTick, ListTag rows) {}
 
 	/** Selects exactly one absolute position without copying or interpreting the other block entities. */
-	SelectedBlockEntityRow copySelectedBlockEntityRow(ChunkPos chunk, BlockPos position) {
+	SelectedBlockEntityRow copySelectedBlockEntityRowLive(ChunkPos chunk, BlockPos position) {
 		var envelope = envelopes.get(chunk);
 		var selected = new ListTag();
 		for (var node : envelope.root().getList("block_entities").orElseThrow()) {

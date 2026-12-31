@@ -111,7 +111,7 @@ public final class ResidentChunkBlockRestore {
 				throw new IllegalArgumentException("native block restore selected slot has a live or packed block entity");
 			}
 		}
-		var staged = batch.stageBlockPalettes(chunk, positions, target);
+		var staged = batch.stageBlockPalettesLive(chunk, positions, target);
 		var live = target.getSections().clone();
 		var expectedNew = new HashMap<BlockPos, BlockState>();
 		var sectionIndex = new HashMap<BlockPos, Integer>();
