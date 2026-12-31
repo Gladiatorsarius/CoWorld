@@ -183,11 +183,20 @@ public final class SnapshotEntityRestore {
 			var type = BuiltInRegistries.ENTITY_TYPE.getOptional(member.type()).orElse(null);
 			if (type == null) return new Result(Outcome.REFUSED_UNKNOWN_TYPE, member.type().toString());
 			var data = graph.copyData(member.uuid()).orElseThrow();
-			var created = EntityRestoreCore.create(level, member.uuid(), member.type(), data);
-			if (created.isEmpty()) {
-				return new Result(Outcome.REFUSED_UNLOADABLE, member.type() + " " + member.uuid());
+			// A member the chunk already holds keeps that entity: it is given the snapshot's state and stays where it
+			// is. Creating a second entity with the same UUID and adding it in the same tick is what the level refuses
+			// as a duplicate, because the copy that is here has not been processed out of its lookup yet.
+			var entity = present.get(member.uuid());
+			if (entity == null) {
+				var created = EntityRestoreCore.create(level, member.uuid(), member.type(), data);
+				if (created.isEmpty()) {
+					return new Result(Outcome.REFUSED_UNLOADABLE, member.type() + " " + member.uuid());
+				}
+				entity = created.get();
+			} else {
+				entity.unsetRemoved();
+				EntityRestoreCore.apply(level, entity, data);
 			}
-			var entity = created.get();
 			for (var passenger : member.passengers()) {
 				if (!byId.containsKey(passenger)) {
 					return new Result(Outcome.REFUSED_INCOMPLETE_GROUP, "passenger " + passenger + " of " + member.uuid());
@@ -201,7 +210,12 @@ public final class SnapshotEntityRestore {
 				member.passengers()));
 		}
 		try {
-			EntityRestoreCore.removeDeepestFirst(leaving);
+			// The members keep the entities the chunk already held, so what leaves is everything else.
+			var going = new ArrayList<Entity>();
+			for (var entity : leaving) {
+				if (!byId.containsKey(entity.getUUID())) going.add(entity);
+			}
+			EntityRestoreCore.removeDeepestFirst(going);
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
 			var created = new ArrayList<Entity>();
 			for (var member : loaded.values()) created.add(member.entity());
