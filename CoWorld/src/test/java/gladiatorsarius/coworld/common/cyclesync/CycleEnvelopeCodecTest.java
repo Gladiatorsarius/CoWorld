@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -648,5 +649,36 @@ class CycleEnvelopeCodecTest {
 
 		assertEquals(header.frontiers(), tight.decode(tight.encode(header, records)).header().frontiers());
 		assertEquals(Set.of(A, GROUP), tight.decode(tight.encode(header, records)).header().inventory());
+	}
+
+	/** The wire bytes do not depend on the order the maps and sets happen to hold their entries in. */
+	@Test
+	void theEnvelopeIsCanonicalWhateverOrderTheMapsAndSetsHold() {
+		var chunksForward = new LinkedHashMap<Chunk, Boundary>();
+		chunksForward.put(A, new Boundary(9, 2));
+		chunksForward.put(D, new Boundary(4, 1));
+		var chunksReverse = new LinkedHashMap<Chunk, Boundary>();
+		chunksReverse.put(D, new Boundary(4, 1));
+		chunksReverse.put(A, new Boundary(9, 2));
+
+		var historiesForward = new LinkedHashMap<History, Frontier>();
+		historiesForward.put(OVERWORLD, frontier(3, 41, chunksForward, GROUP_ID));
+		historiesForward.put(NETHER, frontier(4, 12, Map.of(C, new Boundary(1, 0))));
+		var historiesReverse = new LinkedHashMap<History, Frontier>();
+		historiesReverse.put(NETHER, frontier(4, 12, Map.of(C, new Boundary(1, 0))));
+		historiesReverse.put(OVERWORLD, frontier(3, 41, chunksReverse, GROUP_ID));
+
+		var inventoryForward = new LinkedHashSet<Target>();
+		inventoryForward.add(A);
+		inventoryForward.add(GROUP);
+		var inventoryReverse = new LinkedHashSet<Target>();
+		inventoryReverse.add(GROUP);
+		inventoryReverse.add(A);
+
+		var forward = header(5, historiesForward, inventoryForward);
+		var reverse = header(5, historiesReverse, inventoryReverse);
+		var records = Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1), GROUP, groupChange(GROUP, 3, 41, 1));
+
+		assertArrayEquals(codec.encode(forward, records), codec.encode(reverse, records));
 	}
 }
