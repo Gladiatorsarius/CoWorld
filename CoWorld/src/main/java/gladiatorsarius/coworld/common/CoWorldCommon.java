@@ -118,6 +118,8 @@ public class CoWorldCommon implements ModInitializer {
 			HandoverShadowPackets.ShadowHashRequest.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverShadowPackets.ShadowHashReport.TYPE,
 			HandoverShadowPackets.ShadowHashReport.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverShadowPackets.ShadowRecovery.TYPE,
+			HandoverShadowPackets.ShadowRecovery.CODEC);
 		NativeTailCapture.register();
 		CoWorldLog.info("Common loading");
 	}
