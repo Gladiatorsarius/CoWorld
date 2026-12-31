@@ -58,6 +58,7 @@ import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.cyclesync.CycleRelay;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
+import gladiatorsarius.coworld.common.protocol.PartAssemblies;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotParts;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
@@ -1035,7 +1036,7 @@ public final class ClientNetworkBridge {
 			}
 			// A set is relayed only once it is complete. A snapshot too large for one link frame goes out as that
 			// kind's parts, and the child reassembles them before its intake sees one snapshot.
-			SnapshotParts.Result result = snapshotAssemblies.accept(payload);
+			PartAssemblies.Result result = snapshotAssemblies.accept(payload);
 			switch (result.outcome()) {
 				case COMPLETE -> toChildSnapshot(result.snapshot());
 				case REFUSED -> CoWorldLog.debug("[subserver] snapshot part refused reason={}", result.reason());

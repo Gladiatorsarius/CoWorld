@@ -17,9 +17,11 @@ import java.util.function.LongSupplier;
  * and one concatenation at completion. The sides differ in one thing only - which field names a set - so the key is
  * the caller's: the packet keys by the session it is serving, the link by the snapshot id.
  *
- * <p>A complete set is the only thing handed back; a set that never completes is dropped, never installed.
+ * <p>A complete set is the only thing handed back; a set that never completes is dropped, never installed. {@link
+ * Outcome} and {@link Result} are what both sides hand back, so a caller reads one result type whichever side put its
+ * parts together.
  */
-final class PartAssemblies {
+public final class PartAssemblies {
 	/**
 	 * The most sets one receiver assembles at once. A part names its own set, so without a cap a peer could make this
 	 * hold an assembly per invented id, each up to the snapshot bound.
@@ -30,7 +32,7 @@ final class PartAssemblies {
 	}
 
 	/** What one part did to an assembly. */
-	enum Outcome {
+	public enum Outcome {
 		/** The part was stored; the set is not complete yet. */
 		PART,
 		/** The part completed the set, which is returned. */
@@ -40,7 +42,7 @@ final class PartAssemblies {
 	}
 
 	/** One part's result: the set when it completed it, and the reason when it refused the part. */
-	record Result(Outcome outcome, SnapshotPackets.Snapshot snapshot, String reason) {
+	public record Result(Outcome outcome, SnapshotPackets.Snapshot snapshot, String reason) {
 		static Result part() {
 			return new Result(Outcome.PART, null, "");
 		}

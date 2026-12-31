@@ -1,39 +1,24 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
-import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
-import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
-import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
-import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
-import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.TicketType;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static gladiatorsarius.coworld.gametest.support.SnapshotChainFixtures.*;
 
 /**
  * A change of movement direction replaces the plan the session is working through.
@@ -50,23 +35,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * the pass, so the first snapshot of a plan is its first readable entry.
  */
 public final class ChunkSnapshotReplanGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 	/** A held chunk has to load before it can be captured, and the default limit is on the structure's setup. */
 	private static final int VERDICT_TICKS = 300;
 	/** How many snapshots the stationary plan gets before the player starts walking. */
 	private static final int STATIONARY_SNAPSHOTS = 2;
-	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
-
-
-	/**
-	 * One snapshot as these assertions need it. The packet's canonical bytes are deliberately not kept: a case runs
-	 * hundreds of ticks, and holding every capture of the plan would spend the run's heap on data nothing reads.
-	 */
-	private record Sent(UUID sessionId, int x, int z, long completedTick) {
-		private static Sent of(SnapshotPackets.Snapshot snapshot) {
-			return new Sent(snapshot.sessionId(), snapshot.x(), snapshot.z(), snapshot.completedTick());
-		}
-	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChangeOfMovementDirectionReordersTheNextSnapshot(GameTestHelper helper) {
@@ -86,11 +58,8 @@ public final class ChunkSnapshotReplanGameTest {
 		// budget is spent) would otherwise move the turn under the plan and change which order the next snapshot reads.
 		var sentCount = new AtomicInteger();
 		var turnTick = new AtomicLong(Long.MAX_VALUE);
-		var chain = new ServerChunkSnapshotChain(level::getGameTime,
-			new ServerChunkCaptures(
-				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
-				new ServerChunkEntities(), new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), LIMITS),
-			owning(dimension, session, ring(center, 1)), turning(dimension, away, sentCount, turnTick), marks);
+		var chain = chain(level, owning(dimension, session, ring(center, 1)),
+			turning(dimension, away, sentCount, turnTick), marks);
 		chain.join(session);
 		var held = square(center, 1);
 		var sent = new ArrayList<Sent>();
@@ -150,28 +119,6 @@ public final class ChunkSnapshotReplanGameTest {
 	 * as the capture repeatability case, and the answer is the same - assert what the plan is, not which of its entries
 	 * happened to be readable.
 	 */
-	private static void assertColumn(GameTestHelper helper, Sent snapshot, ChunkPos center, int column, String which) {
-		helper.assertTrue(snapshot.x() == center.x() + column && Math.abs(snapshot.z() - center.z()) <= 1,
-			"the snapshot for " + which + " was " + snapshot.x() + "," + snapshot.z() + ", not a chunk of column x="
-				+ (center.x() + column) + " in the ring around " + center.x() + "," + center.z());
-	}
-
-	private static ServerChunkSnapshotChain.Ownership owning(Identifier dimension, UUID session,
-			List<ChunkPos> chunks) {
-		Set<ChunkPos> owned = new HashSet<>(chunks);
-		return new ServerChunkSnapshotChain.Ownership() {
-			@Override
-			public Optional<UUID> ownerSessionOf(Identifier at, ChunkPos position) {
-				return dimension.equals(at) && owned.contains(position) ? Optional.of(session) : Optional.empty();
-			}
-
-			@Override
-			public long generationOf(ChunkHashComparer.ChunkKey chunk) {
-				return 0L;
-			}
-		};
-	}
-
 	/**
 	 * A player who stands still until two snapshots have gone out, then walks one block east per tick.
 	 *
@@ -204,42 +151,10 @@ public final class ChunkSnapshotReplanGameTest {
 		};
 	}
 
-	/**
-	 * The chunks one ring out from the centre, without the centre itself: the centre sorts before every ring, so a plan
-	 * that owned it would start with the same chunk before and after the turn and hide which order is in force.
-	 */
-	private static List<ChunkPos> ring(ChunkPos center, int radius) {
-		var positions = new ArrayList<ChunkPos>();
-		for (int dx = -radius; dx <= radius; dx++) {
-			for (int dz = -radius; dz <= radius; dz++) {
-				if (Math.max(Math.abs(dx), Math.abs(dz)) == radius) {
-					positions.add(new ChunkPos(center.x() + dx, center.z() + dz));
-				}
-			}
-		}
-		return positions;
+	private static void assertColumn(GameTestHelper helper, Sent snapshot, ChunkPos center, int column, String which) {
+		helper.assertTrue(snapshot.x() == center.x() + column && Math.abs(snapshot.z() - center.z()) <= 1,
+			"the snapshot for " + which + " was " + snapshot.x() + "," + snapshot.z() + ", not a chunk of column x="
+				+ (center.x() + column) + " in the ring around " + center.x() + "," + center.z());
 	}
 
-	private static List<ChunkPos> square(ChunkPos center, int radius) {
-		var positions = new ArrayList<ChunkPos>();
-		for (int dx = -radius; dx <= radius; dx++) {
-			for (int dz = -radius; dz <= radius; dz++) {
-				positions.add(new ChunkPos(center.x() + dx, center.z() + dz));
-			}
-		}
-		return positions;
-	}
-
-	private static void request(ServerLevel level, List<ChunkPos> positions) {
-		var source = level.getChunkSource();
-		for (var position : positions) source.addTicketWithRadius(HOLD, position, 0);
-	}
-
-	private static boolean allLoaded(ServerLevel level, List<ChunkPos> positions) {
-		var source = level.getChunkSource();
-		for (var position : positions) {
-			if (source.getChunk(position.x(), position.z(), ChunkStatus.FULL, false) == null) return false;
-		}
-		return true;
-	}
 }

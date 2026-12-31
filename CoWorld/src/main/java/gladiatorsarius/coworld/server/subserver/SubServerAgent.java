@@ -29,6 +29,7 @@ import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.PartAssemblies;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.InputRelay;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
@@ -693,7 +694,7 @@ public final class SubServerAgent {
 			CoWorldLog.debug("[subserver] snapshot part dropped reason={}", undecodable.getMessage());
 			return;
 		}
-		SnapshotRelay.Result result = snapshotParts.accept(part);
+		PartAssemblies.Result result = snapshotParts.accept(part);
 		switch (result.outcome()) {
 			case COMPLETE -> acceptSnapshot(result.snapshot());
 			case REFUSED -> CoWorldLog.debug("[subserver] snapshot part refused reason={}", result.reason());

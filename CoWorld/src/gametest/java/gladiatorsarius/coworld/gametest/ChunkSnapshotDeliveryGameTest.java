@@ -12,13 +12,11 @@ import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
 import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
 import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
-import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
@@ -26,10 +24,10 @@ import net.minecraft.world.level.block.Blocks;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static gladiatorsarius.coworld.gametest.support.SnapshotChainFixtures.*;
 
 /**
  * A session really receives a snapshot: the chain captures the real chunk at a completed tick, the packet carries
@@ -77,35 +75,7 @@ public final class ChunkSnapshotDeliveryGameTest {
 			new ServerChunkCaptures(
 				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
 				new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed()), LIMITS),
-			new ServerChunkSnapshotChain.Ownership() {
-				@Override
-				public Optional<UUID> ownerSessionOf(Identifier at, ChunkPos position) {
-					return dimension.equals(at) && chunkPos.equals(position)
-						? Optional.of(session) : Optional.empty();
-				}
-
-				@Override
-				public long generationOf(ChunkHashComparer.ChunkKey at) {
-					return 0L;
-				}
-			},
-			new ServerChunkSnapshotChain.Sessions() {
-				@Override
-				public int ownershipRadius(UUID id) {
-					return 1;
-				}
-
-				@Override
-				public int viewDistance(UUID id) {
-					return 0;
-				}
-
-				@Override
-				public BackgroundSyncQueue.PlayerSample sampleOf(UUID id, long completedTick) {
-					return new BackgroundSyncQueue.PlayerSample(completedTick, dimension, origin.getX(),
-						origin.getZ(), false);
-				}
-			}, marks);
+			owning(dimension, session, List.of(chunkPos)), still(dimension, 1, 0, origin), marks);
 		chain.join(session);
 
 		var sent = new ArrayList<SnapshotPackets.Snapshot>();

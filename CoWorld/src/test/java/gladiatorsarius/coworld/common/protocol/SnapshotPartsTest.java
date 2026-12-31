@@ -47,10 +47,10 @@ class SnapshotPartsTest {
 		assertEquals(3, parts.size());
 		var assembler = assembler(new long[]{0L});
 
-		SnapshotParts.Result last = null;
+		PartAssemblies.Result last = null;
 		for (var part : parts) last = assembler.accept(part);
 
-		assertEquals(SnapshotParts.Outcome.COMPLETE, last.outcome());
+		assertEquals(PartAssemblies.Outcome.COMPLETE, last.outcome());
 		assertArrayEquals(original.canonical(), last.snapshot().canonical());
 		assertEquals(original.completedTick(), last.snapshot().completedTick());
 		assertEquals(original.version(), last.snapshot().version());
@@ -64,11 +64,11 @@ class SnapshotPartsTest {
 		var parts = SnapshotParts.split(original, SNAPSHOT_ID, 32 * 1024);
 		var assembler = assembler(new long[]{0L});
 
-		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(parts.get(2)).outcome());
-		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(parts.get(0)).outcome());
+		assertEquals(PartAssemblies.Outcome.PART, assembler.accept(parts.get(2)).outcome());
+		assertEquals(PartAssemblies.Outcome.PART, assembler.accept(parts.get(0)).outcome());
 		var done = assembler.accept(parts.get(1));
 
-		assertEquals(SnapshotParts.Outcome.COMPLETE, done.outcome());
+		assertEquals(PartAssemblies.Outcome.COMPLETE, done.outcome());
 		assertArrayEquals(original.canonical(), done.snapshot().canonical());
 	}
 
@@ -80,7 +80,7 @@ class SnapshotPartsTest {
 
 		var refused = assembler.accept(parts.get(0));
 
-		assertEquals(SnapshotParts.Outcome.REFUSED, refused.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, refused.outcome());
 		assertEquals("duplicate part index", refused.reason());
 	}
 
@@ -91,7 +91,7 @@ class SnapshotPartsTest {
 
 		var refused = assembler.accept(SnapshotParts.split(snapshot(70_000), SNAPSHOT_ID + 1, 32 * 1024).get(1));
 
-		assertEquals(SnapshotParts.Outcome.REFUSED, refused.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, refused.outcome());
 		assertEquals("another snapshot's part", refused.reason());
 	}
 
@@ -105,7 +105,7 @@ class SnapshotPartsTest {
 
 		var refused = assembler.accept(moved);
 
-		assertEquals(SnapshotParts.Outcome.REFUSED, refused.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, refused.outcome());
 		assertEquals("part boundary disagrees with the assembly", refused.reason());
 	}
 
@@ -129,8 +129,8 @@ class SnapshotPartsTest {
 
 		clock[0] = 2_000_000_000L;
 
-		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(parts.get(1)).outcome());
-		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(parts.get(2)).outcome());
+		assertEquals(PartAssemblies.Outcome.PART, assembler.accept(parts.get(1)).outcome());
+		assertEquals(PartAssemblies.Outcome.PART, assembler.accept(parts.get(2)).outcome());
 	}
 
 	/** One incomplete assembly per session, so a session's slot stays taken. */
@@ -143,12 +143,12 @@ class SnapshotPartsTest {
 	void aPartFromOneMoreSessionThanTheCapIsRefused() {
 		var assembler = assembler(new long[]{0L});
 		for (int index = 0; index < SnapshotParts.Assembler.MAX_ASSEMBLIES; index++) {
-			assertEquals(SnapshotParts.Outcome.PART, assembler.accept(firstPartOf(new UUID(0L, 100L + index))).outcome());
+			assertEquals(PartAssemblies.Outcome.PART, assembler.accept(firstPartOf(new UUID(0L, 100L + index))).outcome());
 		}
 
 		var refused = assembler.accept(firstPartOf(new UUID(0L, 200L)));
 
-		assertEquals(SnapshotParts.Outcome.REFUSED, refused.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, refused.outcome());
 		assertEquals(SnapshotParts.Assembler.MAX_ASSEMBLIES, assembler.assemblyCount());
 	}
 
@@ -162,7 +162,7 @@ class SnapshotPartsTest {
 
 		clock[0] = 2_000_000_000L;
 
-		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
+		assertEquals(PartAssemblies.Outcome.PART, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
 		assertEquals(1, assembler.assemblyCount());
 	}
 
@@ -267,8 +267,8 @@ class SnapshotPartsTest {
 		// Exactly the timeout later the assembly is still the one being assembled, so its first part is a duplicate.
 		clock[0] = 2_000_000_000L;
 
-		assertEquals(SnapshotParts.Outcome.PART, assembler.accept(parts.get(1)).outcome());
-		assertEquals(SnapshotParts.Outcome.REFUSED, assembler.accept(parts.get(0)).outcome());
+		assertEquals(PartAssemblies.Outcome.PART, assembler.accept(parts.get(1)).outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, assembler.accept(parts.get(0)).outcome());
 	}
 
 	@Test
@@ -279,7 +279,7 @@ class SnapshotPartsTest {
 			assembler.accept(firstPartOf(new UUID(0L, 100L + index)));
 		}
 
-		assertEquals(SnapshotParts.Outcome.REFUSED, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
 		assertEquals(SnapshotParts.Assembler.MAX_ASSEMBLIES, assembler.assemblyCount());
 	}
 
@@ -294,7 +294,7 @@ class SnapshotPartsTest {
 		// Exactly the timeout: still held, so the cap still refuses a fifth.
 		clock[0] = 1_000_000_000L;
 
-		assertEquals(SnapshotParts.Outcome.REFUSED, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, assembler.accept(firstPartOf(new UUID(0L, 200L))).outcome());
 		assertEquals(SnapshotParts.Assembler.MAX_ASSEMBLIES, assembler.assemblyCount());
 	}
 
@@ -304,11 +304,11 @@ class SnapshotPartsTest {
 		var parts = SnapshotParts.split(original, SNAPSHOT_ID, SnapshotPackets.MAX_PART_BYTES);
 		var assembler = assembler(new long[]{0L});
 
-		SnapshotParts.Result last = null;
+		PartAssemblies.Result last = null;
 		for (var part : parts) last = assembler.accept(part);
 
 		assertEquals(SnapshotPackets.SNAPSHOT_LIMIT / SnapshotPackets.MAX_PART_BYTES, parts.size());
-		assertEquals(SnapshotParts.Outcome.COMPLETE, last.outcome());
+		assertEquals(PartAssemblies.Outcome.COMPLETE, last.outcome());
 		assertEquals(SnapshotPackets.SNAPSHOT_LIMIT, last.snapshot().canonical().length);
 	}
 
@@ -317,13 +317,13 @@ class SnapshotPartsTest {
 		// A count of MAX_PARTS is allowed, and the parts add up past the snapshot bound, so the last is refused.
 		int total = SnapshotPackets.MAX_PARTS;
 		var assembler = assembler(new long[]{0L});
-		SnapshotParts.Result last = null;
+		PartAssemblies.Result last = null;
 		for (int index = 0; index < total; index++) {
 			last = assembler.accept(new SnapshotPackets.SnapshotPart(SESSION, SNAPSHOT_ID, index, total, DIMENSION,
 				4, -3, 1200L, 5L, 2L, new byte[SnapshotPackets.MAX_PART_BYTES]));
 		}
 
-		assertEquals(SnapshotParts.Outcome.REFUSED, last.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, last.outcome());
 		assertEquals(1, assembler.assemblyCount());
 	}
 

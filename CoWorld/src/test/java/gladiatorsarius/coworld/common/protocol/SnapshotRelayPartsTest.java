@@ -65,12 +65,12 @@ class SnapshotRelayPartsTest {
 		var parts = parts(canonical, SET);
 		var assembler = assembler(new long[]{0L});
 
-		SnapshotRelay.Result last = null;
+		PartAssemblies.Result last = null;
 		for (int index = parts.size() - 1; index >= 0; index--) {
 			last = assembler.accept(parts.get(index));
 		}
 
-		assertEquals(SnapshotRelay.Outcome.COMPLETE, last.outcome());
+		assertEquals(PartAssemblies.Outcome.COMPLETE, last.outcome());
 		assertArrayEquals(canonical, last.snapshot().canonical());
 		assertEquals(0, assembler.assemblyCount(), "a complete set leaves nothing behind");
 	}
@@ -84,15 +84,15 @@ class SnapshotRelayPartsTest {
 		var secondParts = parts(second, SET + 1);
 		var assembler = assembler(new long[]{0L});
 
-		SnapshotRelay.Result firstResult = null;
-		SnapshotRelay.Result secondResult = null;
+		PartAssemblies.Result firstResult = null;
+		PartAssemblies.Result secondResult = null;
 		for (int index = 0; index < Math.max(firstParts.size(), secondParts.size()); index++) {
 			if (index < firstParts.size()) firstResult = assembler.accept(firstParts.get(index));
 			if (index < secondParts.size()) secondResult = assembler.accept(secondParts.get(index));
 		}
 
-		assertEquals(SnapshotRelay.Outcome.COMPLETE, firstResult.outcome());
-		assertEquals(SnapshotRelay.Outcome.COMPLETE, secondResult.outcome());
+		assertEquals(PartAssemblies.Outcome.COMPLETE, firstResult.outcome());
+		assertEquals(PartAssemblies.Outcome.COMPLETE, secondResult.outcome());
 		assertArrayEquals(first, firstResult.snapshot().canonical(), "each set keeps its own bytes");
 		assertArrayEquals(second, secondResult.snapshot().canonical());
 	}
@@ -108,7 +108,7 @@ class SnapshotRelayPartsTest {
 
 		var result = assembler.accept(stray);
 
-		assertEquals(SnapshotRelay.Outcome.PART, result.outcome(), "another set's part is not this set's completion");
+		assertEquals(PartAssemblies.Outcome.PART, result.outcome(), "another set's part is not this set's completion");
 		assertEquals(2, assembler.assemblyCount(), "the stray part opened its own set and the first is untouched");
 	}
 
@@ -117,17 +117,17 @@ class SnapshotRelayPartsTest {
 		var parts = parts(content(OVER_THE_BOUND), SET);
 		var clock = new long[]{0L};
 		var assembler = assembler(clock);
-		SnapshotRelay.Result result = null;
+		PartAssemblies.Result result = null;
 		for (int index = 0; index < parts.size() - 1; index++) {
 			result = assembler.accept(parts.get(index));
 		}
 
-		assertEquals(SnapshotRelay.Outcome.PART, result.outcome(), "one part short is not a snapshot");
+		assertEquals(PartAssemblies.Outcome.PART, result.outcome(), "one part short is not a snapshot");
 
 		clock[0] = IDLE_NANOS + 1;
 		var late = assembler.accept(parts.get(parts.size() - 1));
 
-		assertEquals(SnapshotRelay.Outcome.PART, late.outcome(),
+		assertEquals(PartAssemblies.Outcome.PART, late.outcome(),
 			"the idle set was dropped, so the late part starts a new one and still completes nothing");
 	}
 
@@ -139,7 +139,7 @@ class SnapshotRelayPartsTest {
 
 		var refused = assembler.accept(parts.get(0));
 
-		assertEquals(SnapshotRelay.Outcome.REFUSED, refused.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, refused.outcome());
 		assertEquals("duplicate part index", refused.reason());
 	}
 
@@ -154,7 +154,7 @@ class SnapshotRelayPartsTest {
 			other.total(), other.dimension(), other.x(), other.z(), other.completedTick(), other.version() + 1,
 			other.generation(), other.bytes()));
 
-		assertEquals(SnapshotRelay.Outcome.REFUSED, refused.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, refused.outcome());
 		assertEquals("part boundary disagrees with the assembly", refused.reason());
 	}
 
@@ -162,13 +162,13 @@ class SnapshotRelayPartsTest {
 	void tooManySetsInFlightAreRefused() {
 		var assembler = assembler(new long[]{0L});
 		for (int set = 0; set < SnapshotRelay.Assembler.MAX_ASSEMBLIES; set++) {
-			assertEquals(SnapshotRelay.Outcome.PART,
+			assertEquals(PartAssemblies.Outcome.PART,
 				assembler.accept(firstPartOf(SET + set)).outcome());
 		}
 
 		var refused = assembler.accept(firstPartOf(SET + 100));
 
-		assertEquals(SnapshotRelay.Outcome.REFUSED, refused.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, refused.outcome());
 		assertEquals("too many assemblies in flight", refused.reason());
 	}
 

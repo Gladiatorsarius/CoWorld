@@ -1,39 +1,22 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
-import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
-import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
-import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
-import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
-import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
-import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
-import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.TicketType;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static gladiatorsarius.coworld.gametest.support.SnapshotChainFixtures.*;
 
 /**
  * A chunk the server cannot capture is not sent, and comes back once it can be.
@@ -47,7 +30,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * test is the refusal and the second is the return.
  */
 public final class ChunkSnapshotRefusalGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 	/**
 	 * A held chunk has to generate and load before it can be captured, and a batch of fifty tests generating their own
 	 * chunks at the same time is what decides how many ticks that takes, so the window is wide on purpose.
@@ -57,7 +39,6 @@ public final class ChunkSnapshotRefusalGameTest {
 	private static final int FAR = 48;
 	/** How many ticks the plan gets to reach the far chunk while it is still not loaded. */
 	private static final int HOLD_TICKS = 8;
-	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aChunkThatCannotBeCapturedIsNotSentAndReturnsOnceItCan(GameTestHelper helper) {
@@ -73,11 +54,8 @@ public final class ChunkSnapshotRefusalGameTest {
 		var session = sessions.acceptSession(2, 1);
 		var marks = new ServerChunkMarks();
 		ServerChunkMarks.install(marks);
-		var chain = new ServerChunkSnapshotChain(level::getGameTime,
-			new ServerChunkCaptures(
-				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
-				new ServerChunkEntities(), new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), LIMITS),
-			owning(dimension, session, List.of(center, far)), still(dimension, FAR, origin), marks);
+		var chain = chain(level, owning(dimension, session, List.of(center, far)), still(dimension, FAR, 0, origin),
+			marks);
 		chain.join(session);
 		var sentAnything = new AtomicBoolean();
 		var sentWhileUnloaded = new AtomicBoolean();
@@ -145,38 +123,4 @@ public final class ChunkSnapshotRefusalGameTest {
 		throw new AssertionError("every chunk out to " + FAR + " is loaded, so nothing here can be refused");
 	}
 
-	private static ServerChunkSnapshotChain.Ownership owning(Identifier dimension, UUID session,
-			List<ChunkPos> chunks) {
-		Set<ChunkPos> owned = new HashSet<>(chunks);
-		return new ServerChunkSnapshotChain.Ownership() {
-			@Override
-			public Optional<UUID> ownerSessionOf(Identifier at, ChunkPos position) {
-				return dimension.equals(at) && owned.contains(position) ? Optional.of(session) : Optional.empty();
-			}
-
-			@Override
-			public long generationOf(ChunkHashComparer.ChunkKey chunk) {
-				return 0L;
-			}
-		};
-	}
-
-	private static ServerChunkSnapshotChain.Sessions still(Identifier dimension, int ownershipRadius, BlockPos at) {
-		return new ServerChunkSnapshotChain.Sessions() {
-			@Override
-			public int ownershipRadius(UUID session) {
-				return ownershipRadius;
-			}
-
-			@Override
-			public int viewDistance(UUID session) {
-				return 0;
-			}
-
-			@Override
-			public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
-				return new BackgroundSyncQueue.PlayerSample(completedTick, dimension, at.getX(), at.getZ(), false);
-			}
-		};
-	}
 }

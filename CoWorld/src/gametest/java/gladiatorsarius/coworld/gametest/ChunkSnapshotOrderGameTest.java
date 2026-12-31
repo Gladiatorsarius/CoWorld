@@ -1,39 +1,22 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.handshake.SessionManager;
-import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
-import gladiatorsarius.coworld.server.sync.ServerChunkCaptures;
-import gladiatorsarius.coworld.server.sync.ServerChunkEntities;
 import gladiatorsarius.coworld.server.sync.ServerChunkMarks;
-import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
-import gladiatorsarius.coworld.server.sync.ServerChunkSeeds;
-import gladiatorsarius.coworld.server.sync.ServerChunkSnapshotChain;
-import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.TicketType;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static gladiatorsarius.coworld.gametest.support.SnapshotChainFixtures.*;
 
 /**
  * The order a session's snapshots go out in, driven through the real chain on a real server.
@@ -51,22 +34,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * already resident rather than generating one.
  */
 public final class ChunkSnapshotOrderGameTest {
-	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 	/** A held chunk has to load before it can be captured, and the default limit is on the structure's setup. */
 	private static final int VERDICT_TICKS = 300;
-	/** The hold: load the chunk and keep it resident without simulating it, so its content cannot change. */
-	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
-
-
-	/**
-	 * One snapshot as these assertions need it. The packet's canonical bytes are deliberately not kept: a case runs
-	 * hundreds of ticks, and holding every capture of the plan would spend the run's heap on data nothing reads.
-	 */
-	private record Sent(UUID sessionId, int x, int z, long completedTick) {
-		private static Sent of(SnapshotPackets.Snapshot snapshot) {
-			return new Sent(snapshot.sessionId(), snapshot.x(), snapshot.z(), snapshot.completedTick());
-		}
-	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void ownershipChunksAreSentBeforeViewChunks(GameTestHelper helper) {
@@ -281,73 +250,4 @@ public final class ChunkSnapshotOrderGameTest {
 		if (kept.isEmpty()) kept.add(Sent.of(snapshot));
 	}
 
-	private static ServerChunkSnapshotChain chain(ServerLevel level, ServerChunkSnapshotChain.Ownership ownership,
-			ServerChunkSnapshotChain.Sessions sessions, ServerChunkMarks marks) {
-		return new ServerChunkSnapshotChain(level::getGameTime,
-			new ServerChunkCaptures(
-				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
-				new ServerChunkEntities(), new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), LIMITS),
-			ownership, sessions, marks);
-	}
-
-	/** The session owns exactly these chunks, at generation zero. */
-	private static ServerChunkSnapshotChain.Ownership owning(Identifier dimension, UUID session,
-			List<ChunkPos> chunks) {
-		Set<ChunkPos> owned = new HashSet<>(chunks);
-		return new ServerChunkSnapshotChain.Ownership() {
-			@Override
-			public Optional<UUID> ownerSessionOf(Identifier at, ChunkPos position) {
-				return dimension.equals(at) && owned.contains(position) ? Optional.of(session) : Optional.empty();
-			}
-
-			@Override
-			public long generationOf(ChunkHashComparer.ChunkKey chunk) {
-				return 0L;
-			}
-		};
-	}
-
-	/** A player that does not move: the same block position at every completed tick. */
-	private static ServerChunkSnapshotChain.Sessions still(Identifier dimension, int ownershipRadius,
-			int viewDistance, BlockPos at) {
-		return new ServerChunkSnapshotChain.Sessions() {
-			@Override
-			public int ownershipRadius(UUID session) {
-				return ownershipRadius;
-			}
-
-			@Override
-			public int viewDistance(UUID session) {
-				return viewDistance;
-			}
-
-			@Override
-			public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
-				return new BackgroundSyncQueue.PlayerSample(completedTick, dimension, at.getX(), at.getZ(), false);
-			}
-		};
-	}
-
-	private static List<ChunkPos> square(ChunkPos center, int radius) {
-		var positions = new ArrayList<ChunkPos>();
-		for (int dx = -radius; dx <= radius; dx++) {
-			for (int dz = -radius; dz <= radius; dz++) {
-				positions.add(new ChunkPos(center.x() + dx, center.z() + dz));
-			}
-		}
-		return positions;
-	}
-
-	private static void request(ServerLevel level, List<ChunkPos> positions) {
-		var source = level.getChunkSource();
-		for (var position : positions) source.addTicketWithRadius(HOLD, position, 0);
-	}
-
-	private static boolean allLoaded(ServerLevel level, List<ChunkPos> positions) {
-		var source = level.getChunkSource();
-		for (var position : positions) {
-			if (source.getChunk(position.x(), position.z(), ChunkStatus.FULL, false) == null) return false;
-		}
-		return true;
-	}
 }

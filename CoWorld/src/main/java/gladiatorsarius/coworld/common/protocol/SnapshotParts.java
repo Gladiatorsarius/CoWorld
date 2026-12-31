@@ -79,45 +79,6 @@ public final class SnapshotParts {
 		return parts;
 	}
 
-	/** What one part did to an assembly. */
-	public enum Outcome {
-		/** The part was stored; the snapshot is not complete yet. */
-		PART,
-		/** The part completed the snapshot, which is returned. */
-		COMPLETE,
-		/** The part was refused: it does not belong, it duplicates one that arrived, or it breaks the bounds. */
-		REFUSED
-	}
-
-	/** One snapshot being assembled. */
-	public record Result(Outcome outcome, SnapshotPackets.Snapshot snapshot, String reason) {
-		public Result {
-			Objects.requireNonNull(outcome, "outcome");
-			Objects.requireNonNull(reason, "reason");
-		}
-
-		/** This side's result for what the shared assembly did. */
-		static Result of(PartAssemblies.Result result) {
-			return switch (result.outcome()) {
-				case PART -> part();
-				case COMPLETE -> complete(result.snapshot());
-				case REFUSED -> refused(result.reason());
-			};
-		}
-
-		static Result part() {
-			return new Result(Outcome.PART, null, "");
-		}
-
-		static Result complete(SnapshotPackets.Snapshot snapshot) {
-			return new Result(Outcome.COMPLETE, snapshot, "");
-		}
-
-		static Result refused(String reason) {
-			return new Result(Outcome.REFUSED, null, reason);
-		}
-	}
-
 	/**
 	 * The receiving side's assemblies: at most one per session, dropped on session end or after the idle timeout.
 	 *
@@ -137,9 +98,9 @@ public final class SnapshotParts {
 		}
 
 		/** Accept one part, returning the snapshot when the set is complete. */
-		public synchronized Result accept(SnapshotPackets.SnapshotPart part) {
+		public synchronized PartAssemblies.Result accept(SnapshotPackets.SnapshotPart part) {
 			Objects.requireNonNull(part, "part");
-			return Result.of(assemblies.accept(part.sessionId(), part));
+			return assemblies.accept(part.sessionId(), part);
 		}
 
 		/** Drop this session's assembly: it disconnected, or it will receive nothing more. */
