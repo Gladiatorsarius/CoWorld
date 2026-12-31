@@ -1532,13 +1532,19 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * mixin's own call, and one it now allows simply happens.
 	 */
 	private static void retriggerDeferredPistons(MinecraftServer server) {
-		if (!PistonMoveDeferrals.installed()) return;
+		if (!PistonMoveDeferrals.installed() || PistonMoveDeferrals.empty()) return;
 		var spine = ownership;
 		if (spine == null) return;
 		var ledger = spine.ledger();
 		// A level no session owns a chunk in has no handover left to wait for, so a hold there would outlive the
 		// ownership it was made under; those holds end here rather than waiting for a reconcile that no longer runs.
-		var offloaded = ledger.offloadedDimensions();
+		// The levels are read once per commit rather than once per tick, as the entity transfers read them: the
+		// committed map keeps every chunk it has ever handed over, and only a commit can change a level's answer.
+		long version = ledger.commits();
+		if (version != offloadedVersion) {
+			offloaded = ledger.offloadedDimensions();
+			offloadedVersion = version;
+		}
 		PistonMoveDeferrals.releaseDimensionsNotIn(
 			offloaded.stream().map(Identifier::toString).collect(java.util.stream.Collectors.toSet()));
 		long now = server.getTickCount();

@@ -56,10 +56,22 @@ class PistonMoveDeferralsTest {
     @Test
     void aRenewedHoldKeepsTheTickItWasFirstDeferredAt() {
         assertTrue(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 0));
-        assertTrue(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 50));
+        assertTrue(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 20));
 
-        assertTrue(PistonMoveDeferrals.due(DIMENSION, MAX_TICKS).isEmpty(),
+        // A book that restarted the clock on renewal would keep this piston to tick 60, so the tick before the
+        // original bound still has to ask it and the bound itself still has to drop it.
+        assertEquals(List.of(PISTON), PistonMoveDeferrals.due(DIMENSION, MAX_TICKS - 1),
             "renewing a hold does not restart its clock");
+        assertTrue(PistonMoveDeferrals.due(DIMENSION, MAX_TICKS).isEmpty(),
+            "the original deferral tick is still the one the bound counts from");
+    }
+
+    @Test
+    void aBookWithHoldsIsNotEmpty() {
+        assertTrue(PistonMoveDeferrals.empty());
+        assertTrue(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 0));
+
+        assertFalse(PistonMoveDeferrals.empty(), "a held piston means the tick loop has work");
     }
 
     @Test

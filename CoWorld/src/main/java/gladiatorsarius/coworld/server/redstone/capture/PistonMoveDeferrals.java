@@ -75,6 +75,12 @@ public final class PistonMoveDeferrals {
         return installed != null;
     }
 
+    /** Whether the book holds nothing, which is the ordinary case: a caller on a hot path returns here first. */
+    public static boolean empty() {
+        var deferrals = installed;
+        return deferrals == null || deferrals.deferred.isEmpty();
+    }
+
     /**
      * Holds one piston's move, or renews a hold it already has.
      *
