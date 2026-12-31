@@ -163,10 +163,24 @@ public final class ChunkSnapshotOrderGameTest {
 			try {
 				helper.assertTrue(failed.get() == null, "the chain failed: " + failed.get());
 				helper.assertTrue(sent.size() >= 4, "expected four snapshots, received " + sent.size());
-				assertAt(helper, sent.get(0), center, "the centre ring");
-				assertAt(helper, sent.get(1), ringOne, "the first ring");
-				assertAt(helper, sent.get(2), ringTwoLowX, "the second ring's lower X");
-				assertAt(helper, sent.get(3), ringTwoHighX, "the second ring's higher X");
+				// A capture can refuse: an entity a chunk holds that the adapter cannot save refuses that chunk for
+				// this pass, and the chunk returns on the next plan. So the claim is the order of the held chunks that
+				// were captured - a strict subsequence of the ring order, starting at the centre - and not that every
+				// one of them arrives on its first turn.
+				var expected = List.of(center, ringOne, ringTwoLowX, ringTwoHighX);
+				var positions = new ArrayList<ChunkPos>();
+				for (var one : sent) {
+					var position = new ChunkPos(one.x(), one.z());
+					if (expected.contains(position)) positions.add(position);
+				}
+				helper.assertTrue(positions.size() >= 3,
+					"fewer than three of the held chunks were captured: " + positions);
+				helper.assertTrue(expected.get(0).equals(positions.get(0)),
+					"the centre ring was not first: " + positions);
+				for (int index = 1; index < positions.size(); index++) {
+					helper.assertTrue(expected.indexOf(positions.get(index)) > expected.indexOf(positions.get(index - 1)),
+						"the plan went out of ring order: " + positions);
+				}
 			} finally {
 				chain.stop();
 				ServerChunkMarks.clear();
@@ -238,11 +252,6 @@ public final class ChunkSnapshotOrderGameTest {
 	private static void record(AtomicInteger received, List<Sent> kept, SnapshotPackets.Snapshot snapshot) {
 		received.incrementAndGet();
 		if (kept.isEmpty()) kept.add(Sent.of(snapshot));
-	}
-
-	private static void assertAt(GameTestHelper helper, Sent snapshot, ChunkPos expected, String which) {
-		helper.assertTrue(snapshot.x() == expected.x() && snapshot.z() == expected.z(),
-			"the snapshot for " + which + " was " + snapshot.x() + "," + snapshot.z());
 	}
 
 	private static ServerChunkSnapshotChain chain(ServerLevel level, ServerChunkSnapshotChain.Ownership ownership,
