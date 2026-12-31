@@ -15,6 +15,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -481,4 +482,25 @@ class AdapterManifestTest {
 		return root;
 	}
 
+
+	/** An entry that does not say how it fails is fail-closed; one that says false is not. */
+	@Test
+	void defaultsAnEntryToFailClosedUnlessItSaysOtherwise() throws AdapterManifestException {
+		var silent = load("[{\"kind\":\"root\",\"target\":\"blocks\",\"fields\":[]}]");
+		var open = load("[{\"kind\":\"root\",\"target\":\"blocks\",\"fields\":[],"
+			+ "\"fail_closed\":false}]");
+
+		var closed = load("[{\"kind\":\"root\",\"target\":\"blocks\",\"fields\":[],"
+			+ "\"fail_closed\":true}]");
+
+		assertTrue(silent.entries().getFirst().failClosed());
+		assertTrue(closed.entries().getFirst().failClosed());
+		assertFalse(open.entries().getFirst().failClosed());
+	}
+
+	/** A manifest that is malformed without an underlying exception says so, instead of failing inside itself. */
+	@Test
+	void reportsAMalformedManifestWithNoCauseAsItsOwnReason() {
+		assertEquals("malformed manifest", entriesFailure("[{\"kind\":\"root\",\"target\":\"blocks\"}]"));
+	}
 }
