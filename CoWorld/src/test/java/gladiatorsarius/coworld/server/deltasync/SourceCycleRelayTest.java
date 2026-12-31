@@ -125,6 +125,22 @@ class SourceCycleRelayTest {
 	}
 
 	@Test
+	void theVersionAFrontierNamesIsTheOneTheRelayLastSent() {
+		// A marker asks this relay what the destination was sent, so it has to be the number the frontier of the last
+		// cycle carried and not the source's own version store: a change this relay never carried is a change the
+		// destination cannot have, and a marker naming it refuses a destination that followed every cycle.
+		var sent = new ArrayList<CyclePackets.Cycle>();
+		var relay = relay(oneSlot(), captured(), sent, new ArrayList<>(), new SourceCycleRelay.Baseline(SENT, 9L), 10L);
+		var member = new CompletedCycles.Chunk(DIMENSION.toString(), CHUNK.x(), CHUNK.z());
+
+		assertEquals(OptionalLong.of(9L), relay.versionSent(member));
+		assertEquals(SourceCycleRelay.Outcome.SENT, relay.tick(11L));
+		assertEquals(OptionalLong.of(10L), relay.versionSent(member), "the tick that changed the chunk advanced it");
+		assertEquals(OptionalLong.empty(),
+			relay.versionSent(new CompletedCycles.Chunk(DIMENSION.toString(), CHUNK.x() + 1, CHUNK.z())));
+	}
+
+	@Test
 	void aRebaselinedRelayContinuesFromTheNewBoundary() {
 		var sent = new ArrayList<CyclePackets.Cycle>();
 		var resends = new ArrayList<String>();

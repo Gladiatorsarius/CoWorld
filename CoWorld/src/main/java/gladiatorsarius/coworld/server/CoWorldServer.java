@@ -506,14 +506,24 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				: new gladiatorsarius.coworld.server.handover.LocalSource(
 					payload -> receiveHandover(OwnershipLedger.RealServer.INSTANCE, payload, server),
 					server::getTickCount,
-					// The version the snapshot chain holds for this chunk is the version the destination anchored the
-					// member at, so the marker names a frontier the destination can be at rather than a zero it is
-					// ahead of. A chain that is not up yet names zero, which is the best a source without one can say.
-					(dimension, chunk) -> chunkSnapshots == null ? 0L
-						: chunkSnapshots.versions()
-							.boundary(new ChunkHashComparer.ChunkKey(dimension, chunk))
-							.map(gladiatorsarius.coworld.server.sync.ServerChunkVersions.Boundary::version)
-							.orElse(0L));
+					// The version the frontier this source last sent carries for the member, which is the version the
+					// destination was actually sent and the only one its copy can be compared with. The snapshot
+					// chain's own version store is not that number: it counts changes the relay never carried, and a
+					// marker built from it refused a destination that had followed every cycle it was given. The chain
+					// answers only when no relay has sent this unit anything yet, and a chain that is not up yet names
+					// zero, which is the best a source without one can say.
+					(unit, dimension, chunk) -> {
+						var relays = sourceRelays;
+						if (relays != null) {
+							var sent = relays.versionSent(unit, dimension, chunk);
+							if (sent.isPresent()) return sent.getAsLong();
+						}
+						return chunkSnapshots == null ? 0L
+							: chunkSnapshots.versions()
+								.boundary(new ChunkHashComparer.ChunkKey(dimension, chunk))
+								.map(gladiatorsarius.coworld.server.sync.ServerChunkVersions.Boundary::version)
+								.orElse(0L);
+					});
 			if (handovers != null && chunkSnapshots != null && chunkCaptures != null) {
 				// The source's own deltas: a unit this server is handing to a child is carried to that child as cycles,
 				// from the bytes its snapshot sent, so the child's copy holds the state a stop asks it to attest.

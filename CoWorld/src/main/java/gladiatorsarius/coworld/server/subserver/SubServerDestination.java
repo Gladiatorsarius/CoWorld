@@ -168,10 +168,19 @@ public final class SubServerDestination {
 					target == null ? "the marker names no frontier for this member" : "no copy of it was followed");
 				return Optional.empty();
 			}
-			if (held.completedTick() < target.completedTick() || held.version() < target.version()) {
+			// The frontier the marker names is one tick past the stop, because the child goes on completing ticks past
+			// M; the copy this child reports is the last tick it actually applied. So an exactly current destination
+			// holds M itself, and comparing it with M+1 refused a copy that was current - the case a chain hits every
+			// time a child applies the stop's own tick. The stop tick travels beside the frontier in the same marker,
+			// so this needs nothing new on the wire; a marker that names only a frontier is read as M = frontier - 1.
+			var stopped = state.lastCompletedTicksAtStop();
+			long stopTick = stopped.containsKey(member) ? stopped.get(member) : target.completedTick() - 1;
+			boolean atOrAfter = held.completedTick() > stopTick
+				|| (held.completedTick() == stopTick && held.version() >= target.version());
+			if (!atOrAfter) {
 				CoWorldLog.info("[subserver] installation refused attempt={} member={} reason={} target={}/{} reached={}/{}",
 					attemptId, member.x() + "," + member.z(), "the copy is behind the frontier the marker names",
-					target.completedTick(), target.version(), held.completedTick(), held.version());
+					stopTick, target.version(), held.completedTick(), held.version());
 				return Optional.empty();
 			}
 		}
