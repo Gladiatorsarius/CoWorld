@@ -130,12 +130,7 @@ public final class RngCapture {
 
 	private static void ensureVerified() {
 		if (verified) return;
-		try {
-			verify();
-		} catch (AdapterAccessor.Mismatch mismatch) {
-			throw new IllegalStateException("accessor mismatch site=" + mismatch.site()
-				+ " target=" + mismatch.target() + " member=" + mismatch.member(), mismatch);
-		}
+		AdapterAccessor.requireVerified(RngCapture::verify);
 	}
 
 	/** The independent vanilla position stream for random ticks and precipitation. */

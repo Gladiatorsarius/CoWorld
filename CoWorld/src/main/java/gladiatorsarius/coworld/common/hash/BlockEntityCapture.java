@@ -144,12 +144,7 @@ public final class BlockEntityCapture {
 
 	private static void ensureVerified() {
 		if (verified) return;
-		try {
-			verify();
-		} catch (AdapterAccessor.Mismatch mismatch) {
-			throw new IllegalStateException("accessor mismatch site=" + mismatch.site()
-				+ " target=" + mismatch.target() + " member=" + mismatch.member(), mismatch);
-		}
+		AdapterAccessor.requireVerified(BlockEntityCapture::verify);
 	}
 
 	record PistonState(float progress, float progressO, long lastTicked, int deathTicks) {

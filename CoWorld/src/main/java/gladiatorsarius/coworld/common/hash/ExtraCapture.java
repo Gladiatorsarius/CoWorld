@@ -241,11 +241,6 @@ public final class ExtraCapture {
 
 	private static void ensureVerified() {
 		if (verified) return;
-		try {
-			verify();
-		} catch (AdapterAccessor.Mismatch mismatch) {
-			throw new IllegalStateException("accessor mismatch site=" + mismatch.site()
-				+ " target=" + mismatch.target() + " member=" + mismatch.member(), mismatch);
-		}
+		AdapterAccessor.requireVerified(ExtraCapture::verify);
 	}
 }

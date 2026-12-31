@@ -195,17 +195,6 @@ class RedstoneReactorListTest {
         return reads;
     }
 
-    /** The method names this class and its superclasses below {@link BlockBehaviour} declare, sorted for a log. */
-    private static List<String> declaredNames(Class<?> blockClass) {
-        var names = new HashSet<String>();
-        for (var type = blockClass; type != null && type != BlockBehaviour.class; type = type.getSuperclass()) {
-            for (var method : type.getDeclaredMethods()) names.add(method.getName());
-        }
-        var sorted = new ArrayList<>(names);
-        sorted.sort(String::compareTo);
-        return sorted;
-    }
-
     /** Whether this class's own bytes name one of the bundle's signal readers, wherever the read is made. */
     private static boolean callsASignalReader(Class<?> type) {
         return constantPoolStrings(type).stream().anyMatch(READ_CALLS::contains);

@@ -472,11 +472,11 @@ public final class HandoverPackets {
 		return buf.readBoolean() ? new OwnerRef(buf.readUUID()) : OwnerRef.REAL_SERVER;
 	}
 
-	private static void writeDimension(FriendlyByteBuf buf, Identifier dimension) {
+	static void writeDimension(FriendlyByteBuf buf, Identifier dimension) {
 		CoWorldPackets.writeIntLengthUtf(buf, dimension.toString(), MAX_DIMENSION_BYTES);
 	}
 
-	private static Identifier readDimension(FriendlyByteBuf buf) throws CharacterCodingException {
+	static Identifier readDimension(FriendlyByteBuf buf) throws CharacterCodingException {
 		String value = CoWorldPackets.readIntLengthUtf(buf, MAX_DIMENSION_BYTES);
 		try {
 			return Identifier.parse(value);
@@ -485,7 +485,7 @@ public final class HandoverPackets {
 		}
 	}
 
-	private static List<ChunkPos> ordered(Set<ChunkPos> chunks) {
+	static List<ChunkPos> ordered(Set<ChunkPos> chunks) {
 		List<ChunkPos> ordered = new ArrayList<>(chunks);
 		ordered.sort(CHUNK_ORDER);
 		return ordered;

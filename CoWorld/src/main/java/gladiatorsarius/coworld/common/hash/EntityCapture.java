@@ -424,12 +424,7 @@ public final class EntityCapture {
 
 	private static void ensureVerified() {
 		if (verified) return;
-		try {
-			verify();
-		} catch (AdapterAccessor.Mismatch mismatch) {
-			throw new IllegalStateException("accessor mismatch site=" + mismatch.site()
-				+ " target=" + mismatch.target() + " member=" + mismatch.member(), mismatch);
-		}
+		AdapterAccessor.requireVerified(EntityCapture::verify);
 	}
 
 	record Overlay(int tickCount, float xRotO, float yRotO, float moveDist,
