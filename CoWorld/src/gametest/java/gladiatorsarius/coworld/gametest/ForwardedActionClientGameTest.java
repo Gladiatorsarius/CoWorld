@@ -18,14 +18,20 @@ import net.minecraft.world.phys.Vec3;
  *
  * <p>The chunk a claim round committed is not something this client can see, so it acts across the ground around
  * itself: a line of placements and a break. Every one of them goes through the vanilla entry points, which is where
- * the server's own mark is set, so any of them that lands in an owned chunk is forwarded to that owner. The job then
- * asserts from the server's log that at least one action was forwarded and that a break's drop was confirmed, which is
- * the only place that half is visible, because the server is a different process.
+ * the server's own mark is set. The job then asserts from the server's log that at least one action was forwarded and
+ * that a break's drop was confirmed, because the server is a different process and its lines never reach this one.
  *
  * <p>What this client asserts is what it can see: the chain came up, a unit was committed to this client, and the
  * actions are accepted while it stays connected. The chain is the shared {@link ClientChain} one, because nothing can
  * be forwarded before a claim round has committed a unit and the child's own cycle for that unit is the line that
  * says so.
+ *
+ * <p>It cannot produce the two lines the job asserts, and a run says so plainly rather than silently: a client moves
+ * only its own copy of the player, and the real server refuses that move ("moved too quickly") because it never agreed
+ * to it. The player therefore never stands in the owned chunk on the server, its actions are refused before any write
+ * carries the mark, and the server's log holds no forwarded action at all - not even the "player action not forwarded"
+ * line, which needs a marked write to exist. The forwarded half is proven by the server-side case, where the unit and
+ * the acting player are both under the test's control.
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class ForwardedActionClientGameTest implements FabricClientGameTest {
