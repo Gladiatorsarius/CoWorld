@@ -245,4 +245,29 @@ class CanonicalBlocksMemberTest {
 		assertTrue(CanonicalBlocksMember.identical(root, root),
 			"a byte array of no bytes that ends exactly at the root is still a value");
 	}
+
+	@Test
+	void aCompoundWithAnEmptyMemberKeyIsRead() {
+		byte[] inner = concat(concat(intBytes(1), intBytes(0)), value(TAG_INT, intBytes(5)));
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), value(TAG_COMPOUND, inner))));
+
+		assertTrue(CanonicalBlocksMember.identical(root, root),
+			"an empty key is a key of no bytes, and the value after it still has to be walked");
+	}
+
+	@Test
+	void aMemberCountEqualToTheBytesThatAreLeftIsDeclined() {
+		byte[] inner = concat(intBytes(4), value(TAG_INT, intBytes(5)));
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), value(TAG_COMPOUND, inner))));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	@Test
+	void aListCountEqualToTheBytesThatAreLeftIsDeclined() {
+		byte[] inner = concat(intBytes(6), value(TAG_INT, intBytes(5)));
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), value(TAG_LIST, inner))));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
 }
