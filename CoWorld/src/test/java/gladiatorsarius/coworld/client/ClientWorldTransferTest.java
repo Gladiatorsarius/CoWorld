@@ -56,10 +56,6 @@ class ClientWorldTransferTest {
 			generation);
 	}
 
-	private static byte[] otherRevision(long generation, String path, String text) throws Exception {
-		return manifest(generation, path, text).revisionId();
-	}
-
 	private byte[] theRevision;
 	private byte[] anotherRevision;
 

@@ -10,7 +10,6 @@ import gladiatorsarius.coworld.server.ownership.ClaimRounds.Facts;
 import gladiatorsarius.coworld.server.ownership.ClaimRounds.Seed;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
-import gladiatorsarius.coworld.server.redstone.BorderBandIndex;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;

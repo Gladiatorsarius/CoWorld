@@ -291,10 +291,6 @@ public final class SnapshotRelay {
 	}
 
 	/**
-	 * The most bytes one part may carry for this snapshot. The header is measured by encoding a part with a one-byte
-	 * payload, so a long dimension identifier costs its own room instead of a guessed margin.
-	 */
-	/**
 	 * The payload bytes one part may carry for this snapshot. Package-private so the bounds test can pin the
 	 * arithmetic at its edge: a part of exactly this size must fit the link, and the two bytes the length prefix can
 	 * grow into must be the only slack - one more byte past them is refused.

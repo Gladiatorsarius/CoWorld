@@ -27,7 +27,6 @@ import java.util.stream.Collectors;
 import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
 import static gladiatorsarius.coworld.server.redstone.BorderRuleFixtures.*;
-import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Coverage.PARTIAL;
 import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 import static gladiatorsarius.coworld.server.redstone.VanillaPistonMoveRule.DeferralOutcome.*;
 import static org.junit.jupiter.api.Assertions.*;

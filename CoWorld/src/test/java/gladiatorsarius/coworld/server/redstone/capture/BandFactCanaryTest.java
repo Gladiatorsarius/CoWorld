@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.server.redstone.capture;
 
-import gladiatorsarius.coworld.server.redstone.BandFacts;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
