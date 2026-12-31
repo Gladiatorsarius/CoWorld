@@ -21,6 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * the shared walk {@link BlockSectionFormat#differingCells}, which builds a key once per palette entry and compares two
  * sections that carry the same palette as plain palette indices.
  *
+ * <p>It also measures the call as it stood on main - both roots decoded - against the call now, which decodes the
+ * second root only when the chunk moved, since two identical section lists decode to identical sections and the
+ * first decode already validated both.
+ *
  * <p>Not part of CI. Run it with {@code COWORLD_PERF=true ./gradlew test --tests '*CanonicalSectionDiffMeasurementTest*'}.
  * One operation is one {@link CanonicalChunkDelta#between} call on the pinned chunk: a full-height overworld chunk of 24
  * sections with a seven-entry palette, measured with nothing changed and with four cells changed in three sections.
@@ -55,6 +59,8 @@ class CanonicalSectionDiffMeasurementTest {
 
 		// Both sides answer the same slots, so the figures below compare two answers to one question.
 		assertEquals(legacySlots(before, fourCells), newSlots(before, fourCells));
+		assertEquals(mainSlots(before, fourCells), newSlots(before, fourCells));
+		assertEquals(List.of(), mainSlots(before, identical));
 		assertEquals(List.of(), newSlots(before, identical));
 
 		var left = decode(before);
@@ -65,6 +71,8 @@ class CanonicalSectionDiffMeasurementTest {
 		}
 
 		var same = new long[ROUNDS];
+		var sameMain = new long[ROUNDS];
+		var changedMain = new long[ROUNDS];
 		var sameLegacy = new long[ROUNDS];
 		var changed = new long[ROUNDS];
 		var changedLegacy = new long[ROUNDS];
@@ -78,6 +86,23 @@ class CanonicalSectionDiffMeasurementTest {
 		var unpackedLegacy = new long[ROUNDS];
 		var differing = new int[1];
 		for (int round = 0; round < ROUNDS; round++) {
+			// The call as it stands on main: both roots decoded, then the shared walk.
+			long callStart = System.nanoTime();
+			mainSlots(before, identical);
+			long callSplit = System.nanoTime();
+			newSlots(before, identical);
+			long callEnd = System.nanoTime();
+			sameMain[round] = callSplit - callStart;
+			same[round] = callEnd - callSplit;
+
+			callStart = System.nanoTime();
+			mainSlots(before, fourCells);
+			callSplit = System.nanoTime();
+			newSlots(before, fourCells);
+			callEnd = System.nanoTime();
+			changedMain[round] = callSplit - callStart;
+			changed[round] = callEnd - callSplit;
+
 			long start = System.nanoTime();
 			legacySlots(before, identical);
 			long split = System.nanoTime();
@@ -124,8 +149,10 @@ class CanonicalSectionDiffMeasurementTest {
 			unpackedLegacy[round] = split - start;
 			unpacked[round] = end - split;
 		}
-		report("between(), nothing changed", sameLegacy, same);
-		report("between(), four cells changed", changedLegacy, changed);
+		report("between(), nothing changed, call on main", sameMain, same);
+		report("between(), four cells changed, call on main", changedMain, changed);
+		report("between(), nothing changed, before the shared walk", sameLegacy, same);
+		report("between(), four cells changed, before the shared walk", changedLegacy, changed);
 		report("walk alone, nothing changed", walkSameLegacy, walkSame);
 		report("walk alone, four cells changed", walkChangedLegacy, walkChanged);
 		report("unpack of one root's sections", unpackedLegacy, unpacked);
@@ -176,6 +203,30 @@ class CanonicalSectionDiffMeasurementTest {
 				}
 				slots.add(slot(y, cell, stateId(beforeEntry), stateId(afterEntry)));
 			}
+		}
+		return slots;
+	}
+
+	/**
+	 * The call as it stands on main: both roots decoded, then the shared walk. The pairing is the delta's own, by
+	 * ascending section Y, so the two answers are the same question asked twice.
+	 */
+	private static List<String> mainSlots(CompoundTag before, CompoundTag after) {
+		var left = decode(before);
+		var right = decode(after);
+		var slots = new ArrayList<String>();
+		int leftAt = 0;
+		int rightAt = 0;
+		while (leftAt < left.size() || rightAt < right.size()) {
+			int y = Math.min(leftAt < left.size() ? left.get(leftAt).y() : Integer.MAX_VALUE,
+				rightAt < right.size() ? right.get(rightAt).y() : Integer.MAX_VALUE);
+			var leftSection = leftAt < left.size() && left.get(leftAt).y() == y ? left.get(leftAt++) : null;
+			var rightSection = rightAt < right.size() && right.get(rightAt).y() == y ? right.get(rightAt++) : null;
+			BlockSectionFormat.differingCells(leftSection, rightSection, cell -> {
+				slots.add(slot(y, cell, stateId(leftSection == null ? AIR : leftSection.entry(cell)),
+					stateId(rightSection == null ? AIR : rightSection.entry(cell))));
+				return true;
+			});
 		}
 		return slots;
 	}
