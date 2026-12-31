@@ -34,7 +34,7 @@ public final class RuntimeArtifactSelection {
 			if (candidate == null || !Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
 				continue;
 			}
-			if (declaresVersion(candidate, expectedVersion)) {
+			if (declaresVersionLive(candidate, expectedVersion)) {
 				matches.add(candidate);
 			}
 		}
@@ -47,7 +47,7 @@ public final class RuntimeArtifactSelection {
 		return matches.getFirst();
 	}
 
-	private static boolean declaresVersion(Path candidate, String expectedVersion) {
+	private static boolean declaresVersionLive(Path candidate, String expectedVersion) {
 		try (JarFile jar = new JarFile(candidate.toFile(), false)) {
 			var metadata = jar.getJarEntry("version.json");
 			if (metadata == null || jar.getJarEntry("net/minecraft/server/Main.class") == null) {

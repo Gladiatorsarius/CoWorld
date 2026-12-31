@@ -121,7 +121,7 @@ public final class SnapshotEnvelopeBatch {
 	}
 
 	/** Stages the block palettes, refusing a snapshot block entity at any slot the caller is about to replace. */
-	List<PalettedContainer<BlockState>> stageBlockPalettes(ChunkPos position, Collection<BlockPos> selected,
+	List<PalettedContainer<BlockState>> stageBlockPalettesLive(ChunkPos position, Collection<BlockPos> selected,
 			LevelHeightAccessor target) {
 		var root = envelopes.get(position).root();
 		for (var node : root.getList("block_entities").orElseThrow()) {

@@ -317,7 +317,7 @@ public record BandSummary(String dimension,
         }
         int bits = bits(palette.size());
         out.writeByte(bits);
-        writeIndices(out, bits);
+        writeIndicesLive(out, bits);
         out.writeInt(facts.size());
         for (var fact : facts) {
             writeFact(out, fact);
@@ -524,7 +524,7 @@ public record BandSummary(String dimension,
         return new int[]{x, y, z};
     }
 
-    private void writeIndices(DataOutputStream out, int bits) throws IOException {
+    private void writeIndicesLive(DataOutputStream out, int bits) throws IOException {
         long buffer = 0L;
         int held = 0;
         for (int index : indices) {
