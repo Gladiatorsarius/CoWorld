@@ -470,7 +470,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), CanonicalReader.SNAPSHOT_LIMITS);
 				chunkSnapshots = new ServerChunkSnapshotChain(server::getTickCount, chunkCaptures,
 					ownershipOf(ownership == null ? null : ownership.ledger()), snapshotSessions, snapshotMarks,
-					CoWorldServer::settleDeclaredHash);
+					new ChunkSnapshotSender.Hashes() {
+						@Override
+						public boolean reuse(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical) {
+							return settleDeclaredHash(session, chunk, canonical);
+						}
+
+						@Override
+						public boolean reuseDigest(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] digest) {
+							return settleDeclaredDigest(session, chunk, digest);
+						}
+					});
 				CoWorldLog.debug("[sync] chunk snapshot chain ready");
 			}
 			localDestination = ownership == null ? null
@@ -1155,6 +1165,34 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 * chunk a sub-server owns is never confirmed from this server's copy, because that owner holds its authoritative
 	 * completed state and a digest here may lag behind it.
 	 */
+	/** The declaration's verdict from the digest this server sent for the chunk, with no capture taken. */
+	private static boolean settleDeclaredDigest(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] digest) {
+		var exchange = rejoinHashes;
+		var spine = ownership;
+		var view = snapshotSessions;
+		if (exchange == null || spine == null || view == null) return false;
+		boolean authoritative = spine.ledger().ownership(chunk.dimension(), chunk.position()).owner()
+			== OwnershipLedger.RealServer.INSTANCE;
+		var decision = exchange.settle(session, chunk.dimension(), chunk.position(), digest, authoritative);
+		if (decision.isEmpty()) return false;
+		boolean reuse = decision.get() == RejoinPackets.Decision.REUSE;
+		ServerPlayer player = view.player(session);
+		if (player == null) return reuse;
+		var answers = new RejoinPackets.ChunkAnswers(session, chunk.dimension(),
+			List.of(new RejoinPackets.Answer(chunk.position().x(), chunk.position().z(), decision.get())));
+		long bytes = RejoinPackets.accountedBytes(answers);
+		var coordinator = sync;
+		if (coordinator == null || !coordinator.chargeRelay(player, (int) Math.min(Integer.MAX_VALUE, bytes))) {
+			CoWorldLog.debug("[rejoin] answer not sent session={} chunk={},{} reason=budget", session,
+				chunk.position().x(), chunk.position().z());
+			return reuse;
+		}
+		ServerPlayNetworking.send(player, answers);
+		CoWorldLog.debug("[rejoin] answered session={} chunk={},{} decision={} bytes={}", session,
+			chunk.position().x(), chunk.position().z(), decision.get(), bytes);
+		return reuse;
+	}
+
 	private static boolean settleDeclaredHash(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical) {
 		var exchange = rejoinHashes;
 		var spine = ownership;

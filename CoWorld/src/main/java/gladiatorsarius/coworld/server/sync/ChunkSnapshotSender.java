@@ -100,6 +100,14 @@ public final class ChunkSnapshotSender {
 		Hashes NEVER = (session, chunk, canonical) -> false;
 
 		boolean reuse(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical);
+
+		/**
+		 * The same verdict from the digest this server sent for the chunk, for a declaration that arrives after the
+		 * chunk was streamed: no capture is taken to answer it.
+		 */
+		default boolean reuseDigest(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] digest) {
+			return false;
+		}
 	}
 
 	private final Boundaries boundaries;
@@ -108,6 +116,14 @@ public final class ChunkSnapshotSender {
 	private final ServerChunkBoundaries.Ticks ticks;
 	private final Hashes hashes;
 	private final Map<UUID, BackgroundSyncQueue> queues = new HashMap<>();
+	/**
+	 * The digest this server sent for each streamed snapshot, per session and chunk, bounded per session. A declaration
+	 * that arrives after its chunk was streamed is answered from here instead of from a fresh capture: the capture
+	 * budget is one full capture per tick server-wide, so settling 24 declared chunks with captures would stall every
+	 * other session's snapshots for 24 ticks.
+	 */
+	private static final int MAX_REMEMBERED_DIGESTS = 8192;
+	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, byte[]>> streamed = new HashMap<>();
 	/**
 	 * When each offered chunk was last sent to a session. A unit is prepended every tick while it is being prepared, so
 	 * without this it would be sent again and again, and a destination whose intake is busy would spend its room on
@@ -243,6 +259,7 @@ public final class ChunkSnapshotSender {
 			// The session's declared hash confirms this capture or not: either way it is the one and only capture
 			// taken for this chunk, and a confirmed one is not sent.
 			if (hashes.reuse(sessionId, key, canonical)) return Optional.empty();
+			remember(sessionId, key, canonical);
 			return Optional.of(new SnapshotPackets.Snapshot(sessionId, key.dimension(), key.position().x(),
 				key.position().z(), boundary.get().completedTick(), boundary.get().version(),
 				boundary.get().generation(), canonical));
@@ -267,19 +284,19 @@ public final class ChunkSnapshotSender {
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(chunk, "chunk");
 		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
-		long tick = ticks.completedTick();
-		if (!budget.tryTake(tick, sessionId)) return;
-		var boundary = boundaries.boundaryOf(key);
-		if (boundary.isEmpty()) {
-			budget.refund(tick);
-			return;
-		}
-		var attempt = captures.capture(key, boundary.get());
-		if (attempt.canonical() == null) {
-			if (!attempt.spent()) budget.refund(tick);
-			return;
-		}
-		hashes.reuse(sessionId, key, attempt.canonical());
+		var sent = streamed.get(sessionId);
+		byte[] remembered = sent == null ? null : sent.get(key);
+		// Nothing remembered means this server never streamed the chunk to this session: there is nothing to confirm,
+		// and the plan settles it when it offers the chunk.
+		if (remembered == null) return;
+		hashes.reuseDigest(sessionId, key, remembered);
+	}
+
+	/** Keep the digest of one streamed snapshot, bounded per session. */
+	private void remember(UUID sessionId, ChunkHashComparer.ChunkKey key, byte[] canonical) {
+		var sent = streamed.computeIfAbsent(sessionId, ignored -> new java.util.LinkedHashMap<>());
+		if (sent.size() >= MAX_REMEMBERED_DIGESTS) sent.clear();
+		sent.put(key, gladiatorsarius.coworld.common.hash.CanonicalChunkHasher.hash(canonical));
 	}
 
 	/** Drop this session's queue and its place in the capture budget; it will receive nothing more. */
@@ -287,6 +304,7 @@ public final class ChunkSnapshotSender {
 		queues.remove(Objects.requireNonNull(sessionId, "session"));
 		delivered.remove(sessionId);
 		planned.remove(Objects.requireNonNull(sessionId, "session"));
+		streamed.remove(Objects.requireNonNull(sessionId, "session"));
 		budget.release(sessionId);
 	}
 
