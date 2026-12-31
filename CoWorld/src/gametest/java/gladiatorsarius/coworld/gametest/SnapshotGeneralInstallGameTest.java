@@ -277,6 +277,51 @@ public final class SnapshotGeneralInstallGameTest {
 	}
 
 	/**
+	 * An install into a chunk whose own entities are not loaded is not attempted at all: the entity replace reads the
+	 * level to decide which members leave, so an unloaded chunk reads as one that holds nothing and the install would
+	 * add the snapshot's members beside copies of the destination's own. Nothing is written, and the snapshot is left
+	 * for the next tail - which is the deferral the intake already retries.
+	 */
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void anInstallWaitsForAChunkWhoseEntitiesAreNotLoaded(GameTestHelper helper) {
+		var held = HeldChunk.of(helper);
+		var problem = new AtomicReference<String>();
+		var verdict = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (problem.get() != null || verdict.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var ready = held.at(level);
+				if (ready.problem() != null) problem.set(ready.problem());
+				if (ready.chunk() == null) return;
+				var chunk = ready.chunk().getPos();
+				var staged = captureOrNull(level, ready.chunk(), List.of());
+				if (staged == null) return;
+				if (held.settle(staged, LIMITS) != HeldChunk.Settle.READY) return;
+				// The chunk's own entities leave the manager, which is the state an install has to wait for. The level
+				// promotes the chunk again on its own, so the test holds the state only for this tail.
+				((gladiatorsarius.coworld.common.hash.ChunkVisibilityReconcile) level).coworld$hideChunkForTest(chunk);
+				if (level.areEntitiesLoaded(chunk.pack())) return;
+				var install = SubServerSnapshotInstall.install(level,
+					SubServerSnapshotInstall.ownership(owning(chunk, GENERATION)), snapshot(level, chunk, staged),
+					new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms());
+				verdict.set(install.outcome() + " deferred=" + install.deferredBeforeReading() + " pending="
+					+ (install.pending() != null) + " installed=" + install.installed());
+			} catch (RuntimeException failure) {
+				problem.set(describe(failure));
+			}
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var seen = verdict.get();
+			helper.assertTrue(seen != null, "the install never ran on a chunk whose entities were hidden");
+			helper.assertTrue(seen.equals("PENDING_VERIFICATION deferred=true pending=false installed=false"),
+				"an install into a chunk whose entities are not loaded must not be attempted: " + seen);
+		});
+	}
+
+	/**
 	 * Every section of the general install refuses on its own, and the refusal names that section.
 	 *
 	 * <p>Each case damages exactly the one field its section reads, so the outcome says where the install stopped.
