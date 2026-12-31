@@ -13,6 +13,7 @@ import static gladiatorsarius.coworld.client.deltasync.InputApplier.Outcome.APPL
 import static gladiatorsarius.coworld.client.deltasync.InputApplier.Outcome.RETIRED;
 import static gladiatorsarius.coworld.client.deltasync.InputApplier.Outcome.TICK_NOT_ADVANCING;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -104,5 +105,43 @@ class InputApplierTest {
 		var applier = applier();
 		applier.applyAtTick(20, input -> applied.add(input.payload()));
 		assertEquals(20, applier.completedTick());
+	}
+
+	@Test
+	void theFirstCompletedTickMayBeZero() {
+		var applier = applier();
+
+		assertEquals(APPLIED, applier.applyAtTick(0, input -> applied.add(input.payload())));
+		assertEquals(0, applier.completedTick());
+	}
+
+	@Test
+	void theSnapshotIsAlwaysThereToCarry() {
+		assertNotNull(applier().snapshot());
+	}
+
+	@Test
+	void aRetiredApplierStopsApplying() {
+		var applier = applier();
+		applier.offer(input(1, FIRST_CAUSE));
+		applier.retire();
+
+		assertEquals(RETIRED, applier.applyAtTick(20, input -> applied.add(input.payload())));
+	}
+
+	@Test
+	void aRetiredApplierRefusesNewInput() {
+		var applier = applier();
+		applier.retire();
+
+		assertEquals(InputReplayWindow.Offer.RETIRED, applier.offer(input(1, FIRST_CAUSE)));
+	}
+
+	@Test
+	void aRetiredAppliersWindowRefusesToBeCaptured() {
+		var applier = applier();
+		applier.retire();
+
+		assertThrows(IllegalStateException.class, applier::snapshot);
 	}
 }

@@ -100,4 +100,44 @@ class ResendHistoryTest {
 		var history = history();
 		assertThrows(IllegalArgumentException.class, () -> history.retain(1, Map.of(A, 0L), BATCH, BATCH.length, 0));
 	}
+
+	@Test
+	void aVersionRangeThatEndsWhereItStartsIsRefused() {
+		var history = history();
+		history.retain(1, Map.of(A, 1L), BATCH, BATCH.length, 0);
+
+		var refused = assertThrows(IllegalArgumentException.class, () -> history.resend(A, 1, 1, 1));
+
+		assertEquals("invalid version range", refused.getMessage());
+	}
+
+	@Test
+	void aRetainAdvancesTheClockSoAnOldCycleExpires() {
+		var history = history();
+		history.retain(1, Map.of(A, 1L), BATCH, BATCH.length, 0);
+
+		// maxAge is 200 ticks, so a retain this late evicts the first cycle as it advances the clock.
+		history.retain(2, Map.of(A, 2L), BATCH, BATCH.length, 500);
+
+		assertEquals(1, history.indexedCycles(), "the cycle past its age is gone from the index");
+	}
+
+	@Test
+	void aResendAdvancesTheClockToo() {
+		var history = history();
+		history.retain(1, Map.of(A, 1L), BATCH, BATCH.length, 0);
+		history.retain(2, Map.of(A, 2L), BATCH, BATCH.length, 1);
+
+		history.resend(A, 1, 2, 500);
+
+		assertEquals(0, history.indexedCycles(), "a resend at a much later tick expires what it can no longer serve");
+	}
+
+	@Test
+	void aNegativeStartVersionIsRefused() {
+		var history = history();
+		history.retain(1, Map.of(A, 1L), BATCH, BATCH.length, 0);
+
+		assertThrows(IllegalArgumentException.class, () -> history.resend(A, -1, 2, 1));
+	}
 }
