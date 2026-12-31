@@ -1420,10 +1420,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			"[ownership] claim declined offer={} unit={} tick={}", offer.id(), offer.unit(), tick));
 	}
 
-	/**
-	 * The live facts a hand-back's stop-time rule reads: the old owner's player chunk, and whether an unmodded player
-	 * stands in a member. Both are sampled when the stop is decided, never cached across ticks.
-	 */
 	/** Whether a unit of this server simulates this chunk, which makes its seams unreadable on the real server. */
 	private static boolean ownedByAUnit(String dimension,
 			gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk chunk) {
@@ -1435,6 +1431,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			instanceof OwnershipLedger.SubServer;
 	}
 
+	/**
+	 * The live facts a hand-back's stop-time rule reads: the old owner's player chunk, and whether an unmodded player
+	 * stands in a member. Both are sampled when the stop is decided, never cached across ticks.
+	 */
 	private static HandBackEligibility.Facts handBackFacts(MinecraftServer server) {
 		var owned = ownershipSessions;
 		return new HandBackEligibility.Facts() {

@@ -953,11 +953,6 @@ public final class SubServerAgent {
 	}
 
 	/**
-	 * Answers what the client asked about the chunks it still holds. The question was taken on the link thread and is
-	 * settled here, at the tail: nothing reads a level off the server thread, and a capture lands at the completed tick
-	 * it requires. One reply goes out per dimension, once every chunk asked for is answered or given up.
-	 */
-	/**
 	 * Writes this child's world at the tail, once per {@link #SAVE_INTERVAL_TICKS}. The chunks it installed are on disk
 	 * from this moment on, which is what a rejoin reads: a session that ends before its first save leaves the next one
 	 * nothing to reuse, and the partitions go with the chunks, in the same write.
@@ -980,6 +975,11 @@ public final class SubServerAgent {
 		}
 	}
 
+	/**
+	 * Answers what the client asked about the chunks it still holds. The question was taken on the link thread and is
+	 * settled here, at the tail: nothing reads a level off the server thread, and a capture lands at the completed tick
+	 * it requires. One reply goes out per dimension, once every chunk asked for is answered or given up.
+	 */
 	private void answerHashQuestions(MinecraftServer current) {
 		// The partitions this world was left with are read before the first question is answered: a chunk this session
 		// did not install has no partition otherwise, and a question about it can only be answered with nothing.
@@ -1027,12 +1027,6 @@ public final class SubServerAgent {
 		}
 	}
 
-	/**
-	 * A snapshot that was written and then failed verification leaves the chunk in neither state, so this child stops
-	 * holding it: the ticket is released, so it is no longer forced and cannot tick, and its boundary, its random
-	 * partition and its track go with it. The real server reclaims the unit on the session timeout; reporting the
-	 * failure on the link belongs with the server's reclaim path.
-	 */
 	/** What one attempt leaves for this child: a chunk to produce from, or one to drop. */
 	private void settle(SubServerSnapshotInstall.Intake.Attempt attempt) {
 		if (attempt.installed() != null) {

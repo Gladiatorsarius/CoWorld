@@ -29,11 +29,6 @@ class InputSnapshotLimitsTest {
 		@Override public String read(DataInput in) { return EMPTY; }
 	};
 
-	private static final InputSnapshotCodec.ValueCodec<String> TEXT = new InputSnapshotCodec.ValueCodec<>() {
-		@Override public void write(DataOutput out, String value) throws IOException { out.writeUTF(value); }
-		@Override public String read(DataInput in) throws IOException { return in.readUTF(); }
-	};
-
 	@Test
 	void acceptsASnapshotOfExactlyTheSmallestSize() throws IOException {
 		var codec = codec(FIXED_BYTES, 0, 0, 0, NO_BYTES, NO_BYTES);

@@ -396,7 +396,6 @@ public final class HandoverPackets {
 		}
 	}
 
-	/** Source to coordinator: this exact attempt's stop is fenced and, if stopped, resumed. */
 	/**
 	 * How much room the child's snapshot intake has left, from the child to its client.
 	 *
@@ -436,6 +435,7 @@ public final class HandoverPackets {
 		}
 	}
 
+	/** Source to coordinator: this exact attempt's stop is fenced and, if stopped, resumed. */
 	public record AbortApplied(long attemptId) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_abort_applied");
 		public static final Type<AbortApplied> TYPE = new Type<>(ID);

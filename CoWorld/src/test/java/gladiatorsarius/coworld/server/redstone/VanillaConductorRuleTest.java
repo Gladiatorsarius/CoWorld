@@ -31,7 +31,6 @@ class VanillaConductorRuleTest {
     private static final Position INNER = new Position(-18, 3, -24);
     private static final Position SEAM = new Position(-17, 3, -24);
     private static final Position ACROSS = new Position(-16, 3, -24);
-    private static final Position ACROSS_INNER = new Position(-15, 3, -24);
     private static final Position BELOW_SEAM = new Position(-17, 2, -24);
     private static final Position ABOVE_SEAM = new Position(-17, 4, -24);
     private static final Position SAME_CHUNK = new Position(-17, 3, -23);

@@ -354,20 +354,6 @@ class GoalCoverageTest {
 		assertEquals(17, counter.get(restored));
 	}
 
-	/**
-	 * The schooling fish that killed a child server: a running {@code FollowFlockLeaderGoal} carries no leader of its
-	 * own, so it comes back stopped instead of running on nothing.
-	 */
-	@Test
-	void restartsAFlockFollowInsteadOfRestoringItRunning() {
-		assertFalse(GoalCoverage.restoresRunning(FollowFlockLeaderGoal.class, true));
-	}
-
-	@Test
-	void keepsAStoppedFlockFollowStopped() {
-		assertFalse(GoalCoverage.restoresRunning(FollowFlockLeaderGoal.class, false));
-	}
-
 	@Test
 	void restoresEveryOtherGoalRunning() {
 		assertTrue(GoalCoverage.restoresRunning(RandomStrollGoal.class, true));

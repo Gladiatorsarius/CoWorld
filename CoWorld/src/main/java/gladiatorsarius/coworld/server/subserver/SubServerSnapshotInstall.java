@@ -99,11 +99,6 @@ public final class SubServerSnapshotInstall {
 	}
 
 	/**
-	 * The boundary this child's copy of the chunk now continues from, on the source's logical timeline: the snapshot's
-	 * completed tick, version and owner generation. The child level's own tick the install ran at is not part of it;
-	 * the difference between the two clocks is the chunk's offset, and both advance one per completed child tick.
-	 */
-	/**
 	 * The slot a chunk with nothing to write is anchored at.
 	 *
 	 * <p>Any slot will do when the bytes already match, but not literally any: the source track refuses a slot on the
@@ -134,7 +129,11 @@ public final class SubServerSnapshotInstall {
 		return true;
 	}
 
-	/** The slot a chunk with nothing to write is anchored at. */
+	/**
+	 * The boundary this child's copy of the chunk now continues from, on the source's logical timeline: the snapshot's
+	 * completed tick, version and owner generation. The child level's own tick the install ran at is not part of it;
+	 * the difference between the two clocks is the chunk's offset, and both advance one per completed child tick.
+	 */
 	public record Anchor(ChunkPos position, long completedTick, long version, long generation, BlockPos selected) {
 		public Anchor {
 			Objects.requireNonNull(position, "position");
@@ -570,11 +569,6 @@ public final class SubServerSnapshotInstall {
 			this.capacity = capacity;
 		}
 
-		/**
-		 * One snapshot from the link's reader thread. A snapshot for another session, a repeat of one still waiting or
-		 * already installed, and one that arrives when the queue is full are refused: a refused snapshot costs a
-		 * fresh attempt, while a queue that grows without a bound would cost the child its memory.
-		 */
 		/** Whether this session is offered the snapshot's chunk, which is what makes it part of a unit being prepared. */
 		private boolean offered(UUID session, SnapshotPackets.Snapshot snapshot) {
 			return offers.offeredGeneration(session, new ChunkPos(snapshot.x(), snapshot.z())).isPresent();
@@ -599,6 +593,11 @@ public final class SubServerSnapshotInstall {
 			return false;
 		}
 
+		/**
+		 * One snapshot from the link's reader thread. A snapshot for another session, a repeat of one still waiting or
+		 * already installed, and one that arrives when the queue is full are refused: a refused snapshot costs a
+		 * fresh attempt, while a queue that grows without a bound would cost the child its memory.
+		 */
 		public synchronized boolean accept(SnapshotPackets.Snapshot snapshot) {
 			if (snapshot == null) return false;
 			var session = ownership.session();

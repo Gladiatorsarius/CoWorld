@@ -26,7 +26,6 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
 import gladiatorsarius.coworld.server.redstone.TestRuleSets;
-import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.*;
 import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
 import net.minecraft.resources.Identifier;

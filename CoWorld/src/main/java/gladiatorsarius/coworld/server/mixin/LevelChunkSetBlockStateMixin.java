@@ -18,10 +18,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(LevelChunk.class)
 public final class LevelChunkSetBlockStateMixin {
 	/**
-	 * The method answers the previous state, or null when nothing changed, so the return value is the whole
-	 * change test and no band is marked for a write that did not alter the chunk.
-	 */
-	/**
 	 * A write a player action caused on a chunk a child owns does not land on the real server: the action leaves as
 	 * that owner's sequenced input, and this server answers "nothing changed" exactly as it would for a write that
 	 * changed nothing. Everything else - an unowned chunk, a write no player action caused, and every write when the
@@ -38,6 +34,10 @@ public final class LevelChunkSetBlockStateMixin {
 		}
 	}
 
+	/**
+	 * The method answers the previous state, or null when nothing changed, so the return value is the whole
+	 * change test and no band is marked for a write that did not alter the chunk.
+	 */
 	@Inject(method = "setBlockState", at = @At("RETURN"))
 	private void coworld$bandStateChanged(BlockPos pos, BlockState state, int flags,
 										  CallbackInfoReturnable<BlockState> cir) {

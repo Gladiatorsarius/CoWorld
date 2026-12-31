@@ -12,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SubServerChunkVersionsTest {
 	private static final Identifier WORLD = Identifier.parse("minecraft:overworld");
-	private static final Identifier NETHER = Identifier.parse("minecraft:the_nether");
 	private static final ChunkPos CHUNK = new ChunkPos(-2, 3);
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
 

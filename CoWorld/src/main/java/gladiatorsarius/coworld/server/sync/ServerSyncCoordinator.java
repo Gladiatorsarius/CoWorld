@@ -452,15 +452,6 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/**
-	 * Queue a snapshot for this player's session, to be sent in parts that each pay the session's limit.
-	 *
-	 * <p>The queue holds one snapshot per session, so a newer snapshot replaces one that has not finished. A session
-	 * whose limit cannot pay for one part refuses the snapshot outright: sending it would starve the queue forever
-	 * without ever failing, and that is a configuration error, not a slow connection.
-	 *
-	 * @return true when the snapshot was queued
-	 */
-	/**
 	 * Charge one relayed message to the session's transfer budget. A relay is bulk data the session did not ask for
 	 * in a sync file, so it pays the same bucket as that session's sync traffic; a session with no live attempt has no
 	 * budget to charge and is refused rather than sent to for free.
@@ -470,6 +461,15 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		return session != null && session.bucket.tryTake(bytes);
 	}
 
+	/**
+	 * Queue a snapshot for this player's session, to be sent in parts that each pay the session's limit.
+	 *
+	 * <p>The queue holds one snapshot per session, so a newer snapshot replaces one that has not finished. A session
+	 * whose limit cannot pay for one part refuses the snapshot outright: sending it would starve the queue forever
+	 * without ever failing, and that is a configuration error, not a slow connection.
+	 *
+	 * @return true when the snapshot was queued
+	 */
 	public boolean sendSnapshot(ServerPlayer player, SnapshotPackets.Snapshot snapshot) {
 		SnapshotSession session = snapshotSessions.get(player);
 		if (session == null) {
@@ -699,7 +699,6 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		sessionsById.unbind(session.sessionId, session);
 	}
 
-	/** The session bound under this id, or null once it has closed. */
 	/**
 	 * Whether this player still has snapshot parts in flight. A second snapshot would replace the unfinished set, and
 	 * the receiver holds one assembly per session, so the plan keeps this session's place instead.
@@ -747,6 +746,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		session.lastProgress = System.nanoTime();
 	}
 
+	/** The session bound under this id, or null once it has closed. */
 	Session sessionById(UUID sessionId) {
 		return sessionsById.get(sessionId);
 	}

@@ -108,18 +108,6 @@ public final class ChunkSnapshotReplanGameTest {
 	}
 
 	/**
-	 * The plan this snapshot came from, read off the column it starts in: the stationary order sorts by chunk X first, so
-	 * it opens on the western column, and the eastward order opens on the eastern one.
-	 *
-	 * <p>The exact entry is deliberately not asserted. A capture that declines - the light engine publishing, the
-	 * level's neighbor-update queue not empty at that tail, a column the engine cannot read - drops its chunk from the
-	 * pass rather than keeping its turn ({@code ChunkSnapshotSender}), and the plan is not re-sorted while the player
-	 * stays in one chunk facing the same way. So the first snapshot of a plan is the first entry of it that could be
-	 * read, and a case that pinned the head entry failed on whichever run met a refusal there: this is the same shape
-	 * as the capture repeatability case, and the answer is the same - assert what the plan is, not which of its entries
-	 * happened to be readable.
-	 */
-	/**
 	 * A player who stands still until two snapshots have gone out, then walks one block east per tick.
 	 *
 	 * <p>The count is the whole point: {@code docs/sync.md} refreshes the plan when the movement direction changes, so
@@ -151,6 +139,18 @@ public final class ChunkSnapshotReplanGameTest {
 		};
 	}
 
+	/**
+	 * The plan this snapshot came from, read off the column it starts in: the stationary order sorts by chunk X first, so
+	 * it opens on the western column, and the eastward order opens on the eastern one.
+	 *
+	 * <p>The exact entry is deliberately not asserted. A capture that declines - the light engine publishing, the
+	 * level's neighbor-update queue not empty at that tail, a column the engine cannot read - drops its chunk from the
+	 * pass rather than keeping its turn ({@code ChunkSnapshotSender}), and the plan is not re-sorted while the player
+	 * stays in one chunk facing the same way. So the first snapshot of a plan is the first entry of it that could be
+	 * read, and a case that pinned the head entry failed on whichever run met a refusal there: this is the same shape
+	 * as the capture repeatability case, and the answer is the same - assert what the plan is, not which of its entries
+	 * happened to be readable.
+	 */
 	private static void assertColumn(GameTestHelper helper, Sent snapshot, ChunkPos center, int column, String which) {
 		helper.assertTrue(snapshot.x() == center.x() + column && Math.abs(snapshot.z() - center.z()) <= 1,
 			"the snapshot for " + which + " was " + snapshot.x() + "," + snapshot.z() + ", not a chunk of column x="
