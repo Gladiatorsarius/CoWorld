@@ -649,4 +649,14 @@ class CompletedCyclesTest {
 		assertArrayEquals(change.encodedPayload(), change.encoded(), "and the copy is the same payload");
 		assertEquals(3, change.length(), "the size comes from the same array without copying it");
 	}
+
+	/** Revision zero is the first revision of a change and of a frontier, not a negative one. */
+	@Test
+	void acceptsTheFirstRevisionOfAChangeAndOfAFrontier() {
+		var change = new Change(A, 0, 0, java.util.OptionalLong.of(0), new byte[]{1});
+		var frontier = new Frontier(0, 0, Map.of(A, new Boundary(0, 0)), Set.of());
+
+		assertEquals(0, change.generation());
+		assertEquals(0, frontier.generation());
+	}
 }
