@@ -207,7 +207,7 @@ public final class ClientChain {
 	 * How long a test's teardown waits for the child it launched to exit. A disconnect stops the child, and the next
 	 * test's join must not overlap that shutdown; a session that launched no child waits this long once and moves on.
 	 */
-	public static final int CHILD_EXIT_GRACE_TICKS = 200;
+	public static final int CHILD_EXIT_GRACE_TICKS = 600;
 
 	private ClientChain() {
 	}

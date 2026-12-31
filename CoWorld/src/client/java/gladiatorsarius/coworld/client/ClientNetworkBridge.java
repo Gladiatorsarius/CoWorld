@@ -118,11 +118,14 @@ public final class ClientNetworkBridge {
 	/**
 	 * How long a handback waits for the digests asked for on the way out, in client ticks.
 	 *
-	 * <p>The answer is what the next join declares, so it is worth waiting for, but a child that does not answer must
-	 * not keep a stopped session's child running: five seconds is longer than an answer took in any run that produced
-	 * one and short enough that the wait is invisible beside the handback's own work.
+	 * <p>The bound has to cover the child's own arithmetic, or it stops a child that was answering as fast as it could:
+	 * the area is up to {@code ChildChunkHashes.MAX_HELD} chunks, the child starts {@code LOADS_PER_TICK} of them per
+	 * tick and captures no more than that in the same tick, so a full question is about 128 ticks of loading and
+	 * another 128 of capturing before the reply can go out. Five seconds covered neither: in run 53006413025 seventeen
+	 * handbacks went without an answer and two got one. Fifteen seconds is that arithmetic with room to spare, and it is
+	 * still short enough that a child which is never going to answer costs one stopped session fifteen seconds.
 	 */
-	private static final int HAND_BACK_ANSWER_TICKS = 100;
+	private static final int HAND_BACK_ANSWER_TICKS = 300;
 	/** Whether the handback is waiting for that answer, and how many ticks it has waited. */
 	private boolean handBackAfterAnswer;
 	private int handBackWaitTicks;
