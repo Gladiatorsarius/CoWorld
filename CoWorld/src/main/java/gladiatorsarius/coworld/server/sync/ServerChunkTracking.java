@@ -87,6 +87,13 @@ public final class ServerChunkTracking {
 		this.limit = limit;
 	}
 
+	/** Whether a snapshot of this chunk is in flight, which is what owns its anchor. */
+	public boolean tracks(ChunkHashComparer.ChunkKey chunk) {
+		Objects.requireNonNull(chunk, "chunk");
+		Long2ObjectOpenHashMap<Tracked> positions = byDimension.get(chunk.dimension());
+		return positions != null && positions.containsKey(pack(chunk.position().x(), chunk.position().z()));
+	}
+
 	/**
 	 * Start tracking this chunk for a session, at the boundary its state is taken from. No capture happens here: the
 	 * caller has just sent a snapshot, and the marks start clean.
