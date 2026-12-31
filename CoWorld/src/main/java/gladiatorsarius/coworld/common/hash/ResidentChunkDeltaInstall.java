@@ -127,7 +127,7 @@ public final class ResidentChunkDeltaInstall {
 	 * A failure after claiming is terminal for this receipt; keep the destination paused pending recovery and do
 	 * not acknowledge directly or retry this receipt. A refused acknowledgment after a write also needs recovery.
 	 */
-	public static void applyNextAtPausedTickTail(ServerLevel level, LevelChunk target, ChunkCatchUpSession session,
+	public static void applyNextAtPausedTickTailLive(ServerLevel level, LevelChunk target, ChunkCatchUpSession session,
 			UUID expectedAttempt, ChunkDeltaReceiver.Receipt receipt, Change change, CanonicalReader.Limits limits,
 			List<? extends Entity> entities, RngCapture.Partitions partitions) {
 		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getClass() != LevelChunk.class) {

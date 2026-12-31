@@ -119,7 +119,7 @@ public final class ResidentChunkSourceTrack {
 		ChunkPos position = target.getPos();
 		if (!scope.dimension().equals(level.dimension().identifier()) || !scope.position().equals(position)
 			|| target.getLevel() != level || !BlockEventCapture.inChunk(slot, position.x(), position.z())
-			|| target.isOutsideBuildHeight(slot) || onChunkEdge(slot)) {
+			|| target.isOutsideBuildHeight(slot) || onChunkEdgeLive(slot)) {
 			throw new IllegalArgumentException("native source track requires the selected interior resident singleton");
 		}
 		// The capture reads this level at the tick it just finished; the boundary it reports is the logical tick the
@@ -129,7 +129,7 @@ public final class ResidentChunkSourceTrack {
 		byte[] bytes = ScheduledTickClock.shifted(captureLive(level, target, captureTick, entities, partitions, current),
 			offset, limits);
 		CompoundTag root = SnapshotAdapter.decodeRootWithoutPublishedLight(bytes, limits, scope.dimension(), position);
-		slotState(entry(root, slot));
+		slotState(entryLive(root, slot));
 		return new Started(new ResidentChunkSourceTrack(level, target, scope, slot, partitions, limits, current, bytes,
 			boundary, captureTick, offset), boundary, bytes);
 	}
@@ -201,7 +201,7 @@ public final class ResidentChunkSourceTrack {
 				boundary = new ChunkCatchUp.Boundary(logical, boundary.version());
 				return Optional.empty();
 			}
-			List<ResidentChunkDeltaInstall.Slot> changes = changedSlots(oldRoot, newRoot);
+			List<ResidentChunkDeltaInstall.Slot> changes = changedSlotsLive(oldRoot, newRoot);
 			var blockList = oldRoot.getList("blocks")
 				.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
 			for (var slot : changes) {
@@ -300,7 +300,7 @@ public final class ResidentChunkSourceTrack {
 	 * decides, an unsupported state, a block entity's slot - refuses the whole tick instead of being skipped, because a
 	 * partial change set would install a state the producer never produced.
 	 */
-	private List<ResidentChunkDeltaInstall.Slot> changedSlots(CompoundTag before, CompoundTag after) {
+	private List<ResidentChunkDeltaInstall.Slot> changedSlotsLive(CompoundTag before, CompoundTag after) {
 		var beforeRows = before.getList("blocks")
 			.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
 		var afterRows = after.getList("blocks")
@@ -322,7 +322,7 @@ public final class ResidentChunkSourceTrack {
 				// An edge cell is the border band's, not this record's: the destination's own restore refuses an edge
 				// position, so a record that carried one could never be installed. The tick is refused whole instead
 				// of being split, and the chain takes its documented recovery, a fresh snapshot of the chunk.
-				if (onChunkEdge(position)) {
+				if (onChunkEdgeLive(position)) {
 					throw new IllegalArgumentException(
 						"native source changed an edge cell another owner's border decides");
 				}
@@ -342,7 +342,7 @@ public final class ResidentChunkSourceTrack {
 		return changes;
 	}
 
-	private static BlockSectionFormat.PaletteEntry entry(CompoundTag root, BlockPos slot) {
+	private static BlockSectionFormat.PaletteEntry entryLive(CompoundTag root, BlockPos slot) {
 		var blocks = root.getList("blocks")
 			.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
 		return BlockSectionFormat.entryAt(blocks, sectionY(slot.getY()),
@@ -365,7 +365,7 @@ public final class ResidentChunkSourceTrack {
 		};
 	}
 
-	private static boolean onChunkEdge(BlockPos slot) {
+	private static boolean onChunkEdgeLive(BlockPos slot) {
 		return (slot.getX() & 15) == 0 || (slot.getX() & 15) == 15 || (slot.getZ() & 15) == 0 || (slot.getZ() & 15) == 15;
 	}
 

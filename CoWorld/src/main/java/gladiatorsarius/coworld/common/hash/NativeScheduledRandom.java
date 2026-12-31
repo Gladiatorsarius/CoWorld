@@ -35,7 +35,7 @@ public final class NativeScheduledRandom {
 	 * already-dequeued entry with exclusive authority over its native reschedule and sub-tick order.
 	 * A refusal never falls back to a global draw and never rolls back a started native callback.
 	 */
-	public static void dispatch(ServerLevel level, LevelChunk chunk, BlockPos pos, Block type,
+	public static void dispatchLive(ServerLevel level, LevelChunk chunk, BlockPos pos, Block type,
 			RngCapture.Partitions partitions) {
 		if (!supported(type)) throw new IllegalArgumentException("unsupported scheduled random route");
 		if (level.getClass() != ServerLevel.class || !level.getServer().isSameThread()
