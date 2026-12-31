@@ -49,6 +49,28 @@ public final class IdentityStore {
 		return worldDir.resolve(WORLD_FILE);
 	}
 
+	/**
+	 * What this directory's identity records look like, for the line that has to explain a world that was identified
+	 * twice. A world that keeps its identity keeps its record: a record that is there is named by its write time, and a
+	 * record and its marker both absent is a directory that has nothing to repair from and will be given a new
+	 * identity. {@code level} is the world's own level file, so a directory that was recreated shows as an absent
+	 * record beside a level file that was written after the session that used it.
+	 */
+	public static String describe(Path dir) {
+		return "record=" + presence(dir.resolve(WORLD_FILE))
+			+ " marker=" + presence(dir.resolve(INITIALIZED_PREFIX + WORLD_FILE))
+			+ " level=" + presence(dir.resolve("level.dat"));
+	}
+
+	private static String presence(Path file) {
+		try {
+			if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return "absent";
+			return "written@" + Files.getLastModifiedTime(file).toMillis();
+		} catch (IOException unreadable) {
+			return "unreadable";
+		}
+	}
+
 	private static UUID loadOrCreate(Path dir, String name) throws IOException, SyncFailure {
 		Files.createDirectories(dir);
 		Path target = dir.resolve(name);
