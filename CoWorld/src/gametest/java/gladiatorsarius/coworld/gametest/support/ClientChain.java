@@ -446,9 +446,10 @@ public final class ClientChain {
 				return earliestLine;
 			}
 			for (String needle : wanted) {
-				if (childLogContains(needle)) {
-					trace("ok", needle + " (child log)");
-					return needle;
+				String line = childLogLine(needle);
+				if (line != null) {
+					trace("ok", line + " (child log)");
+					return line;
 				}
 			}
 			if (waited >= ticks) {
@@ -638,16 +639,35 @@ public final class ClientChain {
 		return Files.isRegularFile(log) ? log : null;
 	}
 
-	private static boolean childLogContains(String needle) {
+	/**
+	 * The first complete line of the child's own log that contains {@code needle}, or null when it has none yet.
+	 *
+	 * <p>The child writes that file while this reads it, so its last line may still be half written. The read stops at
+	 * the last terminator, and the bytes after it are not a line yet: a wait that matched them answered with a line the
+	 * child had not finished, and the field the test reads next ({@code attempt=1225}) was not in it. That is how the
+	 * claim test failed on a commit whose attempt was never missing, only not written when the line was read.
+	 */
+	private static String childLogLine(String needle) {
 		Path log = childLog();
 		if (log == null) {
-			return false;
+			return null;
 		}
+		String text;
 		try {
-			return Files.readString(log, StandardCharsets.UTF_8).contains(needle);
+			text = Files.readString(log, StandardCharsets.UTF_8);
 		} catch (IOException exception) {
-			return false;
+			return null;
 		}
+		int end = text.lastIndexOf('\n');
+		for (int from = 0; from <= end; ) {
+			int next = text.indexOf('\n', from);
+			String line = text.substring(from, next);
+			if (line.contains(needle)) {
+				return line;
+			}
+			from = next + 1;
+		}
+		return null;
 	}
 
 	private static long lastModified(Path path) {
