@@ -192,4 +192,74 @@ class IdentityStoreTest {
 	private IdentityStore store() {
 		return new IdentityStore(temp.resolve("install"), temp.resolve("world"));
 	}
+
+	/** The install record is kept the same way the world record is: a deleted one comes back with the same identity. */
+	@Test
+	void anInstallRecordRemovedWhileTheProcessRunsIsWrittenBack() throws Exception {
+		Path install = temp.resolve("install");
+		Path world = temp.resolve("world");
+		SyncIdentity first = IdentityStore.shared(install, world);
+
+		Files.delete(install.resolve(IdentityStore.INSTALL_FILE));
+
+		SyncIdentity again = IdentityStore.shared(install, world);
+
+		assertEquals(first, again);
+		assertEquals(first.serverId().toString(),
+			Files.readString(install.resolve(IdentityStore.INSTALL_FILE)).trim());
+	}
+
+	/** A shared identity leaves a marker beside each record, so the next reader can tell a kept identity from a new one. */
+	@Test
+	void aSharedIdentityLeavesItsMarkerBesideEachRecord() throws Exception {
+		Path install = temp.resolve("install");
+		Path world = temp.resolve("world");
+
+		IdentityStore.shared(install, world);
+
+		assertTrue(Files.exists(install.resolve("initialized-" + IdentityStore.INSTALL_FILE), LinkOption.NOFOLLOW_LINKS));
+		assertTrue(Files.exists(world.resolve("initialized-" + IdentityStore.WORLD_FILE), LinkOption.NOFOLLOW_LINKS));
+	}
+
+	/** A record that is there without its marker gets the marker, and the identity it names is kept. */
+	@Test
+	void aRecordWithoutItsMarkerGetsTheMarker() throws Exception {
+		var store = store();
+		var identity = store.loadOrCreate();
+		var marker = temp.resolve("world").resolve("initialized-" + IdentityStore.WORLD_FILE);
+		Files.delete(marker);
+
+		SyncIdentity again = store().loadOrCreate();
+
+		assertEquals(identity, again);
+		assertTrue(Files.exists(marker, LinkOption.NOFOLLOW_LINKS));
+	}
+
+	/** A directory with nothing in it says so, and one with a record names the record by its write time. */
+	@Test
+	void describesWhatADirectoryHolds() throws Exception {
+		Path empty = temp.resolve("empty");
+		Files.createDirectories(empty);
+		assertEquals("record=absent marker=absent level=absent", IdentityStore.describe(empty));
+
+		Path written = temp.resolve("written");
+		Files.createDirectories(written);
+		Files.writeString(written.resolve(IdentityStore.WORLD_FILE), "id\n");
+		assertTrue(IdentityStore.describe(written).startsWith("record=written@"));
+		assertTrue(IdentityStore.describe(written).contains("marker=absent"));
+	}
+
+	/** A marker that goes missing while the process runs is written back with the identity it names. */
+	@Test
+	void aMarkerRemovedWhileTheProcessRunsIsWrittenBack() throws Exception {
+		Path install = temp.resolve("install");
+		Path world = temp.resolve("world");
+		SyncIdentity first = IdentityStore.shared(install, world);
+		Path marker = world.resolve("initialized-" + IdentityStore.WORLD_FILE);
+		Files.delete(marker);
+
+		IdentityStore.shared(install, world);
+
+		assertEquals(first.worldId().toString(), Files.readString(marker).trim());
+	}
 }
