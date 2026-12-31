@@ -45,7 +45,9 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>The case walks the player east after a few stationary ticks. The stationary order of a full ring sorts by signed
  * chunk X first, so it starts at the western column; the eastward order starts at the eastern column. A plan that was
- * not refreshed keeps sending the stationary order, which is exactly what the assertion rules out.
+ * not refreshed keeps sending the stationary order, which is exactly what the assertion rules out. Each snapshot is
+ * read as the column its plan starts in rather than as one exact entry: a capture that declines drops its chunk from
+ * the pass, so the first snapshot of a plan is its first readable entry.
  */
 public final class ChunkSnapshotReplanGameTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
@@ -120,9 +122,9 @@ public final class ChunkSnapshotReplanGameTest {
 			try {
 				helper.assertTrue(failed.get() == null, "the chain failed: " + failed.get());
 				helper.assertTrue(sent.size() >= 3, "expected three snapshots, received " + sent.size());
-				assertAt(helper, sent.get(0), new ChunkPos(center.x() - 1, center.z() - 1), "the stationary plan");
-				assertAt(helper, sent.get(1), new ChunkPos(center.x() - 1, center.z()), "the stationary plan");
-				assertAt(helper, sent.get(2), new ChunkPos(center.x() + 1, center.z() - 1), "the eastward plan");
+				assertColumn(helper, sent.get(0), center, -1, "the stationary plan");
+				assertColumn(helper, sent.get(1), center, -1, "the stationary plan");
+				assertColumn(helper, sent.get(2), center, +1, "the eastward plan");
 			} finally {
 				chain.stop();
 				ServerChunkMarks.clear();
@@ -131,9 +133,22 @@ public final class ChunkSnapshotReplanGameTest {
 		});
 	}
 
-	private static void assertAt(GameTestHelper helper, Sent snapshot, ChunkPos expected, String which) {
-		helper.assertTrue(snapshot.x() == expected.x() && snapshot.z() == expected.z(),
-			"the snapshot for " + which + " was " + snapshot.x() + "," + snapshot.z());
+	/**
+	 * The plan this snapshot came from, read off the column it starts in: the stationary order sorts by chunk X first, so
+	 * it opens on the western column, and the eastward order opens on the eastern one.
+	 *
+	 * <p>The exact entry is deliberately not asserted. A capture that declines - the light engine publishing, the
+	 * level's neighbor-update queue not empty at that tail, a column the engine cannot read - drops its chunk from the
+	 * pass rather than keeping its turn ({@code ChunkSnapshotSender}), and the plan is not re-sorted while the player
+	 * stays in one chunk facing the same way. So the first snapshot of a plan is the first entry of it that could be
+	 * read, and a case that pinned the head entry failed on whichever run met a refusal there: this is the same shape
+	 * as the capture repeatability case, and the answer is the same - assert what the plan is, not which of its entries
+	 * happened to be readable.
+	 */
+	private static void assertColumn(GameTestHelper helper, Sent snapshot, ChunkPos center, int column, String which) {
+		helper.assertTrue(snapshot.x() == center.x() + column && Math.abs(snapshot.z() - center.z()) <= 1,
+			"the snapshot for " + which + " was " + snapshot.x() + "," + snapshot.z() + ", not a chunk of column x="
+				+ (center.x() + column) + " in the ring around " + center.x() + "," + center.z());
 	}
 
 	private static ServerChunkSnapshotChain.Ownership owning(Identifier dimension, UUID session,
