@@ -166,6 +166,22 @@ public final class SubServerOwnership {
 		return dropped == null ? Set.of() : Set.copyOf(dropped);
 	}
 
+	/**
+	 * The unit this child owns this chunk through, or empty when it owns none there. A chunk it has released is in no
+	 * unit of its own any more, so a caller asking who to give it back to finds nothing rather than the unit it came
+	 * from.
+	 */
+	public java.util.Optional<TransferUnit> unitOf(Identifier dimension, ChunkPos chunk) {
+		if (dimension == null || chunk == null) return java.util.Optional.empty();
+		for (var entry : owned.entrySet()) {
+			if (!entry.getKey().dimension().equals(dimension) || !entry.getKey().chunks().contains(chunk)) continue;
+			var dropped = released.get(entry.getKey());
+			if (dropped != null && dropped.contains(chunk)) continue;
+			return java.util.Optional.of(entry.getKey());
+		}
+		return java.util.Optional.empty();
+	}
+
 	/** The attempt ended without a commit. Nothing was loaded, so nothing is released. */
 	public boolean aborted(long attemptId) {
 		return pending.remove(attemptId) != null;

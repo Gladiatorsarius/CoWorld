@@ -1164,8 +1164,9 @@ public final class SubServerAgent {
 		CoWorldLog.warn("[subserver] chunk abandoned after an unverified install chunk={}",
 			snapshot.x() + "," + snapshot.z());
 		releaseChunk(snapshot.dimension().toString(), snapshot.x(), snapshot.z());
-		if (!ownership.owns(snapshot.dimension(), new net.minecraft.world.level.ChunkPos(snapshot.x(),
-				snapshot.z()))) {
+		var position = new net.minecraft.world.level.ChunkPos(snapshot.x(), snapshot.z());
+		var unit = ownership.unitOf(snapshot.dimension(), position).orElse(null);
+		if (unit == null) {
 			// The chunk belonged to an attempt this child was only preparing. Nothing was handed over, so nothing has
 			// to be reclaimed beyond that attempt, and stopping here would take down every other attempt on this child
 			// - including a committed unit one tick away from publishing its first cycle.
@@ -1173,7 +1174,22 @@ public final class SubServerAgent {
 				snapshot.x() + "," + snapshot.z(), "the chunk was never committed to this child");
 			return;
 		}
-		reportFailure(SubServerLink.FAILURE_UNVERIFIED_INSTALL);
+		if (!ownership.release(unit, position)) {
+			// The chunk is still this child's and nothing could be recorded about giving it back, so the whole session
+			// goes rather than the child ticking a chunk it cannot vouch for.
+			reportFailure(SubServerLink.FAILURE_UNVERIFIED_INSTALL);
+			return;
+		}
+		// One member goes back and the rest of the unit keeps ticking: the real server reclaims the chunk alone at a
+		// generation newer than the one this child held, so nothing this child publishes for it afterwards can land,
+		// and the members it kept are untouched. The failure frame is not sent, because it would take the session's
+		// whole committed set down for one chunk.
+		CoWorldLog.warn("[subserver] chunk released after an unverified install chunk={} unit_chunks={} kept={}",
+			snapshot.x() + "," + snapshot.z(), unit.chunks().size(), ownership.releasedOf(unit).size());
+		if (!send(SubServerLink.releaseFrame(snapshot.dimension().toString(), snapshot.x(), snapshot.z()))) {
+			CoWorldLog.warn("[subserver] chunk release could not be sent chunk={}",
+				snapshot.x() + "," + snapshot.z());
+		}
 	}
 
 	/**
