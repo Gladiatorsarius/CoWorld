@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.hash;
 
+import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -199,7 +200,26 @@ public final class EntityRestoreCore {
 		var chunk = level.getChunkSource().getChunkNow(position.x(), position.z());
 		// A column this level does not hold resident is not an install destination, and asking for it would load it.
 		if (chunk == null) return;
+		// The two counts are walks of the chunk's whole tracked set, and this runs once per installed chunk, so they
+		// are taken only when the line below will be written: CoWorldLog.debug evaluates its arguments eagerly, and
+		// debug is off at the default log level.
+		if (!CoWorldLog.isDebugEnabled()) {
+			manager.coworld$reconcileChunkVisibility(position, chunk.getFullStatus());
+			return;
+		}
+		var before = trackedCount(level, position);
 		manager.coworld$reconcileChunkVisibility(position, chunk.getFullStatus());
+		// The count is the point of the line: a chunk whose tracked set grows here was holding entities the level's
+		// own lookup could not reach, which is the state the reconcile exists for, and it is what makes a caller that
+		// scanned the chunk before this call read fewer entities than the chunk holds.
+		CoWorldLog.debug("[install] visibility reconciled chunk={} status={} tracked before={} after={}",
+			position.x() + "," + position.z(), chunk.getFullStatus(), before, trackedCount(level, position));
+	}
+
+	/** The entities the level tracks in one chunk now: what every reader of the chunk's entity set sees. */
+	private static int trackedCount(ServerLevel level, net.minecraft.world.level.ChunkPos position) {
+		return level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
+			entity -> !entity.isRemoved() && entity.chunkPosition().equals(position)).size();
 	}
 
 	/**

@@ -158,7 +158,8 @@ public final class FlockLeaderRestoreGameTest {
 		// notification the promotion only queues: an add that lands between the two goes into a section the manager
 		// does not treat as accessible, and the level then holds the member where its own lookup cannot find it. The
 		// wait above is for the chunk's status; this makes the manager's record of it agree, which is what the
-		// product's chunk install does before it adds anything (EntityRestoreCore.addVehiclesFirst).
+		// product's chunk install does: once at the top of SnapshotEntityRestore's replace, before anything is read
+		// from the chunk, and again in EntityRestoreCore.addVehiclesFirst before a chunk's first member is added.
 		EntityRestoreCore.reconcileVisibility(level, chunk);
 		var restoredLeader = restore(level, leaderId.get(), leaderState);
 		var restoredFollower = restore(level, followerId.get(), followerState);
