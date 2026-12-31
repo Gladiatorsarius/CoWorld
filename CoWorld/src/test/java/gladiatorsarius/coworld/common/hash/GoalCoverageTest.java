@@ -25,6 +25,7 @@ import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
 import net.minecraft.world.entity.ai.goal.SwellGoal;
 import net.minecraft.world.entity.ai.goal.TemptGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.ai.goal.target.NonTameRandomTargetGoal;
 import net.minecraft.world.entity.monster.Silverfish;
@@ -55,6 +56,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -328,11 +330,14 @@ class GoalCoverageTest {
 		goal.put("state", targetField);
 		var seen = new AtomicReference<UUID>();
 
-		assertThrows(IllegalStateException.class, () -> GoalCoverage.restoreSelector(selector, state, id -> {
+		GoalCoverage.restoreSelector(selector, state, id -> {
 			seen.set(id);
 			return null;
-		}));
-		assertEquals(expected, seen.get());
+		});
+		assertEquals(expected, seen.get(), "the snapshot's target UUID is still read");
+		assertNull(AdapterAccessor.field(GoalCoverage.SITE, SwellGoal.class, "target", LivingEntity.class)
+			.get(selector.getAvailableGoals().iterator().next().getGoal()),
+			"a target the destination does not hold comes back loose, and the goal selects again before it starts");
 	}
 
 	@Test

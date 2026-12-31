@@ -347,7 +347,24 @@ public final class EntityCapture {
 	}
 
 	static LivingEntity resolveMobTarget(CompoundTag data, Function<UUID, ? extends Entity> lookup) {
-		return resolveTarget(data.get("target"), lookup);
+		return resolveLooseTarget(data.get("target"), lookup);
+	}
+
+	/**
+	 * A mob's target that the snapshot does not carry comes back loose instead of refusing the chunk. A live target is
+	 * not saved state: vanilla keeps none across a save and a load, so a mob whose target stood in another owner's chunk
+	 * - or walked out of this unit before it was captured - is a mob with no target on the destination, not a chunk the
+	 * destination cannot install. The rest of the row is still held to its shape: a reference that is not a 16-byte UUID,
+	 * or a lookup that answers with an entity of another identity, is a broken payload and stays a refusal.
+	 */
+	static LivingEntity resolveLooseTarget(Tag value, Function<UUID, ? extends Entity> lookup) {
+		if (value == null) return null;
+		UUID id = readUuid(value);
+		Entity target = lookup.apply(id);
+		if (target == null) return null;
+		if (!id.equals(target.getUUID())) throw new IllegalStateException("unresolved mob target UUID");
+		if (!(target instanceof LivingEntity living)) throw new IllegalStateException("target is not a living entity");
+		return living;
 	}
 
 	static LivingEntity resolveTarget(Tag value, Function<UUID, ? extends Entity> lookup) {

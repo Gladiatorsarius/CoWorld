@@ -364,7 +364,7 @@ final class GoalCoverage {
 			else if (type == Direction.class && tag instanceof StringTag direction) {
 				value = Direction.valueOf(direction.value());
 			} else if (type == Direction.class && tag == null) value = null;
-			else if (type == LivingEntity.class) value = EntityCapture.resolveTarget(tag, lookup);
+			else if (type == LivingEntity.class) value = EntityCapture.resolveLooseTarget(tag, lookup);
 			else throw selectorMismatch();
 			return () -> accessor.set(goal, value);
 		}

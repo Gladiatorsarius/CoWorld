@@ -14,6 +14,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -332,11 +333,22 @@ class EntityCaptureTest {
 	}
 
 	@Test
-	void rejectsUnresolvedMobTarget() {
+	void dropsAMobTargetTheSnapshotDoesNotCarry() {
 		CompoundTag data = data();
 		EntityCapture.writeMobTarget(data, UUID_C);
 
-		assertThrows(IllegalStateException.class, () -> EntityCapture.resolveMobTarget(data, id -> null));
+		assertNull(EntityCapture.resolveMobTarget(data, id -> null),
+			"a target outside the unit is no target on the destination: vanilla keeps none across a save and a load");
+	}
+
+	@Test
+	void refusesAMobTargetThatIsNotAUuid() {
+		CompoundTag data = data();
+		data.putString("target", "not-a-uuid");
+
+		assertEquals("invalid mob target UUID",
+			assertThrows(IllegalStateException.class, () -> EntityCapture.resolveMobTarget(data, id -> null))
+				.getMessage());
 	}
 
 	@Test
