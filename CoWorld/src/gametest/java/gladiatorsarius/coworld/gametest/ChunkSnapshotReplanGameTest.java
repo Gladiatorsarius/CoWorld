@@ -31,6 +31,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -50,8 +51,8 @@ public final class ChunkSnapshotReplanGameTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
 	/** A held chunk has to load before it can be captured, and the default limit is on the structure's setup. */
 	private static final int VERDICT_TICKS = 300;
-	/** How many stationary ticks the plan gets before the player starts walking. */
-	private static final int STATIONARY_TICKS = 2;
+	/** How many snapshots the stationary plan gets before the player starts walking. */
+	private static final int STATIONARY_SNAPSHOTS = 2;
 	private static final TicketType HOLD = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
 
 
@@ -70,18 +71,24 @@ public final class ChunkSnapshotReplanGameTest {
 		var level = helper.getLevel();
 		var dimension = level.dimension().identifier();
 		var origin = helper.absolutePos(new BlockPos(0, 2, 0));
-		var center = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		// Four chunks away from the structure: the test framework's own mock player stands in the structure's chunk, a
+		// player is an entity the adapter cannot save, and a chunk whose capture refuses would drop out of the plan and
+		// shift the order this case reads.
+		var away = origin.offset(64, 0, 64);
+		var center = new ChunkPos(away.getX() >> 4, away.getZ() >> 4);
 		var sessions = new SessionManager(1);
 		var session = sessions.acceptSession(2, 1);
 		var marks = new ServerChunkMarks();
 		ServerChunkMarks.install(marks);
-		// The tick the player starts walking, set once the chunks are loaded so the sample's own ticks line up.
-		var walkingFrom = new AtomicLong(Long.MAX_VALUE);
+		// The turn is counted in snapshots, not ticks: a tick the chain declines (a capture that refuses, a tick whose
+		// budget is spent) would otherwise move the turn under the plan and change which order the next snapshot reads.
+		var sentCount = new AtomicInteger();
+		var turnTick = new AtomicLong(Long.MAX_VALUE);
 		var chain = new ServerChunkSnapshotChain(level::getGameTime,
 			new ServerChunkCaptures(
 				d -> level.getServer().getLevel(ResourceKey.create(Registries.DIMENSION, d)),
 				new ServerChunkEntities(), new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create())), LIMITS),
-			owning(dimension, session, ring(center, 1)), turning(dimension, origin, walkingFrom), marks);
+			owning(dimension, session, ring(center, 1)), turning(dimension, away, sentCount, turnTick), marks);
 		chain.join(session);
 		var held = square(center, 1);
 		var sent = new ArrayList<Sent>();
@@ -97,8 +104,12 @@ public final class ChunkSnapshotReplanGameTest {
 					ready.set(allLoaded(level, held));
 					return;
 				}
-				walkingFrom.compareAndSet(Long.MAX_VALUE, server.getTickCount() + STATIONARY_TICKS);
-				if (sent.size() < 3) chain.tick((id, snapshot) -> sent.add(Sent.of(snapshot)));
+				if (sent.size() < 3) {
+					chain.tick((id, snapshot) -> {
+						sent.add(Sent.of(snapshot));
+						sentCount.incrementAndGet();
+					});
+				}
 			} catch (Throwable thrown) {
 				failed.set(thrown);
 			}
@@ -141,9 +152,15 @@ public final class ChunkSnapshotReplanGameTest {
 		};
 	}
 
-	/** A player who stands still until {@code walkingFrom}, then walks one block east per tick. */
+	/**
+	 * A player who stands still until two snapshots have gone out, then walks one block east per tick.
+	 *
+	 * <p>The count is the whole point: {@code docs/sync.md} refreshes the plan when the movement direction changes, so
+	 * the case has to know that the stationary plan was in force for exactly the snapshots it asserts on. A turn placed
+	 * at a tick instead is at the mercy of every tick the chain declines, which is what made this case flaky.
+	 */
 	private static ServerChunkSnapshotChain.Sessions turning(Identifier dimension, BlockPos at,
-			AtomicLong walkingFrom) {
+			AtomicInteger sentCount, AtomicLong turnTick) {
 		return new ServerChunkSnapshotChain.Sessions() {
 			@Override
 			public int ownershipRadius(UUID session) {
@@ -157,8 +174,11 @@ public final class ChunkSnapshotReplanGameTest {
 
 			@Override
 			public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
-				long from = walkingFrom.get();
-				double x = completedTick < from ? at.getX() : at.getX() + (completedTick - from + 1);
+				if (sentCount.get() < STATIONARY_SNAPSHOTS) {
+					return new BackgroundSyncQueue.PlayerSample(completedTick, dimension, at.getX(), at.getZ(), false);
+				}
+				turnTick.compareAndSet(Long.MAX_VALUE, completedTick);
+				double x = at.getX() + (completedTick - turnTick.get() + 1);
 				return new BackgroundSyncQueue.PlayerSample(completedTick, dimension, x, at.getZ(), false);
 			}
 		};
