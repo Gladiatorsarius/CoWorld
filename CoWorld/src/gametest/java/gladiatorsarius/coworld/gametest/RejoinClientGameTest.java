@@ -62,7 +62,6 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			// session's child.
 			int answeredBefore = capture.count(ClientChain.REJOIN_ANSWERED);
 			int declaredBefore = capture.count(ClientChain.REJOIN_DECLARED);
-			int settledBefore = capture.count(ClientChain.REJOIN_ANSWERS);
 			ClientChain.join(context, capture);
 			// The child this join runs is the only thing that still holds the chunks of the session before it, and it is
 			// launched from the cache the rejoin declared. A rejoin that launches no child has nothing to ask, so a
@@ -101,15 +100,32 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 				throw new AssertionError("rejoin: the client declared no cached chunk (" + declared + "), so the rejoin"
 					+ " asked the server to skip nothing");
 			}
-			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_ANSWERS, settledBefore + 1,
-				ClientChain.CLAIM_TIMEOUT_TICKS,
-				"rejoin: the real server never settled what this client declared, so the client cannot tell a chunk it"
-					+ " kept from one that is being replaced");
-			String answers = capture.lastContaining(ClientChain.REJOIN_ANSWERS);
-			int reused = count(answers, "reuse");
+			// The real server answers a declared chunk when its own capture of that chunk comes up in this session's
+			// plan, one chunk per message, so a whole declaration settles over a pass of the plan instead of in one
+			// message. Reading a single answer line reads the first verdict and calls the rest unsettled, which is how
+			// a rejoin that settled every declared chunk was reported as one that settled none of them.
+			int declaredAt = capture.indexOf(declared);
+			int settled = 0;
+			int reused = 0;
+			for (int waited = 0; waited <= ClientChain.CLAIM_TIMEOUT_TICKS; waited += 10) {
+				settled = 0;
+				reused = 0;
+				for (String answers : capture.allContainingFrom(ClientChain.REJOIN_ANSWERS, declaredAt)) {
+					reused += count(answers, "reuse");
+					settled += count(answers, "reuse") + count(answers, "replacement") + count(answers, "missing");
+				}
+				if (settled >= declaredChunks) break;
+				context.waitTicks(10);
+			}
+			if (settled < declaredChunks) {
+				throw new AssertionError("rejoin: the real server settled " + settled + " of the " + declaredChunks
+					+ " chunks this client declared, so the client cannot tell a chunk it kept from one that is being"
+					+ " replaced. CoWorld lines seen: " + capture.summary());
+			}
 			if (reused <= 0) {
 				throw new AssertionError("rejoin: the real server reused none of the " + declaredChunks
-					+ " declared chunks (" + answers + "), so the rejoin sent chunks the client already held");
+					+ " declared chunks it settled, so the rejoin sent chunks the client already held. CoWorld lines"
+					+ " seen: " + capture.summary());
 			}
 			ClientChain.leave(context);
 		}

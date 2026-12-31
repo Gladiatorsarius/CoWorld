@@ -6,6 +6,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
@@ -786,6 +787,22 @@ public final class ClientChain {
 		/** The captured line at {@code index}, or null when the buffer does not hold one. */
 		public String lineAt(int index) {
 			return index < 0 || index >= lines.size() ? null : lines.get(index);
+		}
+
+		/**
+		 * Every captured line at or after {@code from} that contains {@code needle}, in the order they were logged.
+		 *
+		 * <p>A link the real server answers one chunk at a time arrives as one line per chunk, so a wait that reads a
+		 * single line reads the first verdict and reports the rest as never settled.
+		 */
+		public List<String> allContainingFrom(String needle, int from) {
+			List<String> found = new ArrayList<>();
+			for (int index = Math.max(0, from); index < lines.size(); index++) {
+				if (lines.get(index).contains(needle)) {
+					found.add(lines.get(index));
+				}
+			}
+			return found;
 		}
 
 		/** The first captured line at or after {@code from} that contains {@code needle}, or null. */

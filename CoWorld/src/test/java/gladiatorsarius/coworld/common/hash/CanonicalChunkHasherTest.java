@@ -54,17 +54,39 @@ class CanonicalChunkHasherTest {
 		assertArrayEquals(CanonicalChunkHasher.comparison(before), CanonicalChunkHasher.comparison(after));
 	}
 
+	/**
+	 * The chunk's own loaded time is the same kind of field: the real server adds to it every tick the chunk is
+	 * inhabited, so the copy a client kept across a session is behind by exactly the ticks it was away, and every
+	 * declared chunk of a rejoin answered {@code REPLACEMENT} because of it (run 52955600036).
+	 */
+	@Test
+	void comparisonHoldsTheChunksLoadedTimeOutOfTheDigest() {
+		byte[] before = canonical(11L, 7L);
+		byte[] after = canonical(11L, 8L);
+
+		assertFalse(Arrays.equals(CanonicalChunkHasher.hash(before), CanonicalChunkHasher.hash(after)),
+			"the format-1 digest has to follow the chunk's loaded time");
+		assertArrayEquals(CanonicalChunkHasher.comparison(before), CanonicalChunkHasher.comparison(after));
+	}
+
+	/** Both held fields are left out of one digest, not only the last one the walk reaches. */
+	@Test
+	void comparisonHoldsBothTimeFieldsOutTogether() {
+		assertArrayEquals(CanonicalChunkHasher.comparison(canonical(11L, 7L)),
+			CanonicalChunkHasher.comparison(canonical(99L, 8L)));
+	}
+
 	/** Everything else in the canonical still counts: a chunk whose own state changed is not the same chunk. */
 	@Test
 	void comparisonStillFollowsTheChunksOwnState() {
-		assertFalse(Arrays.equals(CanonicalChunkHasher.comparison(canonical(11L, 7L)),
-			CanonicalChunkHasher.comparison(canonical(11L, 8L))));
+		assertFalse(Arrays.equals(CanonicalChunkHasher.comparison(canonical(11L, 7L, "text")),
+			CanonicalChunkHasher.comparison(canonical(11L, 7L, "other"))));
 	}
 
 	/** A canonical with no such member has nothing to leave out, and is hashed as it stands. */
 	@Test
-	void comparisonHashesACanonicalWithoutTheCounterAsItStands() {
-		byte[] canonical = withoutCounter();
+	void comparisonHashesACanonicalWithoutTheCountersAsItStands() {
+		byte[] canonical = withoutCounters();
 
 		assertArrayEquals(CanonicalChunkHasher.hash(canonical), CanonicalChunkHasher.comparison(canonical));
 	}
@@ -91,9 +113,17 @@ class CanonicalChunkHasherTest {
 	}
 
 	private static byte[] canonical(long subTickCount, long inhabitedTime) {
+		return canonical(subTickCount, inhabitedTime, "text");
+	}
+
+	/**
+	 * The held fields sit among members of every other shape inside {@code extra}, because the walk steps over what it
+	 * does not want and a walk that only ever saw longs would prove nothing about a real capture's compound.
+	 */
+	private static byte[] canonical(long subTickCount, long inhabitedTime, String marker) {
 		CanonicalWriter writer = new CanonicalWriter().rootCompound();
 		writer.putByte("aaa", (byte) 1);
-		writer.putString("aab", "text");
+		writer.putString("aab", marker);
 		writer.putIntArray("aac", new int[] {1, 2, 3});
 		writer.beginList("aad");
 		writer.addCompound();
@@ -101,7 +131,14 @@ class CanonicalChunkHasherTest {
 		writer.end();
 		writer.end();
 		writer.beginCompound("extra");
+		writer.beginList("biomes");
+		writer.addString("minecraft:plains");
+		writer.end();
+		writer.putString("chunk_status", "minecraft:full");
 		writer.putLong("inhabited_time", inhabitedTime);
+		writer.beginCompound("light");
+		writer.putInt("sections", 0);
+		writer.end();
 		writer.putLong("sub_tick_count", subTickCount);
 		writer.end();
 		writer.putInt("hash_format", 3);
@@ -109,10 +146,10 @@ class CanonicalChunkHasherTest {
 		return writer.toByteArray();
 	}
 
-	private static byte[] withoutCounter() {
+	private static byte[] withoutCounters() {
 		CanonicalWriter writer = new CanonicalWriter().rootCompound();
 		writer.beginCompound("extra");
-		writer.putLong("inhabited_time", 7L);
+		writer.putString("chunk_status", "minecraft:full");
 		writer.end();
 		writer.putInt("hash_format", 3);
 		writer.end();

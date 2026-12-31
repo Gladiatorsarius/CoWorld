@@ -5,7 +5,9 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 
 /** SHA-256 of a format-1 canonical value, per rejoin.md. */
 public final class CanonicalChunkHasher {
@@ -14,9 +16,12 @@ public final class CanonicalChunkHasher {
 	private static final int TAG_COMPOUND = 10;
 	private static final int TAG_LIST = 9;
 	private static final byte[] ZERO_LONG = new byte[8];
-	/** The compound member holding the level-global counter the comparison digest leaves out, and where it lives. */
+	/** The compound member holding the fields a comparison leaves out, and the two fields it does. */
 	private static final String COUNTER_PARENT = "extra";
 	private static final String COUNTER = "sub_tick_count";
+	private static final String INHABITED_TIME = "inhabited_time";
+	/** The members of {@code extra} a comparison holds at zero, in the order the encoding carries them. */
+	private static final List<String> HELD_AT_ZERO = List.of(INHABITED_TIME, COUNTER);
 
 	private CanonicalChunkHasher() {
 	}
@@ -26,29 +31,44 @@ public final class CanonicalChunkHasher {
 	}
 
 	/**
-	 * The digest a rejoin comparison is made with: the format-1 digest of the same canonical, with the value of
-	 * {@code extra.sub_tick_count} held at zero.
+	 * The digest a rejoin comparison is made with: the format-1 digest of the same canonical, with the values of
+	 * {@code extra.sub_tick_count} and {@code extra.inhabited_time} held at zero.
 	 *
-	 * <p>{@code docs/rejoin.md} compares a cached copy against the server's completed-tick snapshot. That counter is
-	 * the level's own sub-tick counter, not content of the chunk: it advances with every capture's level and is
-	 * carried only so an install can restore the level's counter. Two captures of one unchanged chunk therefore never
-	 * share a format-1 digest, and every declared chunk answered {@code REPLACEMENT} (run 52950796741). Both sides
-	 * compare over this digest instead, and the canonical value itself keeps the real counter: installs, sub-tick
-	 * restoration and {@link ChunkSnapshotCapture#HASH_FORMAT} are untouched.
+	 * <p>{@code docs/rejoin.md} compares a cached copy against the server's completed-tick snapshot. Both of those
+	 * fields advance with time rather than with the chunk, and both are counted by the format-1 digest, so two captures
+	 * of one unchanged chunk never share that digest:
+	 *
+	 * <ul>
+	 * <li>{@code sub_tick_count} is the level's own sub-tick counter, not content of the chunk: it advances with every
+	 * capture's level and is carried only so an install can restore the level's counter (run 52950796741).</li>
+	 * <li>{@code inhabited_time} is the chunk's own loaded time near a player: the real server adds to it on every tick
+	 * the chunk is inhabited, so the copy a client kept is behind by exactly the ticks it was away. A rejoin's
+	 * declared chunks are the ones in the player's active area, which is where a player stands, so with that field
+	 * counted no declaration could ever be confirmed (run 52955600036: all 22 declared chunks answered
+	 * {@code REPLACEMENT}).</li>
+	 * </ul>
+	 *
+	 * <p>Both sides compare over this digest instead, and the canonical value itself keeps the real values: installs,
+	 * sub-tick restoration and {@link ChunkSnapshotCapture#HASH_FORMAT} are untouched, so a reused chunk's copy is
+	 * still replaced with the server's own values the moment it is installed.
 	 *
 	 * <p>A canonical with no such member is hashed as it stands, which is the same answer for both sides of a
-	 * comparison that never had a counter to leave out.
+	 * comparison that never had one to leave out.
 	 */
 	public static byte[] comparison(byte[] canonical) {
-		int[] counter = counterValue(canonical);
+		List<int[]> held = heldSpans(canonical);
 		MessageDigest digest = digest();
-		if (counter == null) {
+		if (held.isEmpty()) {
 			digest.update(canonical);
 			return digest.digest();
 		}
-		digest.update(canonical, 0, counter[0]);
-		digest.update(ZERO_LONG);
-		digest.update(canonical, counter[1], canonical.length - counter[1]);
+		int from = 0;
+		for (int[] span : held) {
+			digest.update(canonical, from, span[0] - from);
+			digest.update(ZERO_LONG);
+			from = span[1];
+		}
+		digest.update(canonical, from, canonical.length - from);
 		return digest.digest();
 	}
 
@@ -60,16 +80,16 @@ public final class CanonicalChunkHasher {
 	}
 
 	/**
-	 * Where the {@code extra.sub_tick_count} value's eight bytes sit, as {@code {start, end}}, or null when the
-	 * canonical holds no such member.
+	 * Where the values a comparison holds at zero sit, as {@code {start, end}} spans in encoding order, or an empty
+	 * list when the canonical holds none.
 	 *
-	 * <p>It walks the encoding instead of decoding it: the walk allocates nothing beyond the buffer view, and it
-	 * reads only the members on the way to the one field, so it costs a fraction of the hash it feeds. A canonical
-	 * that does not walk cleanly answers null, which hashes it as it stands - a comparison that cannot leave the
-	 * counter out then differs and the server sends the chunk, which is the safe direction.
+	 * <p>It walks the encoding instead of decoding it: the walk allocates nothing beyond the buffer view and one span
+	 * per held field, and it reads only the members on the way to {@code extra}, so it costs a fraction of the hash it
+	 * feeds. A canonical that does not walk cleanly answers no spans, which hashes it as it stands - a comparison that
+	 * cannot leave those fields out then differs and the server sends the chunk, which is the safe direction.
 	 */
-	private static int[] counterValue(byte[] canonical) {
-		if (canonical.length < 5 || canonical[0] != TAG_COMPOUND) return null;
+	private static List<int[]> heldSpans(byte[] canonical) {
+		if (canonical.length < 5 || canonical[0] != TAG_COMPOUND) return List.of();
 		var buffer = ByteBuffer.wrap(canonical);
 		buffer.position(1);
 		try {
@@ -78,30 +98,37 @@ public final class CanonicalChunkHasher {
 				int keyStart = skipKey(buffer);
 				int tag = buffer.get() & 0xFF;
 				if (tag == TAG_COMPOUND && isKey(canonical, keyStart, COUNTER_PARENT)) {
-					return counterIn(canonical, buffer);
+					return spansIn(canonical, buffer);
 				}
 				skipValue(buffer, tag);
 			}
 		} catch (BufferUnderflowException | IllegalArgumentException malformed) {
-			return null;
+			return List.of();
 		}
-		return null;
+		return List.of();
 	}
 
-	/** The counter inside the compound whose member count is next in the buffer. */
-	private static int[] counterIn(byte[] canonical, ByteBuffer buffer) {
+	/** The spans of the held members inside the compound whose member count is next in the buffer. */
+	private static List<int[]> spansIn(byte[] canonical, ByteBuffer buffer) {
 		int members = buffer.getInt();
+		List<int[]> spans = new ArrayList<>(HELD_AT_ZERO.size());
 		for (int member = 0; member < members; member++) {
 			int keyStart = skipKey(buffer);
 			int tag = buffer.get() & 0xFF;
-			if (tag == TAG_LONG && isKey(canonical, keyStart, COUNTER)) {
-				int start = buffer.position();
-				buffer.position(start + Long.BYTES);
-				return new int[] {start, start + Long.BYTES};
+			if (tag != TAG_LONG) {
+				skipValue(buffer, tag);
+				continue;
 			}
-			skipValue(buffer, tag);
+			int start = buffer.position();
+			buffer.position(start + Long.BYTES);
+			for (String name : HELD_AT_ZERO) {
+				if (isKey(canonical, keyStart, name)) {
+					spans.add(new int[] {start, start + Long.BYTES});
+					break;
+				}
+			}
 		}
-		return null;
+		return spans;
 	}
 
 	/** Reads one member's key length and key, leaving the buffer on that member's tag. Returns where the key started. */
