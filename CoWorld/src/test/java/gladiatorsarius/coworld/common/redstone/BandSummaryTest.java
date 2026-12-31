@@ -2,6 +2,10 @@ package gladiatorsarius.coworld.common.redstone;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -318,5 +322,286 @@ class BandSummaryTest {
         proposals.add(new BandSummary.Proposal(-18, -48, -24, -17, -48, -24, List.of(), List.of()));
         assertThrows(IllegalArgumentException.class,
                 () -> plain(3, 7, MIN_Y, MAX_Y, -2, List.of("minecraft:air"), proposals));
+    }
+
+    /** The tail of a payload that carries no facts, shapes, proposed cells or proposals. */
+    private interface Tail {
+        void write(DataOutputStream out) throws IOException;
+    }
+
+    /**
+     * A minimal summary in the wire format: the fixed header, a one-token palette, all-zero indices, and whatever
+     * the caller writes after them. Each reader test writes one field wrong, so the refusal names that field.
+     */
+    private static byte[] payload(int indexWidth, Tail tail) {
+        var bytes = new ByteArrayOutputStream();
+        try (var out = new DataOutputStream(bytes)) {
+            out.writeByte(BandSummary.FORMAT_VERSION);
+            out.writeUTF("test:world");
+            out.writeInt(-2);
+            out.writeInt(-2);
+            out.writeInt(-1);
+            out.writeInt(-2);
+            out.writeInt(-2);
+            out.writeInt(-2);
+            out.writeLong(3L);
+            out.writeLong(7L);
+            out.writeUTF("26.3");
+            out.writeUTF("4f9c");
+            out.writeInt(1);
+            out.writeInt(MIN_Y);
+            out.writeInt(MAX_Y);
+            out.writeBoolean(true);
+            out.writeInt(1);
+            out.writeUTF("minecraft:air");
+            out.writeByte(indexWidth);
+            out.write(new byte[BandSummary.cells(MIN_Y, MAX_Y) * indexWidth / 8]);
+            tail.write(out);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static byte[] payload(Tail tail) {
+        return payload(1, tail);
+    }
+
+    private static void noEntries(DataOutputStream out) throws IOException {
+        out.writeInt(0);
+        out.writeInt(0);
+        out.writeInt(0);
+        out.writeInt(0);
+    }
+
+    private static void proposal(DataOutputStream out, int baseX, int baseY, int baseZ, int headX, int headY,
+                                 int headZ) throws IOException {
+        out.writeInt(baseX);
+        out.writeInt(baseY);
+        out.writeInt(baseZ);
+        out.writeInt(headX);
+        out.writeInt(headY);
+        out.writeInt(headZ);
+        out.writeInt(0);
+        out.writeInt(0);
+    }
+
+    /** Every count the reader bounds is refused one past its bound, not at it. */
+    @Test
+    void refusesAFactCountOverItsBound() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(BandSummary.MAX_FACTS + 1);
+        })));
+    }
+
+    @Test
+    void refusesAShapeCountOverItsBound() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(0);
+            out.writeInt(BandSummary.MAX_SHAPES + 1);
+        })));
+    }
+
+    @Test
+    void refusesAProposedCountOverItsBound() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(0);
+            out.writeInt(0);
+            out.writeInt(BandSummary.MAX_PROPOSED_CELLS + 1);
+        })));
+    }
+
+    /** The proposal count is read from the wire and bounded there before the summary's own bound is asked. */
+    @Test
+    void acceptsEveryProposalTheWireMayCarry() {
+        var decoded = BandSummary.fromBytes(payload(out -> {
+            out.writeInt(0);
+            out.writeInt(0);
+            out.writeInt(0);
+            out.writeInt(BandSummary.MAX_PROPOSALS);
+            for (int i = 0; i < BandSummary.MAX_PROPOSALS; i++) {
+                proposal(out, -18, -48, -24, -17, -48, -24);
+            }
+        }));
+
+        assertEquals(BandSummary.MAX_PROPOSALS, decoded.proposals().size());
+    }
+
+    @Test
+    void refusesAProposalCountOverItsBound() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(0);
+            out.writeInt(0);
+            out.writeInt(0);
+            out.writeInt(BandSummary.MAX_PROPOSALS + 1);
+        })));
+    }
+
+    @Test
+    void refusesAWireProposalCellOutsideTheBuildHeight() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(0);
+            out.writeInt(0);
+            out.writeInt(0);
+            out.writeInt(1);
+            proposal(out, -18, MAX_Y, -24, -17, MAX_Y, -24);
+        })));
+    }
+
+    @Test
+    void refusesAProposalRowThatIsNotOneStep() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(0);
+            out.writeInt(0);
+            out.writeInt(0);
+            out.writeInt(1);
+            proposal(out, -18, -48, -24, -16, -48, -24);
+        })));
+    }
+
+    /** A fact's three fields are ordinals on the wire; one past the last value of each is not a fact. */
+    @Test
+    void refusesAFactWhoseQueryIsUnknown() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(1);
+            out.writeByte(BandSummary.Query.values().length);
+            out.writeByte(-1);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(BandSummary.AnswerKind.FLAG.ordinal());
+            out.writeInt(0);
+        })));
+    }
+
+    @Test
+    void refusesAFactWhoseFaceIsOutsideTheDirections() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(1);
+            out.writeByte(BandSummary.Query.SIGNAL.ordinal());
+            out.writeByte(BandSummary.Face.values().length);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(BandSummary.AnswerKind.FLAG.ordinal());
+            out.writeInt(0);
+        })));
+    }
+
+    @Test
+    void refusesAShapePositionOutsideTheBuildHeight() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(0);
+            out.writeInt(1);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(MAX_Y - MIN_Y);
+            out.writeUTF("minecraft:chest");
+            out.writeUTF("single");
+        })));
+    }
+
+    @Test
+    void refusesAShapeTypeOverItsCharBound() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(0);
+            out.writeInt(1);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeUTF("t".repeat(129));
+            out.writeUTF("single");
+        })));
+    }
+
+    @Test
+    void refusesAnIndexWidthThatDoesNotMatchItsPalette() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(2, BandSummaryTest::noEntries)));
+    }
+
+    /** A band's cell count is two columns of sixteen at every height, which is what the index count is checked against. */
+    @Test
+    void countsTheCellsOfABandOfAnyHeight() {
+        assertEquals(32, BandSummary.cells(MIN_Y, MIN_Y + 1));
+        assertEquals(32 * 3, BandSummary.cells(MIN_Y, MIN_Y + 3));
+        assertEquals(32 * 4096, BandSummary.cells(0, 4096));
+    }
+
+    /** One token needs one bit, and the width grows at the first palette size that no longer fits. */
+    @Test
+    void namesThePaletteWidthInTheFewestBitsThatFit() {
+        assertEquals(1, BandSummary.bits(1));
+        assertEquals(1, BandSummary.bits(2));
+        assertEquals(2, BandSummary.bits(3));
+        assertEquals(2, BandSummary.bits(4));
+        assertEquals(3, BandSummary.bits(5));
+        assertEquals(12, BandSummary.bits(BandSummary.MAX_PALETTE_TOKENS));
+    }
+
+    @Test
+    void refusesABoundaryOfOneChunkWithItself() {
+        assertThrows(IllegalArgumentException.class, () -> new BandSummary("test:world", -2, -2, -2, -2, -2, -2,
+                3, 7, "26.3", "4f9c", 1, MIN_Y, MAX_Y, true, List.of("minecraft:air"), empty(), List.of(),
+                List.of(), List.of()));
+    }
+
+    /** Each chunk of a boundary carries only the two columns that face the other one. */
+    @Test
+    void keepsFactsToTheColumnsThatFaceTheBoundary() {
+        assertEquals(1, summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y, -2,
+                List.of("minecraft:air"), List.of(factAt(-18, -17)), List.of(), List.of(), List.of()).facts().size());
+        assertEquals(1, summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y, -1,
+                List.of("minecraft:air"), List.of(factAt(-15, -16)), List.of(), List.of(), List.of()).facts().size());
+
+        assertThrows(IllegalArgumentException.class, () -> summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y,
+                -2, List.of("minecraft:air"), List.of(factAt(-19, -17)), List.of(), List.of(), List.of()));
+        assertThrows(IllegalArgumentException.class, () -> summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y,
+                -1, List.of("minecraft:air"), List.of(factAt(-14, -16)), List.of(), List.of(), List.of()));
+    }
+
+    private static BandSummary.Fact factAt(int stateX, int queryX) {
+        return new BandSummary.Fact(BandSummary.Query.SIGNAL, BandSummary.Face.EAST,
+                stateX, -48, -24, queryX, -48, -24, BandSummary.AnswerKind.FLAG, 0);
+    }
+
+    @Test
+    void handsOutItsIndicesWithoutHandingOverItsOwn() {
+        var indices = empty();
+        indices[0] = 0;
+        var band = band(List.of("minecraft:air"), indices);
+
+        var handedOut = band.indices();
+        assertArrayEquals(indices, handedOut);
+        handedOut[0] = 5;
+        assertEquals(0, band.indices()[0]);
+    }
+
+    @Test
+    void roundTripsAFactThatAsksNoDirection() {
+        var facts = List.of(new BandSummary.Fact(BandSummary.Query.CONDUCTOR, null,
+                -18, -48, -24, -18, -48, -24, BandSummary.AnswerKind.FLAG, 1));
+        var summary = new BandSummary("test:world", -2, -2, -1, -2, -2, -2, 3, 7, "26.3", "4f9c", 1,
+                MIN_Y, MAX_Y, true, List.of("minecraft:air"), empty(), facts, List.of(), List.of());
+
+        assertEquals(facts, BandSummary.fromBytes(summary.toBytes()).facts());
+    }
+
+    /** A proposed cell carries the shape it will have and the answers for it, not only its state token. */
+    @Test
+    void roundTripsAProposedCellWithAShapeAndAnswers() {
+        var answers = List.of(new BandSummary.Fact(BandSummary.Query.SUPPORT, BandSummary.Face.DOWN,
+                -17, -49, -24, -17, -48, -24, BandSummary.AnswerKind.LEVEL, 15));
+        var proposed = List.of(new BandSummary.Proposed(-17, -48, -24, "minecraft:redstone_wire[power=3]",
+                new BandSummary.Shape(-17, -48, -24, "minecraft:chest", "single"), answers));
+        var summary = new BandSummary("test:world", -2, -2, -1, -2, -2, -2, 3, 7, "26.3", "4f9c", 1,
+                MIN_Y, MAX_Y, true, List.of("minecraft:air"), empty(), List.of(), List.of(), proposed);
+
+        assertEquals(proposed, BandSummary.fromBytes(summary.toBytes()).proposed());
     }
 }
