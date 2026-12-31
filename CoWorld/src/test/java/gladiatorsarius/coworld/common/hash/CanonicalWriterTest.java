@@ -249,7 +249,6 @@ class CanonicalWriterTest {
 	}
 
 	/**
-
 	 * A list's elements count in the frame's member tally without passing through the member bookkeeping, so a list
 	 * that already holds more elements than the tally was sized for still has to take a compound after them.
 	 */
@@ -266,6 +265,7 @@ class CanonicalWriterTest {
 		assertTrue(writer.toByteArray().length > 0);
 	}
 
+	/**
 	 * Every member and element call returns the writer itself, so a capture can write a whole compound as one chain.
 	 * A call that handed back null would break the chain at that member and nowhere else.
 	 */

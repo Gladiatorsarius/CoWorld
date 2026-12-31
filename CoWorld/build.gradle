@@ -301,15 +301,15 @@ pitest {
 		'captureHeightmaps', 'captureNextAtTickTail', 'captureOverlay', 'capturePublishedLayers', 'captureSelectors',
 		'captureWithoutPublishedLight', 'create', 'currentHeightmaps', 'currentSubTickCount',
 		'differingFieldsAsInstalled', 'discardQueued', 'dispatch', 'expectedAsInstalled', 'forgetColumn',
-		'hasMenuViewer', 'hasRegisteredBlockContainer', 'initialOrder', 'installAtPausedTickTail', 'inventory',
+		'hasRegisteredBlockContainer', 'initialOrder', 'installAtPausedTickTail',
 		'nativeState', 'onTail', 'prepareSelectors', 'prepareTimer', 'propertyValue', 'publication',
 		'removeDeepestFirst', 'replaceAtPausedTickTail', 'requeueLight', 'requireEntityBoundary', 'requireInstalled',
 		'requireInstalledRows', 'requireNoPending', 'requireRegistered', 'requireScheduledTickBoundary',
 		'resolveEntityReference', 'resolveMobTarget', 'resolveTarget', 'restoreBlockTicks',
 		'restoreFlagAtPausedTickTail', 'restoreFluidTicks', 'restoreLight', 'restoreOverlay', 'restoreSubTickCount',
 		'sameHeightmapObjects', 'save', 'setSubTickCount', 'startAtTickTail', 'stateName', 'verifyAtPausedTickTail',
-		'captureLive', 'stageArmorStand', 'stageTerrain', 'withProperty', 'withinLimit', 'writePublishedLayers',
-		'writeSlots']
+		'captureLive', 'stageTerrain', 'withProperty', 'withinLimit', 'writePublishedLayers',
+		]
 	// Every entry point of these captures takes a live level, chunk, entity, brain or path, so no unit test can
 	// reach them; the mutation gate covers the unit-testable common code.
 	excludedClasses = ['gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore',
