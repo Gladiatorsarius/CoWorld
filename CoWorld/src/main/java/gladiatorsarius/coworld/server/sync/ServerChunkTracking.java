@@ -89,7 +89,9 @@ public final class ServerChunkTracking {
 
 	/** Whether a snapshot of this chunk is in flight, which is what owns its anchor. */
 	public boolean tracks(ChunkHashComparer.ChunkKey chunk) {
-		return sessions.containsKey(Objects.requireNonNull(chunk, "chunk"));
+		Objects.requireNonNull(chunk, "chunk");
+		Long2ObjectOpenHashMap<Tracked> positions = byDimension.get(chunk.dimension());
+		return positions != null && positions.containsKey(pack(chunk.position().x(), chunk.position().z()));
 	}
 
 	/**
