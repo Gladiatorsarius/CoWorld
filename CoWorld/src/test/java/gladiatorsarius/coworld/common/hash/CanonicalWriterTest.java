@@ -334,4 +334,44 @@ class CanonicalWriterTest {
 		assertThrows(IllegalStateException.class,
 			() -> new CanonicalWriter().rootCompound().beginList("a").putInt("b", 1));
 	}
+
+	/** An entry is at least one byte and never more bytes than the array holds. */
+	@Test
+	void refusesAnEntryLengthOutsideItsBytes() {
+		var shortest = new CanonicalWriter().rootCompound().beginList("l");
+		shortest.addEntry(new byte[]{7}, 1);
+		shortest.end().end();
+		assertTrue(shortest.toByteArray().length > 0);
+
+		var writer = new CanonicalWriter().rootCompound().beginList("l");
+		assertThrows(IllegalArgumentException.class, () -> writer.addEntry(new byte[]{1}, 0));
+		assertThrows(IllegalArgumentException.class, () -> writer.addEntry(new byte[]{1}, 2));
+	}
+
+	/** Every value call is a member or an element of something, so outside its parent it has nowhere to go. */
+	@Test
+	void refusesEveryValueCallOutsideItsParent() {
+		var calls = new java.util.LinkedHashMap<String, java.util.function.Consumer<CanonicalWriter>>();
+		calls.put("beginCompound", writer -> writer.beginCompound("a"));
+		calls.put("beginList", writer -> writer.beginList("a"));
+		calls.put("putShort", writer -> writer.putShort("a", (short) 1));
+		calls.put("putLong", writer -> writer.putLong("a", 1L));
+		calls.put("putFloat", writer -> writer.putFloat("a", 1f));
+		calls.put("putDouble", writer -> writer.putDouble("a", 1d));
+		calls.put("putString", writer -> writer.putString("a", "b"));
+		calls.put("putByteArray", writer -> writer.putByteArray("a", new byte[]{1}));
+		calls.put("putIntArray", writer -> writer.putIntArray("a", new int[]{1}));
+		calls.put("putLongArray", writer -> writer.putLongArray("a", new long[]{1L}));
+		calls.put("addShort", writer -> writer.addShort((short) 1));
+		calls.put("addLong", writer -> writer.addLong(1L));
+		calls.put("addFloat", writer -> writer.addFloat(1f));
+		calls.put("addDouble", writer -> writer.addDouble(1d));
+		calls.put("addString", writer -> writer.addString("a"));
+		calls.put("addByteArray", writer -> writer.addByteArray(new byte[]{1}));
+		calls.put("addIntArray", writer -> writer.addIntArray(new int[]{1}));
+		calls.put("addLongArray", writer -> writer.addLongArray(new long[]{1L}));
+
+		calls.forEach((name, call) ->
+			assertThrows(IllegalStateException.class, () -> call.accept(new CanonicalWriter()), name));
+	}
 }
