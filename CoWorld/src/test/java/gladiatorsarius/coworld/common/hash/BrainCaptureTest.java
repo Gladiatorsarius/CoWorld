@@ -6,6 +6,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.util.RandomSource;
@@ -765,6 +766,25 @@ class BrainCaptureTest {
 		destination.addActivity(Activity.CORE, ImmutableList.of(Pair.of(0, gate)), Set.of(), Set.of());
 
 		assertThrows(IllegalStateException.class, () -> BrainCapture.prepare(destination, snapshot, id -> null));
+	}
+
+	@Test
+	void anOrderIndexPastTheChildrenIsRefused() {
+		// The saved order names which child each position holds. An index equal to the child count is not a
+		// position in the list, and the refusal has to be the capture's own rather than an array index escaping it.
+		var idle = new DoNothing(1, 1);
+		var active = new DoNothing(1, 1);
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(idle, 1), Pair.of(active, 1)));
+		var restoredIdle = new DoNothing(1, 1);
+		var restoredActive = new DoNothing(1, 1);
+		var destination = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(restoredIdle, 1), Pair.of(restoredActive, 1)));
+		CompoundTag snapshot = CompositeBehaviorCapture.capture(gate, List.of(idle, active));
+		snapshot.put("order", new IntArrayTag(new int[]{0, 2}));
+
+		assertThrows(IllegalStateException.class,
+			() -> CompositeBehaviorCapture.prepare(destination, List.of(restoredIdle, restoredActive), snapshot));
 	}
 
 	@Test
