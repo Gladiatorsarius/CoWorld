@@ -190,6 +190,20 @@ class CanonicalBlocksMemberTest {
 	}
 
 	@Test
+	void aNestingExactlyAtTheWalkDepthIsStillWalked() {
+		// The bound is the depth the walk accepts, not one past it. Each level is a compound holding a list
+		// holding the level below, and the innermost int is stepped over at exactly the depth the decoder allows.
+		byte[] nested = value(TAG_LIST, concat(intBytes(1), value(TAG_INT, intBytes(7))));
+		for (int level = 0; level < 63; level++) {
+			byte[] compound = value(TAG_COMPOUND,
+				concat(intBytes(1), concat(concat(intBytes(1), "k".getBytes(StandardCharsets.UTF_8)), nested)));
+			nested = value(TAG_LIST, concat(intBytes(1), compound));
+		}
+
+		assertTrue(CanonicalBlocksMember.identical(root(nested), root(nested)));
+	}
+
+	@Test
 	void aCompoundNestedDeeperThanTheWalkAllowsIsDeclined() {
 		// The existing nesting test stacks lists, one frame per level. A compound inside a list descends two frames
 		// per level, so it reaches the bound at half the nesting and has to be declined there too.
