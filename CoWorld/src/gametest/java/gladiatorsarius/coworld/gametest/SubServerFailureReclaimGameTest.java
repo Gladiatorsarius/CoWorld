@@ -8,7 +8,6 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.GameType;
 
 import java.util.Map;
 import java.util.Set;
@@ -42,7 +41,7 @@ public final class SubServerFailureReclaimGameTest {
 		helper.assertTrue(spine != null && bindings != null,
 			"the server started without an ownership spine, so there is no session to reclaim from");
 
-		var player = helper.makeMockPlayer(GameType.SURVIVAL);
+		var player = helper.makeMockServerPlayerInLevel();
 		var ledger = spine.ledger();
 		var owner = new OwnershipLedger.SubServer(SESSION);
 		long tick = helper.getLevel().getServer().getTickCount();
@@ -84,7 +83,7 @@ public final class SubServerFailureReclaimGameTest {
 
 	@GameTest
 	public void aReportFromAConnectionWithNoSessionReclaimsNothing(GameTestHelper helper) {
-		var player = helper.makeMockPlayer(GameType.SURVIVAL);
+		var player = helper.makeMockServerPlayerInLevel();
 
 		// A connection that never had a session accepted owns nothing, so there is nothing to take back and no reason
 		// to touch the ledger: the report is dropped rather than attributed to somebody else's session.
