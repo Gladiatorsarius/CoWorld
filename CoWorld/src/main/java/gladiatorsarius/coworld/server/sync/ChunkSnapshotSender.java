@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.minecraft.resources.Identifier;
@@ -62,9 +63,19 @@ public final class ChunkSnapshotSender {
 		 * the answer because a caller that reports it rather than acting on it has nothing else to say: a reader that
 		 * only sees an empty result can tell a chunk that is not loaded from light the engine still holds.
 		 */
-		record Captured(byte[] canonical, boolean spent, String reason) {
+		record Captured(byte[] canonical, boolean spent, String reason, List<UUID> identities) {
 			public static Captured of(byte[] canonical) {
-				return new Captured(Objects.requireNonNull(canonical, "canonical"), true, null);
+				return of(canonical, List.of());
+			}
+
+			/**
+			 * A capture that also names the entity identities the unit carries. The sender compares them across the
+			 * units it sends to one session, because a mob that crosses a chunk border between two unit captures is in
+			 * both snapshots and the destination can only refuse the second one as an identity in use.
+			 */
+			public static Captured of(byte[] canonical, List<UUID> identities) {
+				return new Captured(Objects.requireNonNull(canonical, "canonical"), true, null,
+					List.copyOf(Objects.requireNonNull(identities, "identities")));
 			}
 
 			/** A decline: {@code spent} when the chunk had already been read and the read was refused. */
@@ -74,7 +85,7 @@ public final class ChunkSnapshotSender {
 
 			/** A decline that names its cause, for a caller that has to say more than "no value". */
 			public static Captured declined(boolean spent, String reason) {
-				return new Captured(null, spent, reason);
+				return new Captured(null, spent, reason, List.of());
 			}
 
 			public Optional<byte[]> bytes() {
@@ -136,6 +147,9 @@ public final class ChunkSnapshotSender {
 	 */
 	private static final int MAX_REMEMBERED_DIGESTS = 8192;
 	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, byte[]>> streamed = new HashMap<>();
+
+	/** The entity identities each session's units have carried, so two units of one session can be compared. */
+	private final CrossUnitIdentities carriedIdentities = new CrossUnitIdentities();
 	/**
 	 * When each offered chunk was last sent to a session. A unit is prepended every tick while it is being prepared, so
 	 * without this it would be sent again and again, and a destination whose intake is busy would spend its room on
@@ -272,6 +286,13 @@ public final class ChunkSnapshotSender {
 			// taken for this chunk, and a confirmed one is not sent.
 			if (hashes.reuse(sessionId, key, canonical)) return Optional.empty();
 			remember(sessionId, key, canonical);
+			carriedIdentities.report(sessionId, key, boundary.get(), attempt.identities())
+				.ifPresent(shared -> CoWorldLog.info("[sync] unit carries an identity another unit carries session={}"
+					+ " uuid={} chunk={},{} tick={} version={} other={},{} other_tick={} other_version={}",
+					sessionId, shared.identity(), shared.key().position().x(), shared.key().position().z(),
+					boundary.get().completedTick(), boundary.get().version(),
+					shared.other().key().position().x(), shared.other().key().position().z(),
+					shared.other().tick(), shared.other().version()));
 			return Optional.of(new SnapshotPackets.Snapshot(sessionId, key.dimension(), key.position().x(),
 				key.position().z(), boundary.get().completedTick(), boundary.get().version(),
 				boundary.get().generation(), canonical));
@@ -325,6 +346,7 @@ public final class ChunkSnapshotSender {
 		delivered.remove(sessionId);
 		planned.remove(Objects.requireNonNull(sessionId, "session"));
 		streamed.remove(Objects.requireNonNull(sessionId, "session"));
+		carriedIdentities.forget(sessionId);
 		budget.release(sessionId);
 	}
 

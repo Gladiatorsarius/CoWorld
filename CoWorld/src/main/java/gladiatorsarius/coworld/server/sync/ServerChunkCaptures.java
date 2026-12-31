@@ -93,11 +93,12 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 		}
 		randoms.adopt(chunk);
 		try {
-			var captured = ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(),
-				withoutEntities(entities.entities(level, chunk.position()), carriedMembers),
+			var carrying = withoutEntities(entities.entities(level, chunk.position()), carriedMembers);
+			var captured = ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(), carrying,
 				randoms.partitions(chunk.dimension()));
 			warnedColumns.remove(chunk.dimension() + "@" + chunk.position());
-			return ChunkSnapshotSender.Captures.Captured.of(captured);
+			return ChunkSnapshotSender.Captures.Captured.of(captured,
+				carrying.stream().map(Entity::getUUID).toList());
 		} catch (NeighborUpdateBoundary.Pending pending) {
 			// The queue is level-global and the guard runs before the first section is written, so nothing of this
 			// attempt was spent and the sender may give the tick's capture back. Declining one unit is the doc's
