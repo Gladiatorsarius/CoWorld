@@ -1006,4 +1006,15 @@ class BrainCaptureTest {
 			super(List.of(MemoryModuleType.ATTACK_COOLING_DOWN, MemoryModuleType.CANT_REACH_WALK_TARGET_SINCE, MemoryModuleType.PATH, MemoryModuleType.LOOK_TARGET, MemoryModuleType.WALK_TARGET, MemoryModuleType.NEAREST_LIVING_ENTITIES, MemoryModuleType.BREED_TARGET, MemoryModuleType.VISIBLE_ADULT_PIGLIN_COUNT, MemoryModuleType.VISIBLE_ADULT_HOGLIN_COUNT, MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM, MemoryModuleType.NEARBY_ADULT_PIGLINS, MemoryModuleType.NEAREST_VISIBLE_ADULT_PIGLINS, MemoryModuleType.NEAREST_REPELLENT, MemoryModuleType.SECONDARY_JOB_SITE), List.of(sensor), List.of(), memories, RandomSource.create(0));
 		}
 	}
+
+	/** A brain that holds no entity memory carries no entity_memories member at all. */
+	@Test
+	void aBrainWithNoEntityMemoryCarriesNoEntityMemoriesMember() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+
+		CompoundTag overlay = BrainCapture.capture(source);
+
+		assertTrue(overlay.get("entity_memories") == null,
+			"an empty memory set is not a member, so a decode never sees a member it cannot fill");
+	}
 }
