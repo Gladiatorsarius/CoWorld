@@ -260,6 +260,7 @@ server/
 │   ├── EntityGroupStateProducer.java   # reads one group's complete state for a payload
 │   ├── EntityGroupTransfers.java       # which group is on its way where, at which attempt
 │   ├── EntityTransferCoordinator.java  # one dimension's group reconcile at a completed tick
+│   ├── GroupedBoundary.java            # the identities a boundary's group payloads named, for a captured unit that still carries one
 │   ├── ServerEntityGroupDelivery.java  # routes a group payload to the destination session's connection
 │   ├── ServerEntityGroupSlots.java     # the entity slots an install reads and writes
 │   ├── ServerEntityRoster.java         # one dimension's entities at a completed boundary

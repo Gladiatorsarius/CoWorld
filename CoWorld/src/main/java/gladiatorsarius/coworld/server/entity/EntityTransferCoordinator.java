@@ -315,6 +315,10 @@ public final class EntityTransferCoordinator {
 				refused(dimension, completedTick, lead, candidate, "too large");
 				continue;
 			}
+			// This boundary now names these identities. A unit captured at the same boundary cannot know about a
+			// payload built after it, so recording them here is what lets that unit say so.
+			GroupedBoundary.record(dimension, completedTick,
+				payload.members().stream().map(GroupPackets.Member::uuid).toList());
 			// The child frames this group into one link frame, so a group that cannot fit one can never be installed:
 			// refuse it here, before anything is held, rather than let the destination time out on it.
 			if (payload.encodedSize() > GroupPackets.GROUP_PAYLOAD_LIMIT) {

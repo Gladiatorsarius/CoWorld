@@ -120,6 +120,7 @@ import gladiatorsarius.coworld.server.disconnect.ReclaimRetries;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
 import gladiatorsarius.coworld.server.entity.EntityTickHold;
 import gladiatorsarius.coworld.server.entity.EntityTransferCoordinator;
+import gladiatorsarius.coworld.server.entity.GroupedBoundary;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupDelivery;
 import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
@@ -664,6 +665,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (entityTransfers != null) entityTransfers.clear();
 			entityTransfers = null;
 			EntityTickHold.clear();
+			GroupedBoundary.clear();
 			entityInstalls = null;
 			claimRounds = null;
 			claimEligibility = null;
