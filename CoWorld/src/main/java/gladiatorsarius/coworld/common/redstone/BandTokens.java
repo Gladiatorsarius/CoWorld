@@ -84,7 +84,7 @@ public final class BandTokens implements Function<BlockState, String> {
 		Collection<Property<?>> properties = state.getBlock().getStateDefinition().getProperties();
 		String id = key.identifier().toString();
 		if (properties.isEmpty()) return id;
-		var text = new StringBuilder(id.length() + 2 + properties.size() * 16).append(id).append('[');
+		var text = tokenText(id, properties.size()).append('[');
 		boolean first = true;
 		for (Property<?> property : properties) {
 			if (!first) text.append(',');
@@ -93,6 +93,11 @@ public final class BandTokens implements Function<BlockState, String> {
 			appendValue(text, property, state);
 		}
 		return text.append(']').toString();
+	}
+
+	/** The builder a token is written into, sized once for its id and one name-and-value per property. */
+	private static StringBuilder tokenText(String id, int propertyCount) {
+		return new StringBuilder(id.length() + 2 + propertyCount * 16).append(id);
 	}
 
 	private static <T extends Comparable<T>> void appendValue(StringBuilder text, Property<T> property,
