@@ -250,8 +250,14 @@ public final class ResidentChunkSourceTrack {
 	 * behavior whose child the adapter has no mapping for, or another part of the adapter meets state it cannot
 	 * describe. It is a refusal of this chunk's row, not a fault of the tick: the sync path meets the same throw and
 	 * contains it as a warning, so a caller contains this one the same way instead of ending its tick, which on a child
-	 * takes every link after it down with it. It is its own type so a wrong-thread or broken-precondition
-	 * {@link IllegalStateException} still ends the tick loudly.
+	 * takes every link after it down with it.
+	 *
+	 * <p>Every throw the read itself makes arrives here, and that is deliberate rather than precise. The capture's own
+	 * guards - a completed tick the level is not at, a chunk the level no longer holds, an adapter that is not loaded, a
+	 * neighbour update still queued - are not told apart from an unmapped state, because failing visibly on a child
+	 * means dying, and one chunk's row is worth less than the session. A wrong call site therefore reads as a warning
+	 * and a refused row rather than as a crash. What stays loud is outside the read: the track's thread and
+	 * precondition checks before it, and a reentrant or wrong-thread call on the driver.
 	 */
 	public static final class CaptureUnavailable extends RuntimeException {
 		public CaptureUnavailable(String message, Throwable cause) {

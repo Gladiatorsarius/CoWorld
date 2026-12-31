@@ -150,8 +150,10 @@ public final class SubServerCycleDriver {
 		} catch (ResidentChunkSourceTrack.CaptureUnavailable unreadable) {
 			// A chunk whose own state cannot be read is refused here the way the sync path refuses the same throw with a
 			// warning, instead of being thrown through the child's tick loop, which ends the child and every link after
-			// it with "no child link". Nothing is tracked, so the unit advertises no frontier and the real server
-			// reclaims it on the documented timeout.
+			// it with "no child link". The cost is the session, not the unit: nothing is tracked, so no cycle of this
+			// session can name the frontier the real server installed, and CompletedCycles refuses every later cycle of
+			// it as another scope - every unit the session owns stops being simulated until disconnect_timeout_ticks
+			// reclaims them all.
 			CoWorldLog.warn("[subserver] chunk capture failed chunk={} reason={}",
 				scope.position().x() + "," + scope.position().z(), unreadable.getMessage());
 			source.retire(attempt);

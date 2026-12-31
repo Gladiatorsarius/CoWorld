@@ -1240,7 +1240,10 @@ public final class SubServerAgent {
 				lastRebaseline.put(chunk.chunk(), new Rebaseline(now, attempts + 1));
 				var boundary = versions.boundary(dimension, chunk.chunk()).orElse(null);
 				long version = boundary == null ? 0L : boundary.version() + 1;
-				trackAt(level, dimension, chunk.chunk(), now, version, chunk.generation(), BlockPos.ZERO);
+				// The line below reports a recovery, so it may only be said for one: a fresh baseline that was refused
+				// in its turn - the same unreadable state, or a chunk no slot can anchor - is already logged by the
+				// tracking refusal that refused it, and claiming it here would name a recovery that did not happen.
+				if (!trackAt(level, dimension, chunk.chunk(), now, version, chunk.generation(), BlockPos.ZERO)) continue;
 				CoWorldLog.info("[subserver] cycle re-baselined chunk={} tick={} version={} attempt={}",
 					chunk.chunk().x() + "," + chunk.chunk().z(), now, version, attempts + 1);
 			}
@@ -1267,21 +1270,23 @@ public final class SubServerAgent {
 	/**
 	 * Starts producing one chunk from the boundary that anchored it, on the level it belongs to. Both an install and a
 	 * commit come through here, so a unit this child owns is tracked exactly the way the unit it prepared was.
+	 *
+	 * @return whether the chunk is now tracked, so a caller that reports a recovery says it only when one happened
 	 */
-	private void trackAt(ServerLevel level, Identifier dimension, net.minecraft.world.level.ChunkPos position,
+	private boolean trackAt(ServerLevel level, Identifier dimension, net.minecraft.world.level.ChunkPos position,
 			long completedTick, long version, long generation, BlockPos selected) {
 		var anchor = new SubServerSnapshotInstall.Anchor(position, completedTick, version, generation, selected);
 		if (level == null) {
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
 				position.x() + "," + position.z(), "the level is not loaded");
-			return;
+			return false;
 		}
 		// Only a chunk this level already holds can be tracked. Asking for one it does not hold would generate it
 		// from this child's own seed, and its first capture would then be terrain the real server never had.
 		if (!level.hasChunk(position.x(), position.z())) {
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
 				position.x() + "," + position.z(), "the installed chunk is not loaded");
-			return;
+			return false;
 		}
 		LevelChunk chunk = level.getChunk(position.x(), position.z());
 		// The unit's history is derived from the unit, so the real server names the same one when it admits these
@@ -1298,7 +1303,7 @@ public final class SubServerAgent {
 		if (trackSlot == null) {
 			CoWorldLog.info("[subserver] chunk tracking refused chunk={} reason={}",
 				position.x() + "," + position.z(), "no interior stone or andesite slot");
-			return;
+			return false;
 		}
 		boolean tracked;
 		try {
@@ -1311,12 +1316,13 @@ public final class SubServerAgent {
 			// throws here takes every later link down with it, which is what a crash in this path costs.
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
 				position.x() + "," + position.z(), refused.getMessage());
-			return;
+			return false;
 		}
 		if (!tracked) {
 			CoWorldLog.debug("[subserver] chunk tracking refused chunk={} reason={}",
 				position.x() + "," + position.z(), "the baseline was not verified");
 		}
+		return tracked;
 	}
 
 	/**
