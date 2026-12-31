@@ -44,7 +44,7 @@ public final class ForwardedActionClientGameTest implements FabricClientGameTest
 			// The chain first: nothing can be forwarded before a claim round has committed a unit, and the child
 			// producing a cycle for the unit it was given is that commit in this client's own log.
 			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_CYCLE_SENT),
-				List.of(ClientChain.CHILD_ABORT), ClientChain.CHILD_TIMEOUT_TICKS,
+				ClientChain.CHILD_TIMEOUT_TICKS,
 				"forwarded action: no unit was ever committed to this client, so no action could be forwarded");
 			// Then the player's own actions, spread over a few ticks so each one is its own action on the server.
 			for (int step = 0; step < REACH; step++) {
