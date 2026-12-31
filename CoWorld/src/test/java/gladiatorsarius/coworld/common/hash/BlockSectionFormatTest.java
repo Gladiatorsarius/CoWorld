@@ -647,6 +647,30 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
+	void aSingleEntryPaletteNeedsNoDataAtAll() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		var row = BlockSectionFormat.encode(0, palette("minecraft:stone"), cells);
+
+		assertFalse(row.contains(BlockSectionFormat.DATA), "one entry has no index to pack");
+		assertEquals(0, BlockSectionFormat.pack(cells, 1).length, "and no data to hand out");
+		assertEquals("minecraft:stone", BlockSectionFormat.decodeSection(row).entry(0).state());
+	}
+
+	@Test
+	void aPaletteTooWideForOneWordStillChecksEveryCell() {
+		for (int size : new int[] {65, 70, 255, 256}) {
+			int[] cells = new int[BlockSectionFormat.CELLS];
+			for (int cell = 0; cell < cells.length; cell++) cells[cell] = cell % size;
+			BlockSectionFormat.validateSection(BlockSectionFormat.encode(0, paletteOfSize(size), cells));
+
+			if (size != 65) continue;
+			int[] outOfRange = cells.clone();
+			outOfRange[BlockSectionFormat.CELLS - 1] = size - 1;
+			BlockSectionFormat.validateSection(BlockSectionFormat.encode(0, paletteOfSize(size), outOfRange));
+		}
+	}
+
+	@Test
 	void everyPaletteWidthRefusesAnIndexJustOutsideIt() {
 		for (int size : new int[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64}) {
 			int[] cells = new int[BlockSectionFormat.CELLS];
