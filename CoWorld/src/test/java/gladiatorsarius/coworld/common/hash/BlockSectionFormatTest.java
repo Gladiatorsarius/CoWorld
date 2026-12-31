@@ -453,6 +453,77 @@ class BlockSectionFormatTest {
 			() -> BlockSectionFormat.differingSections(blocks, blocks, 0, 2, (y, left, right) -> { }));
 	}
 
+	@Test
+	void everyPaletteWidthDecodesThroughTheCellWalk() {
+		// Every width the cell walk takes a different shape at: one word of pairs, an odd word with one cell left over,
+		// a last word that is shorter than the others, and a palette too wide to hold its entries in one word's bits.
+		for (int size : new int[] {2, 3, 5, 9, 17, 33, 63, 64, 65, 256, 4096}) {
+			int[] cells = new int[BlockSectionFormat.CELLS];
+			for (int cell = 0; cell < cells.length; cell++) cells[cell] = cell % size;
+			var row = BlockSectionFormat.encode(-16, widePalette(size), cells);
+
+			var decoded = BlockSectionFormat.decodeSection(row);
+
+			assertEquals(size, decoded.palette().size(), "width " + size);
+			assertTrue(java.util.Arrays.equals(cells, decoded.cells()), "width " + size);
+			BlockSectionFormat.validateSection(row);
+		}
+	}
+
+	@Test
+	void acceptsAnEntryOnlyTheLastWordHolds() {
+		// One cell of the section's last word is the only cell that holds the palette's last entry, so a walk that
+		// stopped at the words a whole number of cells fills would refuse a canonical row.
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[100] = 1;
+		cells[200] = 2;
+		cells[300] = 3;
+		cells[BlockSectionFormat.CELLS - 1] = 4;
+		var row = BlockSectionFormat.encode(0, widePalette(5), cells);
+
+		var decoded = BlockSectionFormat.decodeSection(row);
+
+		assertEquals(4, decoded.cells()[BlockSectionFormat.CELLS - 1]);
+	}
+
+	@Test
+	void refusesAnIndexOutsideThePaletteInTheLastWord() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell++) cells[cell] = cell % 5;
+		cells[BlockSectionFormat.CELLS - 1] = 5;
+		var row = BlockSectionFormat.encode(0, widePalette(5), cells);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.validateSection(row));
+	}
+
+	@Test
+	void refusesAnIndexOutsideAWidePalette() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell++) cells[cell] = cell % 65;
+		cells[7] = 65;
+		var row = BlockSectionFormat.encode(0, widePalette(65), cells);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.validateSection(row));
+	}
+
+	@Test
+	void refusesAnEntryNoCellHoldsOfAWidePalette() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell++) cells[cell] = cell % 64;
+		var row = BlockSectionFormat.encode(0, widePalette(65), cells);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.validateSection(row));
+	}
+
+	/** A palette of {@code size} distinct states, in the canonical order the format requires. */
+	private static List<BlockSectionFormat.PaletteEntry> widePalette(int size) {
+		var palette = new ArrayList<BlockSectionFormat.PaletteEntry>(size);
+		for (int index = 0; index < size; index++) {
+			palette.add(new BlockSectionFormat.PaletteEntry(String.format("minecraft:s%04d", index), new CompoundTag()));
+		}
+		return palette;
+	}
+
 	private static int[] stoneAt(int cell) {
 		int[] cells = new int[BlockSectionFormat.CELLS];
 		cells[cell] = 1;

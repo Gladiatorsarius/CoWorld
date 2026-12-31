@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * The sectioned {@code blocks} encoding both endpoints share: one palette-encoded compound per section that holds a
@@ -62,6 +63,10 @@ public final class BlockSectionFormat {
 	private static final PaletteEntry AIR_ENTRY = new PaletteEntry(AIR, new CompoundTag());
 	/** An absent section's cells: every cell holds entry zero, which is the one entry its palette carries. */
 	private static final int[] ABSENT_CELLS = new int[CELLS];
+	/**
+	 * The cell walk's pair table per palette size, built by the first row of that size: see {@link #pairTable(int)}.
+	 */
+	private static final AtomicReferenceArray<long[]> PAIR_TABLES = new AtomicReferenceArray<>(Long.SIZE);
 
 	private BlockSectionFormat() {
 	}
@@ -372,26 +377,100 @@ public final class BlockSectionFormat {
 	/**
 	 * Checks every index is inside the palette and every entry is held by a cell, walking the packed words instead of a
 	 * materialised cell array: this is the rule pass an unchanged chunk's delta pays, and it writes nothing.
+	 *
+	 * <p>A palette of at most 63 entries keeps the used set in one word's bits, and its two-cell pairs are read through
+	 * {@link #pairTable(int)}: a cell then costs half a table load and half an or, where shifting each cell out of the word
+	 * and storing its flag cost four fifths of the rule pass. A palette wider than 63 entries cannot hold its entries in
+	 * one word, so it keeps a flag per entry; no terrain section carries one.
 	 */
 	private static void checkIndices(long[] data, int paletteSize) {
+		if (paletteSize > Long.SIZE - 1) {
+			checkWidePaletteIndices(data, paletteSize);
+			return;
+		}
+		int bits = bits(paletteSize);
+		if (bits == 0) return;
+		long[] pairs = pairTable(paletteSize);
+		int perLong = Long.SIZE / bits;
+		int pairBits = bits + bits;
+		long pairMask = (1L << pairBits) - 1;
+		long mask = (1L << bits) - 1;
+		long used = 0;
+		// The words a whole number of cells fills, then the one word the cells past them sit in, so no cell pays for
+		// a test of the cell count.
+		int full = CELLS / perLong;
+		for (int word = 0; word < full; word++) {
+			long packed = data[word];
+			for (int pair = 0; pair < perLong / 2; pair++) {
+				long found = pairs[(int) (packed & pairMask)];
+				if (found < 0) {
+					throw new IllegalArgumentException("snapshot block palette index out of range");
+				}
+				used |= found;
+				packed >>>= pairBits;
+			}
+			if ((perLong & 1) != 0) {
+				int index = (int) (packed & mask);
+				if (index >= paletteSize) {
+					throw new IllegalArgumentException("snapshot block palette index out of range");
+				}
+				used |= 1L << index;
+			}
+		}
+		int tail = full * perLong;
+		if (tail < CELLS) {
+			long packed = data[full];
+			for (int cell = tail; cell < CELLS; cell++) {
+				int index = (int) (packed & mask);
+				if (index >= paletteSize) {
+					throw new IllegalArgumentException("snapshot block palette index out of range");
+				}
+				used |= 1L << index;
+				packed >>>= bits;
+			}
+		}
+		if (used != (1L << paletteSize) - 1) {
+			throw new IllegalArgumentException("unused snapshot block palette entry");
+		}
+	}
+
+	/**
+	 * The cell walk's pair table for one palette size: entry {@code pair} holds the two bits that size's two packed
+	 * indices set, or -1 when one of them is outside the palette, so one load answers both the range rule and the used
+	 * entry. A table is a function of the size alone and never changes, so the first row of a size builds it and every
+	 * later row reads the one that was published.
+	 */
+	private static long[] pairTable(int paletteSize) {
+		long[] known = PAIR_TABLES.get(paletteSize);
+		if (known != null) return known;
+		int bits = bits(paletteSize);
+		int fieldMask = (1 << bits) - 1;
+		var table = new long[1 << (bits + bits)];
+		for (int pair = 0; pair < table.length; pair++) {
+			int first = pair & fieldMask;
+			int second = pair >>> bits;
+			table[pair] = first >= paletteSize || second >= paletteSize ? -1L : (1L << first) | (1L << second);
+		}
+		PAIR_TABLES.compareAndSet(paletteSize, null, table);
+		return table;
+	}
+
+	/** The same rule pass for a palette too wide to hold its entries in one word's bits. */
+	private static void checkWidePaletteIndices(long[] data, int paletteSize) {
 		int bits = bits(paletteSize);
 		boolean[] used = new boolean[paletteSize];
-		if (bits == 0) {
-			used[0] = true;
-		} else {
-			int perLong = Long.SIZE / bits;
-			long mask = (1L << bits) - 1;
-			int cell = 0;
-			for (long word : data) {
-				for (int slot = 0; slot < perLong && cell < CELLS; slot++) {
-					int index = (int) (word & mask);
-					if (index >= paletteSize) {
-						throw new IllegalArgumentException("snapshot block palette index out of range");
-					}
-					used[index] = true;
-					word >>>= bits;
-					cell++;
+		int perLong = Long.SIZE / bits;
+		long mask = (1L << bits) - 1;
+		int cell = 0;
+		for (long word : data) {
+			for (int slot = 0; slot < perLong && cell < CELLS; slot++) {
+				int index = (int) (word & mask);
+				if (index >= paletteSize) {
+					throw new IllegalArgumentException("snapshot block palette index out of range");
 				}
+				used[index] = true;
+				word >>>= bits;
+				cell++;
 			}
 		}
 		for (boolean one : used) {

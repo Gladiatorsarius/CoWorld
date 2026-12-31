@@ -26,6 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * none of its cells can differ and none of them has to be built. The rule pass over one root's rows is measured on
  * its own too, because that pass is what an unchanged chunk's call pays.
  *
+ * <p>It also measures the rule pass as it stood, a flag per palette entry set from every cell, against the pass that
+ * reads two cells a step through the format's pair table: the rule pass is four fifths of what an unchanged chunk's call
+ * pays, so its cell walk is where that call's time goes. Both shapes run in the same rounds, on the same rows.
+ *
  * <p>Not part of CI. Run it with {@code COWORLD_PERF=true ./gradlew test --tests '*CanonicalSectionDiffMeasurementTest*'}.
  * One operation is one {@link CanonicalChunkDelta#between} call on the pinned chunk: a full-height overworld chunk of 24
  * sections with a seven-entry palette, measured with nothing changed and with four cells changed in three sections.
@@ -89,6 +93,8 @@ class CanonicalSectionDiffMeasurementTest {
 		var walkChanged = new long[ROUNDS];
 		var walkChangedLegacy = new long[ROUNDS];
 		var rulePass = new long[ROUNDS];
+		var rulePassBefore = new long[ROUNDS];
+		var sameBeforePairTable = new long[ROUNDS];
 		var packed = packed(before);
 		var unpacked = new long[ROUNDS];
 		var unpackedLegacy = new long[ROUNDS];
@@ -173,6 +179,19 @@ class CanonicalSectionDiffMeasurementTest {
 			rulePass[round] = end - start;
 
 			start = System.nanoTime();
+			beforeUnchanged(before, identical);
+			split = System.nanoTime();
+			newSlots(before, identical);
+			end = System.nanoTime();
+			sameBeforePairTable[round] = split - start;
+			same[round] = end - split;
+
+			start = System.nanoTime();
+			beforeRulePass(before);
+			end = System.nanoTime();
+			rulePassBefore[round] = end - start;
+
+			start = System.nanoTime();
 			for (long[] data : packed) legacyUnpack(data, data == null ? 1 : STATES.length);
 			split = System.nanoTime();
 			for (long[] data : packed) BlockSectionFormat.unpack(data, STATES.length);
@@ -183,19 +202,22 @@ class CanonicalSectionDiffMeasurementTest {
 		report("between(), nothing changed, call on main", sameMain, same);
 		report("between(), nothing changed, against the same rules without the shared row walk", samePrevious, same);
 		report("between(), nothing changed, before the unchanged fast path", sameBefore, same);
+		report("between(), nothing changed, before the pair table", sameBeforePairTable, same);
 		report("between(), four cells changed, call on main", changedMain, changed);
 		report("between(), nothing changed, before the shared walk", sameLegacy, same);
 		report("between(), four cells changed, before the shared walk", changedLegacy, changed);
 		report("walk alone, nothing changed", walkSameLegacy, walkSame);
 		report("walk alone, four cells changed", walkChangedLegacy, walkChanged);
 		report("unpack of one root's sections", unpackedLegacy, unpacked);
-		System.out.printf("canonical section diff, the rule pass over one root's rows: %.3f ms%n", millis(rulePass));
+		System.out.printf("canonical section diff, the rule pass over one root's rows: %.3f ms, before the pair table"
+			+ " %.3f ms%n", millis(rulePass), millis(rulePassBefore));
 		System.out.printf("canonical section diff: the section decode of both roots is %.3f ms of the after figure%n",
 			millis(decode));
 	}
 
 	private static void measure(CompoundTag before, CompoundTag after, List<BlockSectionFormat.Section> left,
 			List<BlockSectionFormat.Section> right) {
+		beforeUnchanged(before, after);
 		legacySlots(before, after);
 		newSlots(before, after);
 		legacyWalk(left, right, new int[1]);
@@ -214,6 +236,139 @@ class CanonicalSectionDiffMeasurementTest {
 		long[] sorted = nanos.clone();
 		Arrays.sort(sorted);
 		return sorted[sorted.length / 2] / 1_000_000.0;
+	}
+
+	/** The unchanged call as it stood before the pair table: the whole-list compare, then the old rule pass. */
+	private static List<String> beforeUnchanged(CompoundTag before, CompoundTag after) {
+		if (!before.equals(after)) return mainSlots(before, after);
+		beforeRulePass(before);
+		return List.of();
+	}
+
+	/**
+	 * The rule pass over one root's rows as it stood before the pair table: the shared row walk, then a flag per palette
+	 * entry set from every cell of every row. The walk's visitor is reached from one site here, so this shape is measured
+	 * at its best and the after figure's gain against it is the smaller one.
+	 */
+	private static void beforeRulePass(CompoundTag root) {
+		var rows = blocks(root);
+		int sectionCount = SECTIONS;
+		rowWalk(rows, LEVEL.getMinY(), sectionCount, CanonicalSectionDiffMeasurementTest::beforeValidateSection);
+	}
+
+	/** The row walk as the format carried it, called from four sites so its accept call site stays megamorphic. */
+	private static void rowWalk(ListTag blocks, int minY, int sectionCount,
+			java.util.function.Consumer<CompoundTag> visit) {
+		if (sectionCount < 0) throw new IllegalArgumentException("negative section count");
+		long top = (long) minY + (long) sectionCount * BlockSectionFormat.SECTION_HEIGHT - 1;
+		int previous = 0;
+		boolean first = true;
+		for (int index = 0; index < blocks.size(); index++) {
+			if (!(blocks.get(index) instanceof CompoundTag row)) {
+				throw new IllegalArgumentException("invalid snapshot block section " + index);
+			}
+			int y = beforeYOf(row);
+			if (y < minY || y > top || (y & (BlockSectionFormat.SECTION_HEIGHT - 1)) != 0) {
+				throw new IllegalArgumentException("snapshot block section outside the destination height");
+			}
+			if (!first && y <= previous) {
+				throw new IllegalArgumentException("duplicate or unordered snapshot block section");
+			}
+			previous = y;
+			first = false;
+			visit.accept(row);
+		}
+	}
+
+	/** One row's rule pass as it stood: the parse, then a flag per palette entry set from every cell. */
+	private static void beforeValidateSection(CompoundTag row) {
+		if (!(row.get("y") instanceof net.minecraft.nbt.IntTag y)) {
+			throw new IllegalArgumentException("invalid snapshot block section");
+		}
+		if (!(row.get("palette") instanceof ListTag entries) || entries.isEmpty()
+			|| entries.size() > BlockSectionFormat.CELLS) {
+			throw new IllegalArgumentException("invalid snapshot block palette");
+		}
+		var palette = new ArrayList<BlockSectionFormat.PaletteEntry>(entries.size());
+		String previous = null;
+		for (var node : entries) {
+			if (!(node instanceof CompoundTag entry) || entry.size() != 2
+				|| !(entry.get("state") instanceof StringTag state)
+				|| !(entry.get("properties") instanceof CompoundTag properties)) {
+				throw new IllegalArgumentException("invalid snapshot block palette entry");
+			}
+			String key = BlockSectionFormat.key(state.value(), properties);
+			if (previous != null && previous.compareTo(key) >= 0) {
+				throw new IllegalArgumentException("duplicate or unordered snapshot block palette entry");
+			}
+			previous = key;
+			palette.add(new BlockSectionFormat.PaletteEntry(state.value(), properties));
+		}
+		int bits = BlockSectionFormat.bits(palette.size());
+		if (row.size() != (bits == 0 ? 2 : 3)) {
+			throw new IllegalArgumentException("invalid snapshot block section members");
+		}
+		long[] packed = new long[0];
+		if (bits != 0) {
+			if (!(row.get("data") instanceof net.minecraft.nbt.LongArrayTag data)) {
+				throw new IllegalArgumentException("invalid snapshot block section data");
+			}
+			packed = data.getAsLongArray();
+			if (packed.length != BlockSectionFormat.dataLength(palette.size())
+				|| !beforePaddingIsZero(packed, palette.size())) {
+				throw new IllegalArgumentException("invalid snapshot block section data");
+			}
+		}
+		boolean holdsBlock = false;
+		for (var entry : palette) {
+			if (!BlockSectionFormat.isAir(entry.state())) {
+				holdsBlock = true;
+				break;
+			}
+		}
+		if (!holdsBlock) throw new IllegalArgumentException("snapshot carries an all-air block section");
+		int paletteSize = palette.size();
+		boolean[] used = new boolean[paletteSize];
+		if (bits == 0) {
+			used[0] = true;
+		} else {
+			int perLong = Long.SIZE / bits;
+			long mask = (1L << bits) - 1;
+			int cell = 0;
+			for (long word : packed) {
+				for (int slot = 0; slot < perLong && cell < BlockSectionFormat.CELLS; slot++) {
+					int index = (int) (word & mask);
+					if (index >= paletteSize) {
+						throw new IllegalArgumentException("snapshot block palette index out of range");
+					}
+					used[index] = true;
+					word >>>= bits;
+					cell++;
+				}
+			}
+		}
+		for (boolean one : used) {
+			if (!one) throw new IllegalArgumentException("unused snapshot block palette entry");
+		}
+	}
+
+	private static boolean beforePaddingIsZero(long[] data, int paletteSize) {
+		int bits = BlockSectionFormat.bits(paletteSize);
+		int perLong = Long.SIZE / bits;
+		for (int word = 0; word < data.length; word++) {
+			int usedBits = Math.min(perLong, BlockSectionFormat.CELLS - word * perLong) * bits;
+			long mask = usedBits == Long.SIZE ? -1L : (1L << usedBits) - 1;
+			if ((data[word] & ~mask) != 0) return false;
+		}
+		return true;
+	}
+
+	private static int beforeYOf(net.minecraft.nbt.Tag row) {
+		if (!(row instanceof CompoundTag compound)
+			|| !(compound.get("y") instanceof net.minecraft.nbt.IntTag y)) {
+			throw new IllegalArgumentException("invalid snapshot block section");
+		}
+		return y.value();
 	}
 
 	/** The call as it was before the shared walk: decode both roots, then a canonical key per cell. */
