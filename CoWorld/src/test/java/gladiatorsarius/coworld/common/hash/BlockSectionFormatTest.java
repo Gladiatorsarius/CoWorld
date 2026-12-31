@@ -436,6 +436,38 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
+	void acceptsARowWhoseLastEntryIsHeldOnlyByAnOddLeftoverCell() {
+		// Five entries need three bits, so twenty-one cells fill a long and the twenty-first is the one cell of each long
+		// that cannot be read two at a time. The last entry is held by that cell alone.
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell++) cells[cell] = cell % 4;
+		cells[20] = 4;
+		var row = BlockSectionFormat.encode(0, fiveEntries(), cells);
+
+		assertEquals("minecraft:stone", BlockSectionFormat.decodeSection(row).entry(20).state(),
+			"the odd-leftover cell counts as a use, so the last entry is not an unused palette entry");
+	}
+
+	@Test
+	void rejectsAnIndexOutsideThePaletteInTheTailWord() {
+		var row = BlockSectionFormat.encode(0, fiveEntries(), cyclingCells());
+		long[] data = ((net.minecraft.nbt.LongArrayTag) row.get(BlockSectionFormat.DATA)).getAsLongArray().clone();
+		assertEquals(196, data.length, "three bits leave one cell in the last long");
+		data[195] = 5;
+		row.put(BlockSectionFormat.DATA, new net.minecraft.nbt.LongArrayTag(data));
+
+		assertEquals("snapshot block palette index out of range", refusal(row),
+			"the last long carries a cell of its own, and its index is checked like every other");
+	}
+
+	@Test
+	void rejectsAnIndexOutsideThePaletteInEitherPositionOfAPair() {
+		assertEquals("snapshot block palette index out of range", refusal(outOfRangeAt(0)), "first cell of a pair");
+		assertEquals("snapshot block palette index out of range", refusal(outOfRangeAt(1)), "second cell of a pair");
+		assertEquals("snapshot block palette index out of range", refusal(outOfRangeAt(20)), "odd cell of a word");
+	}
+
+	@Test
 	void validateRefusesAnUnusedPaletteEntry() {
 		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), new int[BlockSectionFormat.CELLS]);
 
@@ -522,6 +554,29 @@ class BlockSectionFormatTest {
 			palette.add(new BlockSectionFormat.PaletteEntry(String.format("minecraft:s%04d", index), new CompoundTag()));
 		}
 		return palette;
+	}
+
+	private static int[] cyclingCells() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell++) cells[cell] = cell % 5;
+		return cells;
+	}
+
+	/** A palette-5 row that uses every entry, except that the one cell under test holds an index past the palette. */
+	private static CompoundTag outOfRangeAt(int cell) {
+		int[] cells = cyclingCells();
+		cells[cell] = 5;
+		return BlockSectionFormat.encode(0, fiveEntries(), cells);
+	}
+
+	/** The message a row is refused with, which the range rule and the unused-entry rule do not share. */
+	private static String refusal(CompoundTag row) {
+		return assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.decodeSection(row)).getMessage();
+	}
+
+	private static List<BlockSectionFormat.PaletteEntry> fiveEntries() {
+		return palette("minecraft:air", "minecraft:andesite", "minecraft:dirt", "minecraft:granite",
+			"minecraft:stone");
 	}
 
 	private static int[] stoneAt(int cell) {
