@@ -60,13 +60,20 @@ final class GoalCoverage {
 	/**
 	 * Goals whose running state is never restored, because the entity reference they run on is not part of the goal.
 	 *
-	 * <p>Each of these goals keeps the entity it acts on in a field of its own that the manifest does not capture, and
-	 * reads that field without a null check on the tick path. Vanilla only ever reaches such a goal running after a
-	 * {@code start()} that filled the field, so a goal restored running from a snapshot runs on {@code null} and throws:
-	 * a child server died on a restored school this way (NPE in {@code AbstractSchoolingFish.stopFollowing} from
-	 * {@code FollowFlockLeaderGoal.stop}, client-gametest run 52971264153). The reference cannot be rebound at install
-	 * either: every entity of a snapshot is created before any of them is in the level, and the level still holds the
-	 * copies the install is replacing, so a lookup there names an entity that is about to be discarded.
+	 * <p>Twelve of these goals keep the entity they act on in a field of their own that the manifest does not capture,
+	 * and dereference it on the tick path with no null check at all. Vanilla only ever reaches such a goal running
+	 * after a {@code start()} that filled the field, so a goal restored running from a snapshot runs on {@code null}
+	 * and throws: a child server died on a restored school this way (NPE in {@code AbstractSchoolingFish.stopFollowing}
+	 * from {@code FollowFlockLeaderGoal.stop}, client-gametest run 52971264153). The reference cannot be rebound at
+	 * install either: every entity of a snapshot is created before any of them is in the level, and the level still
+	 * holds the copies the install is replacing, so a lookup there names an entity that is about to be discarded.
+	 *
+	 * <p>Three more are in the set although their own code guards the reference. {@code FollowPlayerRiddenEntityGoal}
+	 * and {@code Dolphin$DolphinSwimWithPlayerGoal} open their own {@code canContinueToUse} with a null check on it, so
+	 * a restored-running instance is stopped by the selector's sweep instead of throwing, and
+	 * {@code SulfurCube$SulfurCubeSearchForItemsGoal} has no {@code canContinueToUse} of its own at all, so the
+	 * inherited default calls its {@code canUse} every tick, which fills the field or stops the goal. They stay in the
+	 * set because the safe direction costs one tick of restart delay and nothing else.
 	 *
 	 * <p>{@code FollowMobGoal}, {@code LeapAtTargetGoal}, {@code OfferFlowerGoal}, {@code Cat$CatRelaxOnOwnerGoal},
 	 * {@code Raider$ObtainRaidLeaderBannerGoal}, {@code Enderman$EndermanLookForPlayerGoal} and most of the target
