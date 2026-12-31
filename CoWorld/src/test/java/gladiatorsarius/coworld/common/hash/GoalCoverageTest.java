@@ -2,20 +2,34 @@ package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.goal.AvoidEntityGoal;
+import net.minecraft.world.entity.ai.goal.BegGoal;
+import net.minecraft.world.entity.ai.goal.BreedGoal;
 import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
-import net.minecraft.world.entity.monster.Silverfish;
+import net.minecraft.world.entity.ai.goal.FollowMobGoal;
+import net.minecraft.world.entity.ai.goal.FollowOwnerGoal;
+import net.minecraft.world.entity.ai.goal.FollowParentGoal;
+import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.goal.LeapAtTargetGoal;
 import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
+import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
 import net.minecraft.world.entity.ai.goal.MoveBackToVillageGoal;
+import net.minecraft.world.entity.ai.goal.MoveTowardsTargetGoal;
+import net.minecraft.world.entity.ai.goal.OcelotAttackGoal;
+import net.minecraft.world.entity.ai.goal.OfferFlowerGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
+import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
 import net.minecraft.world.entity.ai.goal.SwellGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
+import net.minecraft.world.entity.monster.Silverfish;
+import net.minecraft.world.entity.player.Player;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 
 import java.io.StringReader;
@@ -369,28 +383,126 @@ class GoalCoverageTest {
 	}
 
 	/**
-	 * What the install relies on: it recaptures the chunk it just restored and compares the rows byte for byte, so a
-	 * snapshot has to record what a restore produces rather than what the source is running.
+	 * Every goal class whose entity reference the manifest does not capture. Restoring any of them running hands the
+	 * goal a null reference that vanilla never produces, and the tick path dereferences it.
+	 */
+	static Stream<Class<? extends Goal>> referenceDependentGoals() {
+		return Stream.of(
+			AvoidEntityGoal.class,
+			BegGoal.class,
+			BreedGoal.class,
+			FollowFlockLeaderGoal.class,
+			FollowOwnerGoal.class,
+			FollowParentGoal.class,
+			LookAtPlayerGoal.class,
+			MoveTowardsTargetGoal.class,
+			OcelotAttackGoal.class,
+			RangedAttackGoal.class);
+	}
+
+	@ParameterizedTest
+	@MethodSource("referenceDependentGoals")
+	void neverRestoresRunningGoalOnAnUncapturedEntityReference(Class<? extends Goal> type) {
+		assertFalse(GoalCoverage.restoresRunning(type, true));
+		assertFalse(GoalCoverage.restoresRunning(type, false));
+	}
+
+	@Test
+	void keepsRestoringRunningGoalsThatTolerateAMissingReference() {
+		assertEquals(true, GoalCoverage.restoresRunning(RandomLookAroundGoal.class, true));
+		assertEquals(true, GoalCoverage.restoresRunning(FollowMobGoal.class, true));
+		assertEquals(true, GoalCoverage.restoresRunning(LeapAtTargetGoal.class, true));
+		assertEquals(true, GoalCoverage.restoresRunning(OfferFlowerGoal.class, true));
+		assertEquals(false, GoalCoverage.restoresRunning(RandomLookAroundGoal.class, false));
+	}
+
+	/**
+	 * The artifact ships subclasses of the listed goals. Each one inherits the dereference unless it guards the
+	 * reference itself, so the rule has to follow the hierarchy: a class the rule missed would crash on restore.
+	 */
+	@Test
+	void appliesTheRuleToEveryManifestSubclassOfAReferenceDependentGoal() throws Exception {
+		AdapterManifest manifest = AdapterManifestLoader.loadResource(SnapshotAdapter.MANIFEST_RESOURCE);
+		Set<String> covered = new TreeSet<>();
+		for (AdapterManifest.Entry entry : manifest.entries()) {
+			if (!"goal".equals(entry.kind())) continue;
+			Class<?> type = Class.forName(entry.target(), false, Goal.class.getClassLoader());
+			for (Class<? extends Goal> listed : referenceDependentGoals().toList()) {
+				if (listed == type || !listed.isAssignableFrom(type)) continue;
+				covered.add(entry.target());
+				assertFalse(GoalCoverage.restoresRunning(type, true), entry.target());
+			}
+		}
+
+		assertEquals(new TreeSet<>(List.of(
+			"net.minecraft.world.entity.animal.feline.Cat$CatAvoidEntityGoal",
+			"net.minecraft.world.entity.animal.feline.Ocelot$OcelotAvoidEntityGoal",
+			"net.minecraft.world.entity.animal.fox.Fox$FoxBreedGoal",
+			"net.minecraft.world.entity.animal.fox.Fox$FoxFollowParentGoal",
+			"net.minecraft.world.entity.animal.fox.Fox$FoxLookAtPlayerGoal",
+			"net.minecraft.world.entity.animal.panda.Panda$PandaAvoidGoal",
+			"net.minecraft.world.entity.animal.panda.Panda$PandaBreedGoal",
+			"net.minecraft.world.entity.animal.panda.Panda$PandaLookAtPlayerGoal",
+			"net.minecraft.world.entity.animal.rabbit.Rabbit$RabbitAvoidEntityGoal",
+			"net.minecraft.world.entity.animal.turtle.Turtle$TurtleBreedGoal",
+			"net.minecraft.world.entity.animal.wolf.Wolf$WolfAvoidEntityGoal",
+			"net.minecraft.world.entity.ai.goal.InteractGoal",
+			"net.minecraft.world.entity.ai.goal.LookAtTradingPlayerGoal",
+			"net.minecraft.world.entity.monster.zombie.Drowned$DrownedTridentAttackGoal")), covered);
+	}
+
+	/**
+	 * The rule exists because of this dereference: a listed goal read without a start that filled the reference throws
+	 * on the tick path. Pinning it here means a later artifact that guards the reference fails this test and the goal
+	 * can leave the set.
+	 */
+	@Test
+	void listedGoalsDereferenceTheirUncapturedReferenceOnTheTickPath() {
+		var lookAt = new LookAtPlayerGoal(null, Player.class, 8.0F);
+		assertThrows(NullPointerException.class, lookAt::canContinueToUse);
+
+		var ocelot = new OcelotAttackGoal(null);
+		assertThrows(NullPointerException.class, ocelot::canContinueToUse);
+	}
+
+	@Test
+	void restoresReferenceDependentGoalStoppedAndUnlocked() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, new OcelotAttackGoal(null));
+		WrappedGoal wrapped = before.getAvailableGoals().iterator().next();
+		AdapterAccessor.field(GoalCoverage.SITE, WrappedGoal.class, "isRunning", boolean.class).set(wrapped, true);
+		var state = GoalCoverage.captureSelector(before);
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, new OcelotAttackGoal(null));
+
+		GoalCoverage.restoreSelector(after, state);
+
+		assertFalse(after.getAvailableGoals().iterator().next().isRunning());
+		assertEquals(0, GoalCoverage.captureSelector(after).getCompound("locked_flags").orElseThrow().size());
+	}
+
+	/**
+	 * The install compares its own recapture with the snapshot it installed and refuses the chunk when they differ. A
+	 * capture that wrote the live running flag would make every install of a chunk with such a goal running disagree
+	 * with itself, so the capture writes the flag the install restores, and a recapture of the install equals it.
 	 */
 	@Test
 	void captureOfAnInstalledSelectorEqualsTheSnapshotItCameFrom() throws AdapterAccessor.Mismatch {
 		GoalCoverage.verifySelectors();
-		GoalSelector source = new GoalSelector();
-		source.addGoal(1, new RandomStrollGoal(null, 1.0));
-		source.addGoal(2, testGoal(true));
-		for (WrappedGoal goal : source.getAvailableGoals()) runningFlag().set(goal, true);
-		var snapshot = GoalCoverage.captureSelector(source);
-		GoalSelector installed = new GoalSelector();
-		installed.addGoal(1, new RandomStrollGoal(null, 1.0));
-		installed.addGoal(2, testGoal(true));
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, new OcelotAttackGoal(null));
+		WrappedGoal wrapped = before.getAvailableGoals().iterator().next();
+		AdapterAccessor.field(GoalCoverage.SITE, WrappedGoal.class, "isRunning", boolean.class).set(wrapped, true);
+		var snapshot = GoalCoverage.captureSelector(before);
+		assertFalse(snapshot.getList("goals").orElseThrow().getCompound(0).orElseThrow()
+			.getBoolean("running").orElseThrow());
+		GoalSelector after = new GoalSelector();
+		after.addGoal(2, new OcelotAttackGoal(null));
 
-		GoalCoverage.restoreSelector(installed, snapshot);
+		GoalCoverage.restoreSelector(after, snapshot);
 
-		assertEquals(snapshot, GoalCoverage.captureSelector(installed));
-	}
-
-	private static AdapterAccessor.FieldAccessor runningFlag() throws AdapterAccessor.Mismatch {
-		return AdapterAccessor.field(GoalCoverage.SITE, WrappedGoal.class, "isRunning", boolean.class);
+		assertEquals(snapshot, GoalCoverage.captureSelector(after));
 	}
 
 	private static GoalSelector duplicateSelector() {

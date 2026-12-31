@@ -14,15 +14,24 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.goal.AvoidEntityGoal;
+import net.minecraft.world.entity.ai.goal.BegGoal;
+import net.minecraft.world.entity.ai.goal.BreedGoal;
+import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
+import net.minecraft.world.entity.ai.goal.FollowOwnerGoal;
+import net.minecraft.world.entity.ai.goal.FollowParentGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.Goal.Flag;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
-import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
-import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
 import net.minecraft.world.entity.ai.goal.GolemRandomStrollInVillageGoal;
+import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
+import net.minecraft.world.entity.ai.goal.LookAtPlayerGoal;
+import net.minecraft.world.entity.ai.goal.MoveTowardsTargetGoal;
+import net.minecraft.world.entity.ai.goal.OcelotAttackGoal;
 import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.RandomSwimmingGoal;
+import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
 import net.minecraft.world.entity.ai.goal.SwellGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
@@ -46,19 +55,34 @@ final class GoalCoverage {
 	static final int SITE = 9;
 	private static final String SILVERFISH_MERGE = Silverfish.class.getName() + "$SilverfishMergeWithStoneGoal";
 	/**
-	 * Goals whose running state is never restored, because the reference they run on is not part of the goal.
+	 * Goals whose running state is never restored, because the entity reference they run on is not part of the goal.
 	 *
-	 * <p>{@code FollowFlockLeaderGoal} keeps no leader of its own: vanilla holds it on the mob
-	 * ({@code AbstractSchoolingFish.leader}, which the goal reads through the mob) and never reaches a running goal
-	 * without one, because the goal only runs between a start that found a leader and a stop that clears it. Its
-	 * {@code stop()} calls {@code mob.stopFollowing()}, which dereferences that leader, so a goal restored running
-	 * without one throws: a child server died on a restored school (NPE in {@code AbstractSchoolingFish.stopFollowing},
-	 * client-gametest run 52971264153). The install cannot rebind the leader either. Every entity of a snapshot is
-	 * created before any of them is in the level, and the level still holds the copies the install is replacing, so a
-	 * lookup at that point names an entity that is about to be discarded. The goal is restored stopped with its
-	 * control flags unlocked, and vanilla restarts it through {@code canUse}, which is also what re-forms the school.
+	 * <p>Each of these goals keeps the entity it acts on in a field of its own that the manifest does not capture, and
+	 * reads that field without a null check on the tick path. Vanilla only ever reaches such a goal running after a
+	 * {@code start()} that filled the field, so a goal restored running from a snapshot runs on {@code null} and throws:
+	 * a child server died on a restored school this way (NPE in {@code AbstractSchoolingFish.stopFollowing} from
+	 * {@code FollowFlockLeaderGoal.stop}, client-gametest run 52971264153). The reference cannot be rebound at install
+	 * either: every entity of a snapshot is created before any of them is in the level, and the level still holds the
+	 * copies the install is replacing, so a lookup there names an entity that is about to be discarded.
+	 *
+	 * <p>{@code FollowMobGoal}, {@code LeapAtTargetGoal} and {@code OfferFlowerGoal} keep a reference too and stay out of
+	 * this set: they null-check it, or they only read it in {@code start()}. See {@code docs/adapter.md}.
+	 *
+	 * <p>The rule follows the class hierarchy. A subclass that inherits the dereference crashes the same way, and the
+	 * artifact has several ({@code Fox$FoxFollowParentGoal}, the breed, look-at and avoid subclasses); one that guards
+	 * the reference itself comes back stopped as well, which only costs it the tick vanilla needs to restart it.
 	 */
-	private static final Set<Class<? extends Goal>> RESTARTS_INSTEAD_OF_RUNNING = Set.of(FollowFlockLeaderGoal.class);
+	private static final Set<Class<? extends Goal>> RESTARTS_INSTEAD_OF_RUNNING = Set.of(
+		AvoidEntityGoal.class,
+		BegGoal.class,
+		BreedGoal.class,
+		FollowFlockLeaderGoal.class,
+		FollowOwnerGoal.class,
+		FollowParentGoal.class,
+		LookAtPlayerGoal.class,
+		MoveTowardsTargetGoal.class,
+		OcelotAttackGoal.class,
+		RangedAttackGoal.class);
 	private static FieldAccessor goals;
 	private static FieldAccessor targets;
 	private static FieldAccessor running;
@@ -75,8 +99,8 @@ final class GoalCoverage {
 	 */
 	static boolean restoresRunning(Class<?> goalClass, boolean capturedRunning) {
 		if (!capturedRunning) return false;
-		for (Class<? extends Goal> listed : RESTARTS_INSTEAD_OF_RUNNING) {
-			if (listed.isAssignableFrom(goalClass)) return false;
+		for (Class<? extends Goal> restarted : RESTARTS_INSTEAD_OF_RUNNING) {
+			if (restarted.isAssignableFrom(goalClass)) return false;
 		}
 		return true;
 	}
