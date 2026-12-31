@@ -115,6 +115,24 @@ public final class ClientNetworkBridge {
 	private int sentSinceRoomReport;
 	/** How many chunks' worth of snapshots this client holds while the child's intake has no room. */
 	private static final int SNAPSHOT_HOLD_CAPACITY = 256;
+	/**
+	 * How long a handback waits for the digests asked for on the way out, in client ticks.
+	 *
+	 * <p>The answer is what the next join declares, so it is worth waiting for, but a child that does not answer must
+	 * not keep a stopped session's child running: five seconds is longer than an answer took in any run that produced
+	 * one and short enough that the wait is invisible beside the handback's own work.
+	 */
+	private static final int HAND_BACK_ANSWER_TICKS = 100;
+	/** Whether the handback is waiting for that answer, and how many ticks it has waited. */
+	private boolean handBackAfterAnswer;
+	private int handBackWaitTicks;
+	/**
+	 * The area this session asked its child about, kept so the question can be put again on the way out.
+	 *
+	 * <p>The connection is already going when the handback runs, so the player it would read a position from may be
+	 * gone: the area the session itself asked about is the one a rejoin declares, and it is the same place.
+	 */
+	private ActiveCacheArea lastAskedArea;
 
 	/**
 	 * The digests this client may declare on a rejoin, for this connection only. A rejoin starts a new child whose
@@ -280,9 +298,9 @@ public final class ClientNetworkBridge {
 	 * Declare what this client can still restore, once the server accepted the session: the active cache area of
 	 * docs/rejoin.md, bounded messages, and nothing for a chunk whose copy is not the child's.
 	 */
-	private void declareCachedChunks(Accept accept) {
+	private int declareCachedChunks(Accept accept) {
 		Minecraft client = Minecraft.getInstance();
-		if (client.player == null || client.level == null) return;
+		if (client.player == null || client.level == null) return 0;
 		int simulation = client.options.simulationDistance().get();
 		// The client's render distance is the view area it keeps chunks for.
 		int view = client.options.renderDistance().get();
@@ -292,6 +310,7 @@ public final class ClientNetworkBridge {
 			RejoinPackets.MAX_CHUNKS, ClientPlayNetworking::send);
 		CoWorldLog.debug("[rejoin] declared cached chunks count={} radius={} view={}", declared,
 			Math.max(area.baseOwnershipRadius(), area.viewRadius()), area.viewRadius());
+		return declared;
 	}
 
 	/**
@@ -448,10 +467,13 @@ public final class ClientNetworkBridge {
 		// as there is somewhere to send them - but only when it runs a copy of this world. A child on a world it
 		// generated holds terrain the real server never had, and a digest of that must never be declared.
 		if (!worldStaged) {
+			// A generated world is not this client's world, so an answer about the session before it says nothing
+			// about what this child holds: the digests are dropped rather than declared against terrain that changed.
+			digests.clear();
 			CoWorldLog.debug("[rejoin] no cached chunks asked for reason=child runs a generated world");
 			return;
 		}
-		Minecraft.getInstance().execute(this::askChildForCachedChunks);
+		Minecraft.getInstance().execute(this::declareOrAskForCachedChunks);
 	}
 
 	/**
@@ -466,9 +488,75 @@ public final class ClientNetworkBridge {
 		int view = client.options.renderDistance().get();
 		var area = ActiveCacheArea.around(client.level.dimension().identifier(), client.player.getX(),
 			client.player.getZ(), simulation, accept.requestedRadius(), view, view);
+		lastAskedArea = area;
 		int sent = hashQuestions.ask(area, HashRelay.MAX_CHUNKS,
 			request -> toChild(HandoverRelay.frame(request)));
 		CoWorldLog.debug("[rejoin] asked child for cached chunks messages={} radius={}", sent, area.viewRadius());
+	}
+
+	/**
+	 * Declares what the session before this one answered, or asks the child when it answered nothing.
+	 *
+	 * <p>The child can only answer once it has loaded the area it is asked about, and that takes tens of seconds -
+	 * longer than the real server takes to send that area. A question asked here is therefore answered after the sends
+	 * it was meant to spare, every declared chunk comes back as a REPLACEMENT, and the reuse the rejoin exists to
+	 * prove is a race (run 52966451280: 1 of 16 reused; run 52994400708: 6 of 28). The session before this one is
+	 * where the answer belongs: it asks on the way out, this join stages that same world, and the declaration is in
+	 * hand before the first send.
+	 */
+	private void declareOrAskForCachedChunks() {
+		Accept accept = accepted;
+		if (accept != null && declareCachedChunks(accept) > 0) return;
+		askChildForCachedChunks();
+	}
+
+	/**
+	 * Asks the child which chunks it holds before it is handed back, so the next join can declare them.
+	 *
+	 * <p>This is the last moment the question can be put: the handback saves the world and stops the child. What it
+	 * answers is kept past the disconnect, because the world it was read from is the world the next session stages.
+	 *
+	 * @return whether an answer is outstanding, which the handback waits for rather than racing
+	 */
+	private boolean askOnTheWayOut() {
+		if (accepted == null || childLink == null) return false;
+		ActiveCacheArea area = areaNow();
+		if (area == null) return false;
+		// Nothing from an earlier answer survives into the next session unless this one names it: the world was
+		// written again on the way out, and this answer is what says what it still holds.
+		digests.clear();
+		hashQuestions.clear();
+		lastAskedArea = area;
+		int sent = hashQuestions.ask(area, HashRelay.MAX_CHUNKS, request -> toChild(HandoverRelay.frame(request)));
+		CoWorldLog.debug("[rejoin] asked child for cached chunks messages={} radius={}", sent, area.viewRadius());
+		return hashQuestions.pending();
+	}
+
+	/**
+	 * The area this session keeps chunks for: read from the player while there is one, and otherwise the area this
+	 * session asked its child about. Empty when neither is known, which is a session that never got into the world.
+	 */
+	private ActiveCacheArea areaNow() {
+		Accept accept = accepted;
+		Minecraft client = Minecraft.getInstance();
+		if (accept == null) return lastAskedArea;
+		if (client.player == null || client.level == null) return lastAskedArea;
+		int simulation = client.options.simulationDistance().get();
+		int view = client.options.renderDistance().get();
+		return ActiveCacheArea.around(client.level.dimension().identifier(), client.player.getX(),
+			client.player.getZ(), simulation, accept.requestedRadius(), view, view);
+	}
+
+	/** Lets the handback go once the answer asked for on the way out is in, or once it has waited long enough. */
+	private void tickHandBackAnswer() {
+		if (!handBackAfterAnswer) return;
+		boolean answered = !hashQuestions.pending();
+		if (!answered && ++handBackWaitTicks < HAND_BACK_ANSWER_TICKS) return;
+		handBackAfterAnswer = false;
+		hashQuestions.clear();
+		CoWorldLog.debug("[rejoin] handback went with the answer in hand answered={} waited={}", answered,
+			handBackWaitTicks);
+		handBacks.onDisconnect();
 	}
 
 	/** One dimension's answer from the child: what it can still produce may be declared, once all of it is in. */
@@ -1109,6 +1197,7 @@ public final class ClientNetworkBridge {
 			distanceUpdates.poll(client.options.simulationDistance().get())
 				.ifPresent(ClientPlayNetworking::send);
 			tickPendingLaunch();
+			tickHandBackAnswer();
 		});
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> {
 			// An event for a connection this bridge no longer serves is not this session's. A leave that held its close
@@ -1119,11 +1208,17 @@ public final class ClientNetworkBridge {
 			distanceUpdates.disconnect();
 			snapshotAssemblies.clear();
 			// Clean shutdown (docs/disconnect.md): the child stops with the connection, not with the game process.
-			handBacks.onDisconnect();
-			// The child this connection launched is the only thing that could still hold those chunks, and the next
-			// connection starts another one, so nothing here may be declared again.
-			digests.clear();
-			hashQuestions.clear();
+			// The chunks it holds are what a rejoin may declare, and the question has to be put before it stops, so
+			// the handback waits for that answer (bounded) instead of racing it.
+			if (askOnTheWayOut()) {
+				handBackAfterAnswer = true;
+				handBackWaitTicks = 0;
+			} else {
+				handBacks.onDisconnect();
+			}
+			// The digests the answer on the way out names are kept: the next connection stages the world they were
+			// read from and declares them before the real server sends anything. A launch that runs a generated world
+			// instead drops them, and a chunk this answer does not name is simply not declared.
 			// A pending launch must not start on a connection that is gone, and the next session starts its own
 			// transfer: nothing of this one may be reused for it.
 			pendingChildLaunch = null;
