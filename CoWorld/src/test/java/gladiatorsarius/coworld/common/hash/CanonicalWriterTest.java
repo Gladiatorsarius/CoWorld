@@ -542,4 +542,28 @@ class CanonicalWriterTest {
 			+ "00000005696e6e65720a00000002"
 			+ "00000001620300000002" + "00000001630300000003"), writer.toByteArray());
 	}
+
+	/** A member's length is what a compound with more than one member is laid out from, arrays included. */
+	@Test
+	void writesATwoMemberCompoundWithALongArray() {
+		var writer = new CanonicalWriter().rootCompound()
+			.putLongArray("a", new long[]{1L, 2L, 3L})
+			.putInt("b", 4)
+			.end();
+
+		assertArrayEquals(hex("0a00000002" + "00000001610c00000003"
+			+ "000000000000000100000000000000020000000000000003" + "00000001620300000004"),
+			writer.toByteArray());
+	}
+
+	@Test
+	void writesATwoMemberCompoundWithAByteArray() {
+		var writer = new CanonicalWriter().rootCompound()
+			.putByteArray("a", new byte[]{1, 2})
+			.putInt("b", 4)
+			.end();
+
+		assertArrayEquals(hex("0a00000002" + "000000016107000000020102" + "00000001620300000004"),
+			writer.toByteArray());
+	}
 }
