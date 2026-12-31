@@ -81,11 +81,13 @@ public final class FlockLeaderRestoreGameTest {
 				}
 				if (level.getGameTime() - installedAt.get() < TICKS_BEFORE_VERDICT) return false;
 				if (level.getEntity(leaderId.get()) == null) {
-					result.set("the restored leader left the level");
+					result.set("the restored leader left the level: " + where(level, held.position(),
+						followerId.get()));
 					return true;
 				}
 				if (!(level.getEntity(followerId.get()) instanceof AbstractSchoolingFish follower)) {
-					result.set("the restored follower left the level");
+					result.set("the restored follower left the level: " + where(level, held.position(),
+						leaderId.get()));
 					return true;
 				}
 				var follow = followGoal(follower);
@@ -119,6 +121,15 @@ public final class FlockLeaderRestoreGameTest {
 		// is saved data, so the restore carries it back and the fish stays for the ticks this test needs.
 		leader.setPersistenceRequired();
 		follower.setPersistenceRequired();
+		// The hold validates the ground as dry, not as harmless, and the run puts its test area somewhere else in a
+		// fresh world every time: a cactus, a magma block, a campfire or a fire under the column kills a cod of three
+		// health in as many ticks, and the school then fails the verdict for a reason that has nothing to do with the
+		// restore. The members are the shape the restore is tested on, not the thing under test, so neither may be
+		// killed out from under it. Both flags are saved data, so the capture carries them and the restore brings them
+		// back; the leader also stops moving, so it cannot walk off the block it was placed on.
+		leader.setPermanentlyInvulnerable(true);
+		leader.setNoAi(true);
+		follower.setPermanentlyInvulnerable(true);
 		if (!level.addFreshEntity(leader) || !level.addFreshEntity(follower)) return "the level refused the school";
 		follower.startFollowing(leader);
 		var follow = followGoal(follower);
@@ -139,6 +150,18 @@ public final class FlockLeaderRestoreGameTest {
 		// restore produces has to be the row the snapshot carried, byte for byte. The row is read off the object the
 		// restore returned: an addition is in the level at the next tail, not at this one.
 		return difference(followerState, EntityStateBytes.capture(restoredFollower));
+	}
+
+	/**
+	 * What the school's chunk looks like when a member of it is gone, so a failure says whether the hold lost the
+	 * chunk or only the member left it. A member that is gone while its chunk is still loaded was removed; a member
+	 * that is gone with the chunk points at the hold instead.
+	 */
+	private static String where(ServerLevel level, ChunkPos chunk, UUID other) {
+		var loaded = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
+		return "the held chunk " + chunk + " is "
+			+ (loaded == null ? "not loaded" : loaded.getFullStatus().toString())
+			+ ", the other member " + (level.getEntity(other) == null ? "is gone too" : "is still there");
 	}
 
 	private static Entity restore(ServerLevel level, UUID member, byte[] state) {
