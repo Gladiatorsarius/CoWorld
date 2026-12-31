@@ -1,8 +1,17 @@
 package gladiatorsarius.coworld.client.cache;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.channels.WritableByteChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -153,5 +162,101 @@ final class ManifestValidatorTest {
 		return new CacheMetadata(address, identity, "0.106.0-alpha", "26.3", 1, 1, "coworld-v1", 1, HASH,
 			new RuntimeArtifact("server.jar", 7, HASH),
 			List.of(new ManifestEntry(1, "a.jar", bytes, HASH)));
+	}
+
+	@Test
+	void theRecordIsFlushedToDiskBeforeItIsMovedIntoPlace() throws Exception {
+		// The flush has no other observable effect, so the channel is supplied here and records the request: without it a
+		// dropped force call would be invisible.
+		var forces = new ArrayList<Boolean>();
+		CacheMetadata metadata = metadata(IDENTITY, "example.org", 5);
+
+		ManifestValidator.record(world, metadata, allowance,
+			path -> new RecordingChannel(FileChannel.open(path, StandardOpenOption.CREATE,
+				StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING,
+				LinkOption.NOFOLLOW_LINKS), forces));
+
+		assertEquals(List.of(true), forces);
+		assertEquals(metadata, ManifestValidator.read(world).orElseThrow());
+	}
+
+	/** A channel that passes everything through and records the durability requests. */
+	private static final class RecordingChannel extends FileChannel {
+		private final FileChannel delegate;
+		private final List<Boolean> forces;
+
+		RecordingChannel(FileChannel delegate, List<Boolean> forces) {
+			this.delegate = delegate;
+			this.forces = forces;
+		}
+
+		@Override public int read(ByteBuffer destination) throws IOException { return delegate.read(destination); }
+		@Override public long read(ByteBuffer[] destinations, int offset, int length) throws IOException { return delegate.read(destinations, offset, length); }
+		@Override public int read(ByteBuffer destination, long position) throws IOException { return delegate.read(destination, position); }
+		@Override public int write(ByteBuffer source) throws IOException { return delegate.write(source); }
+		@Override public long write(ByteBuffer[] sources, int offset, int length) throws IOException { return delegate.write(sources, offset, length); }
+		@Override public int write(ByteBuffer source, long position) throws IOException { return delegate.write(source, position); }
+		@Override public long position() throws IOException { return delegate.position(); }
+		@Override public FileChannel position(long newPosition) throws IOException { delegate.position(newPosition); return this; }
+		@Override public long size() throws IOException { return delegate.size(); }
+		@Override public FileChannel truncate(long size) throws IOException { delegate.truncate(size); return this; }
+		@Override public void force(boolean metadata) throws IOException { forces.add(metadata); delegate.force(metadata); }
+		@Override public long transferTo(long position, long count, WritableByteChannel target) throws IOException { return delegate.transferTo(position, count, target); }
+		@Override public long transferFrom(ReadableByteChannel source, long position, long count) throws IOException { return delegate.transferFrom(source, position, count); }
+		@Override public MappedByteBuffer map(MapMode mode, long position, long size) throws IOException { return delegate.map(mode, position, size); }
+		@Override public FileLock lock(long position, long size, boolean shared) throws IOException { return delegate.lock(position, size, shared); }
+		@Override public FileLock tryLock(long position, long size, boolean shared) throws IOException { return delegate.tryLock(position, size, shared); }
+		@Override protected void implCloseChannel() throws IOException { delegate.close(); }
+	}
+
+	@Test
+	void aDirectoryThatIsNotACanonicalUuidIsNotAWorld() throws Exception {
+		// A directory whose name is not a canonical UUID is not a world, so a record inside it cannot claim the
+		// address and make the real world ambiguous.
+		CacheMetadata metadata = record(IDENTITY, "example.org", 5);
+		Path stray = Files.createDirectories(root.resolve("not-a-server").resolve("not-a-world"));
+		ManifestValidator.record(stray, metadata, allowance);
+
+		assertEquals(metadata, ManifestValidator.find(root, "example.org").orElseThrow());
+	}
+
+	@Test
+	void refusesACachePathThatGoesThroughASymbolicLink() throws Exception {
+		// The publisher refuses a cache path with a symlink above it, and validation reports that as an unreadable
+		// directory rather than throwing at the caller.
+		CacheMetadata metadata = record(IDENTITY, "example.org", 5);
+		Path link = Files.createSymbolicLink(temp.toRealPath().resolve("linked-cache"), root);
+
+		assertEquals(new ManifestValidator.Verdict(Reason.UNREADABLE),
+			ManifestValidator.validate(link.resolve(IDENTITY.serverId().toString())
+				.resolve(IDENTITY.worldId().toString()), metadata));
+	}
+
+	@Test
+	void refusesARevisionDirectoryThatIsGone() throws Exception {
+		CacheMetadata metadata = record(IDENTITY, "example.org", 5);
+		deleteTree(revision(world, metadata));
+
+		assertEquals(new ManifestValidator.Verdict(Reason.MISSING_FILE),
+			ManifestValidator.validate(world, metadata));
+	}
+
+	@Test
+	void refusesAPathThatIsADirectoryWhereAFileBelongs() throws Exception {
+		CacheMetadata metadata = record(IDENTITY, "example.org", 5);
+		Path file = revision(world, metadata).resolve("mods").resolve("a.jar");
+		Files.delete(file);
+		Files.createDirectory(file);
+
+		assertEquals(new ManifestValidator.Verdict(Reason.MISSING_FILE),
+			ManifestValidator.validate(world, metadata));
+	}
+
+	private static void deleteTree(Path path) throws IOException {
+		try (var walk = Files.walk(path)) {
+			for (Path each : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+				Files.delete(each);
+			}
+		}
 	}
 }
