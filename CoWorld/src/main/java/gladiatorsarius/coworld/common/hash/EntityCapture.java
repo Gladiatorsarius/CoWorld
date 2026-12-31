@@ -84,7 +84,7 @@ public final class EntityCapture {
 
 	/** Writes the entities and answers how many rows it wrote. */
 	public static int captureLive(Collection<? extends Entity> entities, CanonicalWriter writer) {
-		ensureVerified();
+		ensureLiveVerified();
 		List<Entity> sorted = new ArrayList<>(entities);
 		sorted.sort(Comparator.comparing(Entity::getUUID, UNSIGNED_UUID));
 		writer.beginList("entities");
@@ -355,7 +355,7 @@ public final class EntityCapture {
 	}
 
 	static void restoreOverlay(CompoundTag data, Entity entity, Function<UUID, ? extends Entity> lookup) {
-		ensureVerified();
+		ensureLiveVerified();
 		requireEntityBoundary(entity);
 		Overlay overlay = readOverlay(data);
 		Vec2 rotation = readSavedRotation(data);
@@ -422,7 +422,7 @@ public final class EntityCapture {
 		return new IllegalStateException("missing entity overlay " + field);
 	}
 
-	private static void ensureVerified() {
+	private static void ensureLiveVerified() {
 		if (verified) return;
 		AdapterAccessor.requireVerified(EntityCapture::verify);
 	}

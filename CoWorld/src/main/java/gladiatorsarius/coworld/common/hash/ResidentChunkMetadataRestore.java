@@ -52,11 +52,11 @@ public final class ResidentChunkMetadataRestore {
 		}
 		if (!changed) return;
 		try {
-			apply(target, live, maps, afterTime, false);
+			applyLive(target, live, maps, afterTime, false);
 			target.markUnsaved();
 		} catch (RuntimeException failure) {
 			try {
-				apply(target, live, maps, beforeTime, true);
+				applyLive(target, live, maps, beforeTime, true);
 			} catch (RuntimeException rollback) {
 				failure.addSuppressed(rollback);
 				throw new IllegalStateException("native chunk metadata rollback failed; keep the destination paused", failure);
@@ -95,7 +95,7 @@ public final class ResidentChunkMetadataRestore {
 		return true;
 	}
 
-	private static void apply(LevelChunk target, Map<Heightmap.Types, Heightmap> live, List<MapRows> maps,
+	private static void applyLive(LevelChunk target, Map<Heightmap.Types, Heightmap> live, List<MapRows> maps,
 			long time, boolean rollback) {
 		// The pinned native setter copies exact-length words into each existing map. Refuse rather than trigger priming.
 		if (!sameHeightmapObjects(target, live)) throw new IllegalStateException("live native heightmap identities changed");

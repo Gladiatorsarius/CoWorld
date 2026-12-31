@@ -64,7 +64,7 @@ public final class ExtraCapture {
 	}
 
 	private static void captureLive(LevelChunk chunk, CanonicalWriter writer, boolean publishedLight) {
-		ensureVerified();
+		ensureLiveVerified();
 		requireNoUpgradeData(chunk.getUpgradeData().isEmpty());
 		requireNoBlendingData(chunk.getBlendingData() != null);
 		writer.beginCompound("extra");
@@ -119,19 +119,19 @@ public final class ExtraCapture {
 
 	/** Restores the validated transfer unit's shared counter before scheduling its ticks. */
 	public static void restoreSubTickCount(Level level, List<CompoundTag> chunkExtras) {
-		ensureVerified();
+		ensureLiveVerified();
 		long current = (long) subTickCount.get(level);
 		long restored = restoredSubTickCount(current, chunkExtras);
 		if (restored != current) subTickCount.set(level, restored);
 	}
 
 	static long currentSubTickCount(Level level) {
-		ensureVerified();
+		ensureLiveVerified();
 		return (long) subTickCount.get(level);
 	}
 
 	static void setSubTickCount(Level level, long value) {
-		ensureVerified();
+		ensureLiveVerified();
 		subTickCount.set(level, value);
 	}
 
@@ -239,7 +239,7 @@ public final class ExtraCapture {
 			.identifier().toString();
 	}
 
-	private static void ensureVerified() {
+	private static void ensureLiveVerified() {
 		if (verified) return;
 		AdapterAccessor.requireVerified(ExtraCapture::verify);
 	}

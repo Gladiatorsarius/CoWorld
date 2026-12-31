@@ -60,10 +60,10 @@ public final class NativeScheduledQueueRestore {
 		requireDistinctKeys(oldBlocks);
 		requireDistinctKeys(oldFluids);
 		try {
-			apply(level, target, liveBlocks, liveFluids, newCount, blocks, fluids);
+			applyLive(level, target, liveBlocks, liveFluids, newCount, blocks, fluids);
 		} catch (RuntimeException failure) {
 			try {
-				apply(level, target, liveBlocks, liveFluids, oldCount, oldBlocks, oldFluids);
+				applyLive(level, target, liveBlocks, liveFluids, oldCount, oldBlocks, oldFluids);
 			} catch (RuntimeException rollback) {
 				failure.addSuppressed(rollback);
 				throw new IllegalStateException("native scheduled queue rollback failed; keep the destination paused", failure);
@@ -72,7 +72,7 @@ public final class NativeScheduledQueueRestore {
 		}
 	}
 
-	private static void apply(ServerLevel level, LevelChunk chunk, LevelChunkTicks<Block> liveBlocks,
+	private static void applyLive(ServerLevel level, LevelChunk chunk, LevelChunkTicks<Block> liveBlocks,
 			LevelChunkTicks<Fluid> liveFluids, long subTickCount, List<ScheduledTick<Block>> blocks,
 			List<ScheduledTick<Fluid>> fluids) {
 		ExtraCapture.setSubTickCount(level, subTickCount);

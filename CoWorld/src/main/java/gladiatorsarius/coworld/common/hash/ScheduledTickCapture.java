@@ -145,12 +145,12 @@ public final class ScheduledTickCapture {
 	 * then does not overwrite.
 	 */
 	static void unpack(LevelChunkTicks<?> container, long currentTick) {
-		ensureVerified();
+		ensureLiveVerified();
 		unpackTicks.invoke(container, currentTick);
 	}
 
 	static void requireNoPending(LevelChunkTicks<?> container) {
-		ensureVerified();
+		ensureLiveVerified();
 		var pending = (List<?>) pendingTicks.get(container);
 		if (pending != null && !pending.isEmpty()) {
 			throw new IllegalStateException("native scheduled queue has packed ticks not yet unpacked");
@@ -161,7 +161,7 @@ public final class ScheduledTickCapture {
 
 	/** Resident, unpacked queues need a one-to-one match between active rows and the native dedup index. */
 	static <T> void requireDedupIndex(LevelChunkTicks<T> container, List<ScheduledTick<T>> rows) {
-		ensureVerified();
+		ensureLiveVerified();
 		if (((Set<?>) ticksPerPosition.get(container)).size() != rows.size()) {
 			throw new IllegalStateException("native scheduled dedup index size does not match active queue");
 		}
@@ -176,7 +176,7 @@ public final class ScheduledTickCapture {
 	@SuppressWarnings("unchecked")
 	static <T> int captureLive(String root, LevelChunkTicks<T> ticks, long captureTick,
 							Function<T, String> target, CanonicalWriter writer) {
-		ensureVerified();
+		ensureLiveVerified();
 		List<ScheduledTick<T>> all = new ArrayList<>((Queue<ScheduledTick<T>>) tickQueue.get(ticks));
 		addPending(all, (List<SavedTick<T>>) pendingTicks.get(ticks), captureTick);
 		return write(root, all, target, writer);
@@ -231,7 +231,7 @@ public final class ScheduledTickCapture {
 			.map(ResourceKey::identifier).map(Object::toString).orElse(null);
 	}
 
-	private static void ensureVerified() {
+	private static void ensureLiveVerified() {
 		if (verified) return;
 		AdapterAccessor.requireVerified(ScheduledTickCapture::verify);
 	}

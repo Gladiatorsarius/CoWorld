@@ -124,7 +124,7 @@ public final class BlockEntityCapture {
 	}
 
 	static void restorePistonOverlay(CompoundTag data, PistonMovingBlockEntity piston) {
-		ensureVerified();
+		ensureLiveVerified();
 		PistonState state = readPistonOverlay(data);
 		progress.set(piston, state.progress());
 		progressO.set(piston, state.progressO());
@@ -133,7 +133,7 @@ public final class BlockEntityCapture {
 	}
 
 	private static PistonState capturePistonState(PistonMovingBlockEntity piston) {
-		ensureVerified();
+		ensureLiveVerified();
 		return new PistonState((float) progress.get(piston), (float) progressO.get(piston),
 			(long) lastTicked.get(piston), (int) deathTicks.get(piston));
 	}
@@ -142,7 +142,7 @@ public final class BlockEntityCapture {
 		return new IllegalStateException("missing piston overlay " + field);
 	}
 
-	private static void ensureVerified() {
+	private static void ensureLiveVerified() {
 		if (verified) return;
 		AdapterAccessor.requireVerified(BlockEntityCapture::verify);
 	}
