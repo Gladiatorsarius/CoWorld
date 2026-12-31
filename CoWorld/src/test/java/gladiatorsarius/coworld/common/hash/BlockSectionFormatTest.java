@@ -339,11 +339,43 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
-	void validateAcceptsACanonicalSectionList() {
+	void thePairedWalkAcceptsACanonicalSectionList() {
 		var blocks = new ListTag();
 		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		var visited = new ArrayList<Integer>();
 
-		BlockSectionFormat.validate(blocks, 0, 2);
+		BlockSectionFormat.differingSections(blocks, blocks, 0, 2, (y, before, after) -> visited.add(y));
+
+		assertEquals(List.of(), visited);
+	}
+
+	@Test
+	void thePairedWalkHandsOverOnlyTheRowsTheTwoListsDisagreeAbout() {
+		var before = new ListTag();
+		before.add(BlockSectionFormat.encode(-16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		before.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(4)));
+		var after = new ListTag();
+		after.add(BlockSectionFormat.encode(-16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		after.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(5)));
+		var visited = new ArrayList<Integer>();
+
+		BlockSectionFormat.differingSections(before, after, -16, 2, (y, left, right) -> visited.add(y));
+
+		// The row both lists carry identically is checked and skipped: only the row that moved is handed over.
+		assertEquals(List.of(0), visited);
+	}
+
+	@Test
+	void thePairedWalkPairsARowOnlyOneListCarriesWithAnAbsentSection() {
+		var before = new ListTag();
+		var after = new ListTag();
+		after.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		var seen = new ArrayList<String>();
+
+		BlockSectionFormat.differingSections(before, after, 0, 2,
+			(y, left, right) -> seen.add(y + " " + (left == null) + " " + (right == null)));
+
+		assertEquals(List.of("0 true false"), seen);
 	}
 
 	@Test
@@ -366,12 +398,14 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
-	void validateRefusesRowsThatAreNotInAscendingOrder() {
+	void thePairedWalkRefusesRowsThatAreNotInAscendingOrder() {
 		var blocks = new ListTag();
 		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
 		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:dirt"), new int[BlockSectionFormat.CELLS]));
 
-		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.validate(blocks, 0, 2));
+		// Rows equal as tags, so no pair is handed over: the refusal has to come from the check, not the walk.
+		assertThrows(IllegalArgumentException.class,
+			() -> BlockSectionFormat.differingSections(blocks, blocks, 0, 2, (y, left, right) -> { }));
 	}
 
 	private static int[] stoneAt(int cell) {

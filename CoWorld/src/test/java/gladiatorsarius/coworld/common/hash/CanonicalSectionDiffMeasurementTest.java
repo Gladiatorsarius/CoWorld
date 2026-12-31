@@ -21,9 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * the shared walk {@link BlockSectionFormat#differingCells}, which builds a key once per palette entry and compares two
  * sections that carry the same palette as plain palette indices.
  *
- * <p>It also measures the call as it stood on main - both roots decoded - against the call now, which decodes the
- * second root only when the chunk moved, since two identical section lists decode to identical sections and the
- * first decode already validated both.
+ * <p>It also measures the call as it stood on main - both roots decoded - against the call now, which decodes only
+ * the rows the two captures disagree about: a row both lists carry identically holds the same cells on both sides, so
+ * none of its cells can differ and none of them has to be built. The rule pass over one root's rows is measured on
+ * its own too, because that pass is what an unchanged chunk's call pays.
  *
  * <p>Not part of CI. Run it with {@code COWORLD_PERF=true ./gradlew test --tests '*CanonicalSectionDiffMeasurementTest*'}.
  * One operation is one {@link CanonicalChunkDelta#between} call on the pinned chunk: a full-height overworld chunk of 24
@@ -58,6 +59,8 @@ class CanonicalSectionDiffMeasurementTest {
 		change(fourCells, 15, 3999);
 
 		// Both sides answer the same slots, so the figures below compare two answers to one question.
+		assertEquals(previousUnchangedSlots(before, identical), newSlots(before, identical));
+		assertEquals(previousUnchangedSlots(before, fourCells), newSlots(before, fourCells));
 		assertEquals(legacySlots(before, fourCells), newSlots(before, fourCells));
 		assertEquals(mainSlots(before, fourCells), newSlots(before, fourCells));
 		assertEquals(List.of(), mainSlots(before, identical));
@@ -74,6 +77,7 @@ class CanonicalSectionDiffMeasurementTest {
 
 		var same = new long[ROUNDS];
 		var sameMain = new long[ROUNDS];
+		var samePrevious = new long[ROUNDS];
 		var sameBefore = new long[ROUNDS];
 		var changedMain = new long[ROUNDS];
 		var sameLegacy = new long[ROUNDS];
@@ -84,6 +88,7 @@ class CanonicalSectionDiffMeasurementTest {
 		var walkSameLegacy = new long[ROUNDS];
 		var walkChanged = new long[ROUNDS];
 		var walkChangedLegacy = new long[ROUNDS];
+		var rulePass = new long[ROUNDS];
 		var packed = packed(before);
 		var unpacked = new long[ROUNDS];
 		var unpackedLegacy = new long[ROUNDS];
@@ -96,6 +101,15 @@ class CanonicalSectionDiffMeasurementTest {
 			newSlots(before, identical);
 			long callEnd = System.nanoTime();
 			sameMain[round] = callSplit - callStart;
+			same[round] = callEnd - callSplit;
+
+			// The call as it stood before this change: the list compare, then a rule pass over one root's rows.
+			callStart = System.nanoTime();
+			previousUnchangedSlots(before, identical);
+			callSplit = System.nanoTime();
+			newSlots(before, identical);
+			callEnd = System.nanoTime();
+			samePrevious[round] = callSplit - callStart;
 			same[round] = callEnd - callSplit;
 
 			// The call as it stood on main before the unchanged fast path: one root decoded, the other reused.
@@ -154,6 +168,11 @@ class CanonicalSectionDiffMeasurementTest {
 			walkSame[round] = end - split;
 
 			start = System.nanoTime();
+			for (var row : blocks(before)) BlockSectionFormat.validateSection((CompoundTag) row);
+			end = System.nanoTime();
+			rulePass[round] = end - start;
+
+			start = System.nanoTime();
 			for (long[] data : packed) legacyUnpack(data, data == null ? 1 : STATES.length);
 			split = System.nanoTime();
 			for (long[] data : packed) BlockSectionFormat.unpack(data, STATES.length);
@@ -162,6 +181,7 @@ class CanonicalSectionDiffMeasurementTest {
 			unpacked[round] = end - split;
 		}
 		report("between(), nothing changed, call on main", sameMain, same);
+		report("between(), nothing changed, against the same rules without the shared row walk", samePrevious, same);
 		report("between(), nothing changed, before the unchanged fast path", sameBefore, same);
 		report("between(), four cells changed, call on main", changedMain, changed);
 		report("between(), nothing changed, before the shared walk", sameLegacy, same);
@@ -169,6 +189,7 @@ class CanonicalSectionDiffMeasurementTest {
 		report("walk alone, nothing changed", walkSameLegacy, walkSame);
 		report("walk alone, four cells changed", walkChangedLegacy, walkChanged);
 		report("unpack of one root's sections", unpackedLegacy, unpacked);
+		System.out.printf("canonical section diff, the rule pass over one root's rows: %.3f ms%n", millis(rulePass));
 		System.out.printf("canonical section diff: the section decode of both roots is %.3f ms of the after figure%n",
 			millis(decode));
 	}
@@ -224,6 +245,18 @@ class CanonicalSectionDiffMeasurementTest {
 	 * The call as it stands on main: both roots decoded, then the shared walk. The pairing is the delta's own, by
 	 * ascending section Y, so the two answers are the same question asked twice.
 	 */
+	/**
+	 * The unchanged call as it stands on main, written out by hand instead of through the shared row walk: the
+	 * whole-list compare, then a rule pass over one root's rows that builds no cell. It is the floor the unchanged call
+	 * could reach if the shared walk cost nothing, which is what makes the difference between the two figures the price
+	 * of sharing one row walk between decode, validate and the paired walk.
+	 */
+	private static List<String> previousUnchangedSlots(CompoundTag before, CompoundTag after) {
+		if (!before.equals(after)) return mainSlots(before, after);
+		for (var row : blocks(before)) BlockSectionFormat.validateSection((CompoundTag) row);
+		return List.of();
+	}
+
 	private static List<String> mainSlots(CompoundTag before, CompoundTag after) {
 		var left = decode(before);
 		var right = decode(after);
