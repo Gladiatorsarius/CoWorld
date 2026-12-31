@@ -430,6 +430,42 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
+	void thePairedWalkChecksTheAfterListAgainstItsOwnRules() {
+		// The mirror of the before-list case: only the after list is unordered, and the pair it hands over is valid.
+		var before = new ListTag();
+		before.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		var after = new ListTag();
+		after.add(BlockSectionFormat.encode(16, palette("minecraft:dirt"), new int[BlockSectionFormat.CELLS]));
+		after.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> BlockSectionFormat.differingSections(before, after, 0, 2, (y, left, right) -> { }));
+	}
+
+	@Test
+	void anEmptySectionListIsNotANegativeCount() {
+		var before = new ListTag();
+		var after = new ListTag();
+		var visited = new ArrayList<Integer>();
+
+		BlockSectionFormat.differingSections(before, after, 0, 0, (y, left, right) -> visited.add(y));
+
+		assertEquals(List.of(), visited, "a chunk with no sections has nothing to hand over and no count to refuse");
+	}
+
+	@Test
+	void theRowIndexIsThePositionOfThatSectionAndWhereAMissingOneBelongs() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		blocks.add(BlockSectionFormat.encode(16, palette("minecraft:dirt"), new int[BlockSectionFormat.CELLS]));
+
+		assertEquals("minecraft:dirt", BlockSectionFormat.entryAt(blocks, 16, 0).state(),
+			"the second row is found by its own height, not by the first row's");
+		assertEquals(BlockSectionFormat.AIR, BlockSectionFormat.entryAt(blocks, 32, 0).state(),
+			"a section past the list is air");
+	}
+
+	@Test
 	void thePairedWalkPairsARowOnlyTheBeforeListCarriesWithAnAbsentSection() {
 		// The other direction of the one-sided case: the section went back to all air, so the before row has no pair.
 		var before = new ListTag();
