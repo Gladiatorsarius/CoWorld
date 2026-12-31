@@ -285,6 +285,18 @@ public final class SubServerSnapshotInstall {
 		if (session.state() != ChunkCatchUpSession.State.AWAITING_SNAPSHOT) {
 			return refuse(Outcome.REFUSED_MALFORMED, snapshot, "the session is not awaiting a snapshot");
 		}
+		if (!level.areEntitiesLoaded(position.pack())) {
+			// The chunk's own entities are not in the level yet, and the entity replace reads the level to decide what
+			// leaves: a chunk whose saved members are still unloaded looks like a chunk that holds nothing, so the
+			// install would add the snapshot's members beside copies of the destination's and the verification would
+			// refuse the chunk for a count it created itself (run 53043957112: `count expected=1 captured=16`, 510 item
+			// entities the scan never saw). Nothing is written and nothing compared, so this is the deferral the
+			// intake already has: the snapshot goes back to the front and the next tail tries again, bounded, and a
+			// chunk whose entities never load is abandoned with a warning rather than cycling forever.
+			CoWorldLog.debug("[subserver] snapshot waits for the chunk's entities chunk={} tick={}",
+				snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
+			return new Result(Outcome.PENDING_VERIFICATION, null, null);
+		}
 		try {
 			// The catch-up boundary is the real server's clock; the capture, the restore and the anchor run on this
 			// level's own completed tick.

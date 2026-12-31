@@ -157,17 +157,6 @@ public final class SnapshotEntityRestore {
 				candidate -> !candidate.isRemoved() && candidate.chunkPosition().equals(position))) {
 			present.putIfAbsent(entity.getUUID(), entity);
 		}
-		// The query above reads the entity manager's tracked view, and a chunk can hold entities that view cannot
-		// reach - the state the visibility reconcile exists for - while the capture that verifies the install reads
-		// them back. An entity in that gap was never in the leaving set, so it survived the install and the
-		// verification refused the chunk for holding it (run 53040810088: 729 item entities `from_install=false
-		// findable=true`, `count expected=1 captured=24`). The level's own storage is the wider set, and it is still
-		// this chunk's entities only: a player is never taken, whatever the chunk holds.
-		for (var entity : level.getAllEntities()) {
-			if (entity.isRemoved() || entity instanceof ServerPlayer) continue;
-			if (!entity.chunkPosition().equals(position)) continue;
-			present.putIfAbsent(entity.getUUID(), entity);
-		}
 		var leaving = List.copyOf(present.values());
 		var currentIds = new HashSet<UUID>(present.keySet());
 		var identities = decideIdentities(memberIds, heldElsewhere, playersElsewhere, currentIds);
@@ -213,24 +202,6 @@ public final class SnapshotEntityRestore {
 		try {
 			EntityRestoreCore.removeDeepestFirst(leaving);
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
-			// The add promotes the chunk, and a promotion is what makes the chunk load the entities it has on disk: the
-			// destination's own saved members materialise here, after the leaving set was built, so they were never
-			// removed and the verification counted them (run 53043957112: 510 item entities `from_install=false
-			// findable=true`, `count expected=1 captured=16`, with the same items invisible to the scan a few statements
-			// earlier). What the chunk holds after the add is the set that has to match the snapshot, so anything in it
-			// the snapshot does not name leaves now. The snapshot's own members are named by `memberIds` and are never
-			// taken, and a player is never taken whatever the chunk holds.
-			var late = new ArrayList<Entity>();
-			for (var entity : level.getEntities(EntityTypeTest.forClass(Entity.class),
-					candidate -> !candidate.isRemoved() && candidate.chunkPosition().equals(position))) {
-				if (entity instanceof ServerPlayer || memberIds.contains(entity.getUUID())) continue;
-				late.add(entity);
-			}
-			if (!late.isEmpty()) {
-				CoWorldLog.info("[install] entities loaded after the add chunk={} count={}", position.x() + "," + position.z(),
-					late.size());
-				EntityRestoreCore.removeDeepestFirst(late);
-			}
 			var created = new ArrayList<Entity>();
 			for (var member : loaded.values()) created.add(member.entity());
 			return new Result(Outcome.REPLACED, loaded.size() + " entities", created);
