@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.gametest;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.EntityRestoreCore;
 import gladiatorsarius.coworld.common.hash.EntityStateBytes;
+import gladiatorsarius.coworld.gametest.support.HeldChunk;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -16,6 +17,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.animal.fish.AbstractSchoolingFish;
+import net.minecraft.world.level.ChunkPos;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -23,6 +25,7 @@ import java.util.Objects;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -34,76 +37,50 @@ import java.util.concurrent.atomic.AtomicReference;
  * 52971264153, NPE in {@code AbstractSchoolingFish.stopFollowing}). This fixture builds the dangerous shape on purpose
  * - the follower holds a leader and its goal is running - installs it, and lets the level tick, so a restore that
  * brings the goal back running fails here instead of in a child.
+ *
+ * <p>The school lives in a held chunk 48 chunks from this plot, so no neighbouring plot's test shares it, and the hold
+ * takes the entity-ticking level itself: a school that never ticks would prove nothing.
  */
 public final class FlockLeaderRestoreGameTest {
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final int MAX_TICKS = 200;
 	/** Ticks the restored school gets to tick its goals before the verdict, which is the point of the test. */
 	private static final int TICKS_BEFORE_VERDICT = 10;
+	/**
+	 * The level a hold needs for its entities to tick: {@code HeldChunk.HOLD}'s own radius one stops at block ticking,
+	 * and the entity loop asks for one level closer, which is radius two.
+	 */
+	private static final int ENTITY_TICKING_RADIUS = 2;
 
 	@GameTest(maxTicks = MAX_TICKS)
 	public void aRestoredSchoolTicksWithoutARunningFollowGoalThatHasNoLeader(GameTestHelper helper) {
-		var origin = helper.absolutePos(new BlockPos(2, 2, 2));
+		var held = HeldChunk.of(helper);
 		var result = new AtomicReference<String>();
-		var installed = new AtomicInteger();
-		var ticks = new AtomicInteger();
+		var installedAt = new AtomicLong(-1);
 		var leaderId = new AtomicReference<UUID>();
 		var followerId = new AtomicReference<UUID>();
 		var probe = TickProbe.open(MAX_TICKS, server -> {
 			if (result.get() != null) return true;
 			try {
 				var level = helper.getLevel();
-				if (installed.getAndIncrement() == 0) {
-					AbstractSchoolingFish leader = EntityTypes.COD.create(level, EntitySpawnReason.STRUCTURE);
-					AbstractSchoolingFish follower = EntityTypes.COD.create(level, EntitySpawnReason.STRUCTURE);
-					if (leader == null || follower == null) {
-						result.set("could not create the fish");
+				if (installedAt.get() < 0) {
+					var ready = held.at(level);
+					if (ready.problem() != null) {
+						result.set(ready.problem());
 						return true;
 					}
-					leader.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
-					follower.setPos(origin.getX() + 1.5, origin.getY(), origin.getZ() + 0.5);
-					// No player stands near the fixture, so a fish that is allowed to despawn leaves before the verdict
-					// (it did: "the restored leader left the level"). Persistence is saved data, so the restore carries
-					// it back and the fish stays for the ticks this test needs.
-					leader.setPersistenceRequired();
-					follower.setPersistenceRequired();
-					if (!level.addFreshEntity(leader) || !level.addFreshEntity(follower)) {
-						result.set("the level refused the school");
+					if (ready.chunk() == null) return false;
+					level.getChunkSource().addTicketWithRadius(HeldChunk.HOLD, ready.chunk().getPos(),
+						ENTITY_TICKING_RADIUS);
+					var problem = install(level, held, ready.chunk().getPos(), leaderId, followerId);
+					if (problem != null) {
+						result.set(problem);
 						return true;
 					}
-					follower.startFollowing(leader);
-					var follow = followGoal(follower);
-					if (follow == null) {
-						result.set("the cod carries no flock follow goal");
-						return true;
-					}
-					// The selector would do this itself; starting it here keeps the captured shape the dangerous one.
-					follow.start();
-					if (!follow.isRunning() || !follower.isFollower()) {
-						result.set("the fixture never made a running follower");
-						return true;
-					}
-					var leaderState = EntityStateBytes.capture(leader);
-					var followerState = EntityStateBytes.capture(follower);
-					leaderId.set(leader.getUUID());
-					followerId.set(follower.getUUID());
-					leader.discard();
-					follower.discard();
-					if (restore(level, leaderId.get(), leaderState) == null
-						|| restore(level, followerId.get(), followerState) == null) {
-						result.set("the school could not be restored");
-						return true;
-					}
-					// The install recaptures the row it just installed and refuses the chunk when the two differ, so the
-					// row a restore produces has to be the row the snapshot carried, byte for byte.
-					var difference = difference(followerState, EntityStateBytes.capture(level.getEntity(followerId.get())));
-					if (difference != null) {
-						result.set(difference);
-						return true;
-					}
+					installedAt.set(level.getGameTime());
 					return false;
 				}
-				if (ticks.incrementAndGet() < TICKS_BEFORE_VERDICT) return false;
+				if (level.getGameTime() - installedAt.get() < TICKS_BEFORE_VERDICT) return false;
 				if (level.getEntity(leaderId.get()) == null) {
 					result.set("the restored leader left the level");
 					return true;
@@ -127,6 +104,42 @@ public final class FlockLeaderRestoreGameTest {
 			helper.assertTrue("ok".equals(result.get()),
 				"a restored school did not survive its own tick: " + result.get());
 		});
+	}
+
+	/** Captures a running school in the held chunk, installs it back, and answers what went wrong. */
+	private static String install(ServerLevel level, HeldChunk held, ChunkPos chunk, AtomicReference<UUID> leaderId,
+			AtomicReference<UUID> followerId) {
+		var leaderOrigin = new BlockPos(chunk.getMinBlockX() + 3, held.ground(3, 3) + 1, chunk.getMinBlockZ() + 3);
+		var followerOrigin = new BlockPos(chunk.getMinBlockX() + 4, held.ground(4, 4) + 1, chunk.getMinBlockZ() + 4);
+		AbstractSchoolingFish leader = EntityTypes.COD.create(level, EntitySpawnReason.STRUCTURE);
+		AbstractSchoolingFish follower = EntityTypes.COD.create(level, EntitySpawnReason.STRUCTURE);
+		if (leader == null || follower == null) return "could not create the fish";
+		leader.setPos(leaderOrigin.getX() + 0.5, leaderOrigin.getY(), leaderOrigin.getZ() + 0.5);
+		follower.setPos(followerOrigin.getX() + 0.5, followerOrigin.getY(), followerOrigin.getZ() + 0.5);
+		// No player stands near the fixture, so a fish that is allowed to despawn leaves before the verdict. Persistence
+		// is saved data, so the restore carries it back and the fish stays for the ticks this test needs.
+		leader.setPersistenceRequired();
+		follower.setPersistenceRequired();
+		if (!level.addFreshEntity(leader) || !level.addFreshEntity(follower)) return "the level refused the school";
+		follower.startFollowing(leader);
+		var follow = followGoal(follower);
+		if (follow == null) return "the cod carries no flock follow goal";
+		// The selector would do this itself; starting it here keeps the captured shape the dangerous one.
+		follow.start();
+		if (!follow.isRunning() || !follower.isFollower()) return "the fixture never made a running follower";
+		var leaderState = EntityStateBytes.capture(leader);
+		var followerState = EntityStateBytes.capture(follower);
+		leaderId.set(leader.getUUID());
+		followerId.set(follower.getUUID());
+		leader.discard();
+		follower.discard();
+		if (restore(level, leaderId.get(), leaderState) == null
+			|| restore(level, followerId.get(), followerState) == null) {
+			return "the school could not be restored";
+		}
+		// The install recaptures the row it just installed and refuses the chunk when the two differ, so the row a
+		// restore produces has to be the row the snapshot carried, byte for byte.
+		return difference(followerState, EntityStateBytes.capture(level.getEntity(followerId.get())));
 	}
 
 	private static Entity restore(ServerLevel level, UUID member, byte[] state) {
