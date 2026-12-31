@@ -114,4 +114,22 @@ class CachedChunkDeclarationTest {
 		for (int index = 0; index < digest.length; index++) digest[index] = (byte) index;
 		return digest;
 	}
+
+	@Test
+	void oneChunkPerMessageIsTheSmallestDeclarationThatIsAccepted() {
+		digests.received(OVERWORLD, new ChunkPos(0, 0), digest());
+		digests.installed(OVERWORLD, new ChunkPos(0, 0));
+
+		assertEquals(1, declare(area(1), 1));
+		assertThrows(IllegalArgumentException.class, () -> declare(area(1), 0));
+	}
+
+	@Test
+	void theWalkIsTheSquareAroundTheCenterInAFixedOrder() {
+		var positions = CachedChunkDeclaration.area(area(1));
+
+		assertEquals(List.of(new ChunkPos(-1, -1), new ChunkPos(-1, 0), new ChunkPos(-1, 1),
+			new ChunkPos(0, -1), new ChunkPos(0, 0), new ChunkPos(0, 1),
+			new ChunkPos(1, -1), new ChunkPos(1, 0), new ChunkPos(1, 1)), positions);
+	}
 }

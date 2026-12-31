@@ -135,4 +135,16 @@ class CachedChunkDigestsTest {
 		for (int index = 0; index < digest.length; index++) digest[index] = (byte) (seed * 17 + index);
 		return digest;
 	}
+
+	@Test
+	void aZeroLimitDeclaresNothingAndALimitIsHonoured() {
+		digests.received(OVERWORLD, new ChunkPos(0, 0), digest(1));
+		digests.installed(OVERWORLD, new ChunkPos(0, 0));
+		digests.received(OVERWORLD, new ChunkPos(1, 0), digest(2));
+		digests.installed(OVERWORLD, new ChunkPos(1, 0));
+		var positions = List.of(new ChunkPos(0, 0), new ChunkPos(1, 0));
+
+		assertEquals(List.of(), digests.declarable(OVERWORLD, positions, 0));
+		assertEquals(1, digests.declarable(OVERWORLD, positions, 1).size());
+	}
 }
