@@ -126,6 +126,12 @@ public final class SnapshotEntityRestore {
 		if (!level.getServer().isSameThread() || level.isHandlingTick()) {
 			throw new IllegalStateException("entity restore is not on the destination server thread outside level handling");
 		}
+		// Before anything is read: the manager has to agree with the status this chunk already reports, because every
+		// set below - the identities held elsewhere, the members that leave, the set the caller recaptures - is read
+		// through the level's lookup, and an entity the manager does not track is invisible to all of them while the
+		// chunk still holds it. Reconciling after those reads instead would leave what it makes visible unremoved, and
+		// the recapture would then count entities this replacement never decided about.
+		EntityRestoreCore.reconcileVisibility(level, position);
 		var graph = SnapshotEntityGraph.stage(batch);
 		var members = graph.members(position);
 		var memberIds = new HashSet<UUID>();

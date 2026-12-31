@@ -443,6 +443,13 @@ public final class BlockSectionFormat {
 	private static long[] pairTable(int paletteSize) {
 		long[] known = PAIR_TABLES.get(paletteSize);
 		if (known != null) return known;
+		long[] table = buildPairTable(paletteSize);
+		PAIR_TABLES.compareAndSet(paletteSize, null, table);
+		return table;
+	}
+
+	/** The table itself, without the memo: entry {@code pair} holds the two bits its indices set, or -1. */
+	static long[] buildPairTable(int paletteSize) {
 		int bits = bits(paletteSize);
 		int fieldMask = (1 << bits) - 1;
 		var table = new long[1 << (bits + bits)];
@@ -451,7 +458,6 @@ public final class BlockSectionFormat {
 			int second = pair >>> bits;
 			table[pair] = first >= paletteSize || second >= paletteSize ? -1L : (1L << first) | (1L << second);
 		}
-		PAIR_TABLES.compareAndSet(paletteSize, null, table);
 		return table;
 	}
 

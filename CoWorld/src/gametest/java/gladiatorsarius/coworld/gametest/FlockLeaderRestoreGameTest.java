@@ -154,9 +154,20 @@ public final class FlockLeaderRestoreGameTest {
 		followerId.set(follower.getUUID());
 		leader.discard();
 		follower.discard();
+		// The chunk reports its status the moment it is promoted, while the level's entity manager learns it from a
+		// notification the promotion only queues: an add that lands between the two goes into a section the manager
+		// does not treat as accessible, and the level then holds the member where its own lookup cannot find it. The
+		// wait above is for the chunk's status; this makes the manager's record of it agree, which is what the
+		// product's chunk install does: once at the top of SnapshotEntityRestore's replace, before anything is read
+		// from the chunk, and again in EntityRestoreCore.addVehiclesFirst before a chunk's first member is added.
+		EntityRestoreCore.reconcileVisibility(level, chunk);
 		var restoredLeader = restore(level, leaderId.get(), leaderState);
 		var restoredFollower = restore(level, followerId.get(), followerState);
 		if (restoredLeader == null || restoredFollower == null) return "the school could not be restored";
+		if (level.getEntity(leaderId.get()) != restoredLeader || level.getEntity(followerId.get()) != restoredFollower) {
+			return "the level did not take the restored school into its lookup: "
+				+ where(level, chunk, followerId.get(), restoredLeader);
+		}
 		restoredLeaderRef.set(restoredLeader);
 		restoredFollowerRef.set(restoredFollower);
 		// The install recaptures the row it just installed and refuses the chunk when the two differ, so the row a
