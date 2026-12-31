@@ -59,7 +59,7 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 		FileChannel snapshot = null;
 		boolean captured = false;
 		try {
-			if (Files.getFileStore(temp).getUsableSpace() < starts[entries + 1]) {
+			if (!hasRoom(Files.getFileStore(temp).getUsableSpace(), starts[entries + 1])) {
 				throw SyncFailure.writeFailure("not enough server storage to freeze the revision", null);
 			}
 			snapshot = FileChannel.open(temp, StandardOpenOption.READ, StandardOpenOption.WRITE,
@@ -86,7 +86,7 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 		throws IOException, SyncFailure {
 		int entries = manifest.manifest().size();
 		ExecutionSource resolver = new ExecutionSource(roots);
-		List<Future<?>> copies = new ArrayList<>(entries + 1);
+		List<Future<?>> copies = copySlots(entries);
 		for (int index = 0; index <= entries; index++) {
 			Path input = resolver.resolve(manifest, index);
 			long offset = starts[index];
@@ -114,6 +114,21 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 		if (failure != null) throw new IllegalStateException("frozen revision copy failed", failure);
 	}
 
+	/** Whether the server has room for a snapshot of this many bytes. */
+	private static boolean hasRoom(long usable, long needed) {
+		return usable >= needed;
+	}
+
+	/** The list of copy tasks, one per manifest entry and one for the runtime artifact. */
+	private static List<Future<?>> copySlots(int entries) {
+		return new ArrayList<>(entries + 1);
+	}
+
+	/** Whether a channel read has run out of bytes. */
+	private static boolean ended(int read) {
+		return read < 0;
+	}
+
 	private static void copyVerified(Path input, FileChannel output, long offset, long length, byte[] expected)
 		throws IOException, SyncFailure {
 		MessageDigest digest = ManifestBuilder.digest();
@@ -124,7 +139,7 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 			while (remaining > 0) {
 				buffer.clear().limit((int) Math.min(buffer.capacity(), remaining));
 				int read = source.read(buffer);
-				if (read < 0) {
+				if (ended(read)) {
 					throw SyncFailure.revisionChanged("source shrank during revision capture");
 				}
 				remaining -= read;
@@ -149,7 +164,7 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 		}
 		ByteBuffer data = ByteBuffer.allocate(length);
 		while (data.hasRemaining()) {
-			if (file.read(data, starts[index] + offset + data.position()) < 0) {
+			if (ended(file.read(data, starts[index] + offset + data.position()))) {
 				throw SyncFailure.revisionChanged("frozen revision ended early");
 			}
 		}
