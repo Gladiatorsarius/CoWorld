@@ -63,19 +63,6 @@ public final class EntityRestoreCore {
 	}
 
 	/**
-	 * Put a saved entity's state onto an entity that is already in this level, the same way {@link #create} puts it
-	 * onto a new one.
-	 */
-	public static void apply(ServerLevel level, Entity entity, CompoundTag data) {
-		Objects.requireNonNull(level, "level");
-		Objects.requireNonNull(entity, "entity");
-		Objects.requireNonNull(data, "data");
-		var problems = new ProblemReporter.Collector();
-		entity.load(TagValueInput.create(problems, level.registryAccess(), data.copy()));
-		EntityCapture.restoreOverlay(data, entity, uuid -> null);
-	}
-
-	/**
 	 * Whether a saved entity type is a player. A player is never a member of a transfer unit - it has its own authority
 	 * path - so both the snapshot graph and the group install refuse one, and this is the rule they share.
 	 */
@@ -207,13 +194,7 @@ public final class EntityRestoreCore {
 						throw new IllegalStateException("snapshot passenger refused its vehicle");
 					}
 				}
-				// An entity the level already holds as this very object is one the install put back rather than
-				// created: it never left, so there is nothing to add. Adding it would be the second entity with one
-				// UUID in the same tick, which the level's own lookup refuses while the removal it has not processed
-				// still names that UUID - the duplicate `UUID of added entity already exists` a chain run carries
-				// a thousand of.
-				if (level.getEntity(member.entity().getUUID()) != member.entity()
-					&& !level.addFreshEntity(member.entity())) {
+				if (!level.addFreshEntity(member.entity())) {
 					throw new IllegalStateException("level refused a snapshot entity");
 				}
 				added.put(entry.getKey(), member.entity());
