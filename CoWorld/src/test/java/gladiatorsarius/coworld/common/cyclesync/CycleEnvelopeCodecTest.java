@@ -599,4 +599,54 @@ class CycleEnvelopeCodecTest {
 
 		assertEquals(header.frontiers(), two.decode(two.encode(header, Map.of())).header().frontiers());
 	}
+
+	/** The header frame's own size is exactly the bytes the writer puts on the wire for it. */
+	@Test
+	void theHeaderFrameSizeIsTheBytesTheWriterWrites() {
+		var header = header(7, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of());
+		int written = codec.encode(header, Map.<Target, Change>of()).length - PREFIX_BYTES - MARKER_BYTES;
+
+		assertEquals(written, codec.headerFrameBytes(header));
+	}
+
+	/** An envelope exactly at the byte bound still travels both ways; one byte over is refused both ways. */
+	@Test
+	void acceptsAnEnvelopeExactlyAtItsByteBoundAndRefusesOneByteOver() {
+		var header = header(7, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		byte[] encoded = codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1)));
+
+		var exact = new CycleEnvelopeCodec(new Limits(encoded.length, 8, 8, 8, 8, 64, 1_000));
+		assertArrayEquals(encoded, exact.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1))));
+		assertEquals(1, exact.decode(encoded).records().size());
+
+		var oneShort = new CycleEnvelopeCodec(new Limits(encoded.length - 1, 8, 8, 8, 8, 64, 1_000));
+		assertThrows(IllegalArgumentException.class,
+			() -> oneShort.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1))));
+		assertThrows(IllegalArgumentException.class, () -> oneShort.decode(encoded));
+	}
+
+	/** A record exactly at its payload bound still travels; one byte over is refused. */
+	@Test
+	void acceptsARecordExactlyAtItsPayloadBoundAndRefusesOneByteOver() {
+		var header = header(7, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+		Change change = new Change(A, 3, 41, 9, new byte[]{1, 2, 3, 4});
+
+		var exact = new CycleEnvelopeCodec(new Limits(100_000, 8, 8, 8, 8, 64, 4));
+		assertEquals(1, exact.decode(exact.encode(header, Map.of(A, change))).records().size());
+
+		var oneShort = new CycleEnvelopeCodec(new Limits(100_000, 8, 8, 8, 8, 64, 3));
+		assertThrows(IllegalArgumentException.class, () -> oneShort.encode(header, Map.of(A, change)));
+	}
+
+	/** The last chunk, entity group and inventory target each bound allows still travel. */
+	@Test
+	void acceptsTheLastChunkGroupAndInventoryTargetItsBoundAllows() {
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)), GROUP_ID)), Set.of(A, GROUP));
+		var tight = new CycleEnvelopeCodec(new Limits(100_000, 8, 1, 1, 2, 64, 1_000));
+
+		var records = Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1), GROUP, groupChange(GROUP, 3, 41, 1));
+
+		assertEquals(header.frontiers(), tight.decode(tight.encode(header, records)).header().frontiers());
+		assertEquals(Set.of(A, GROUP), tight.decode(tight.encode(header, records)).header().inventory());
+	}
 }
