@@ -24,6 +24,27 @@ class BandSummaryTest {
                 List.of(new BandSummary.Proposed(-17, -48, -24, "minecraft:redstone_wire[power=3]", null, List.of())));
     }
 
+
+    /**
+     * A summary of the boundary (-2,-2)-(-1,-2) with the fields the validation tests vary. Every test below
+     * moves one field at a time off the value the others keep, so a refusal names the field it is about.
+     */
+    private static BandSummary summary(String dimension, String gameVersion, String modSetIdentity,
+                                       long generation, long version, int minY, int maxY, int chunkX,
+                                       List<String> palette, List<BandSummary.Fact> facts,
+                                       List<BandSummary.Shape> shapes, List<BandSummary.Proposed> proposed,
+                                       List<BandSummary.Proposal> proposals) {
+        return new BandSummary(dimension, -2, -2, -1, -2, chunkX, -2, generation, version, gameVersion,
+                modSetIdentity, 1, minY, maxY, true, palette, new int[BandSummary.cells(minY, maxY)],
+                facts, shapes, proposed, proposals);
+    }
+
+    private static BandSummary plain(long generation, long version, int minY, int maxY, int chunkX,
+                                     List<String> palette, List<BandSummary.Proposal> proposals) {
+        return summary("test:world", "26.3", "4f9c", generation, version, minY, maxY, chunkX, palette,
+                List.of(), List.of(), List.of(), proposals);
+    }
+
     private static int[] empty() {
         return new int[BandSummary.cells(MIN_Y, MAX_Y)];
     }
@@ -203,5 +224,99 @@ class BandSummaryTest {
         var proposal = new BandSummary.Proposal(-18, MAX_Y, -24, -17, MAX_Y, -24, List.of(), List.of());
 
         assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    @Test
+    void acceptsADimensionAtItsCharBoundAndRefusesOneOver() {
+        assertEquals("d".repeat(BandSummary.MAX_DIMENSION_CHARS),
+                summary("d".repeat(BandSummary.MAX_DIMENSION_CHARS), "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y, -2,
+                        List.of("minecraft:air"), List.of(), List.of(), List.of(), List.of()).dimension());
+        assertThrows(IllegalArgumentException.class,
+                () -> summary("d".repeat(BandSummary.MAX_DIMENSION_CHARS + 1), "26.3", "4f9c", 3, 7,
+                        MIN_Y, MAX_Y, -2, List.of("minecraft:air"), List.of(), List.of(), List.of(), List.of()));
+    }
+
+    @Test
+    void acceptsAGameVersionAtItsCharBoundAndRefusesOneOver() {
+        assertEquals("1".repeat(BandSummary.MAX_VERSION_CHARS),
+                summary("test:world", "1".repeat(BandSummary.MAX_VERSION_CHARS), "4f9c", 3, 7, MIN_Y, MAX_Y,
+                        -2, List.of("minecraft:air"), List.of(), List.of(), List.of(), List.of()).gameVersion());
+        assertThrows(IllegalArgumentException.class,
+                () -> summary("test:world", "1".repeat(BandSummary.MAX_VERSION_CHARS + 1), "4f9c", 3, 7,
+                        MIN_Y, MAX_Y, -2, List.of("minecraft:air"), List.of(), List.of(), List.of(), List.of()));
+    }
+
+    @Test
+    void acceptsAModSetIdentityAtItsCharBoundAndRefusesOneOver() {
+        assertEquals("a".repeat(BandSummary.MAX_IDENTITY_CHARS),
+                summary("test:world", "26.3", "a".repeat(BandSummary.MAX_IDENTITY_CHARS), 3, 7, MIN_Y, MAX_Y,
+                        -2, List.of("minecraft:air"), List.of(), List.of(), List.of(), List.of()).modSetIdentity());
+        assertThrows(IllegalArgumentException.class,
+                () -> summary("test:world", "26.3", "a".repeat(BandSummary.MAX_IDENTITY_CHARS + 1), 3, 7,
+                        MIN_Y, MAX_Y, -2, List.of("minecraft:air"), List.of(), List.of(), List.of(), List.of()));
+    }
+
+    /** Revision zero is the first one: a fresh band is not a negative one. */
+    @Test
+    void acceptsTheFirstRevisionOfABand() {
+        var first = plain(0, 0, MIN_Y, MAX_Y, -2, List.of("minecraft:air"), List.of());
+
+        assertEquals(0, first.generation());
+        assertEquals(0, first.version());
+    }
+
+    @Test
+    void refusesABandWhoseHeightEndsWhereItStarts() {
+        assertThrows(IllegalArgumentException.class,
+                () -> plain(3, 7, MIN_Y, MIN_Y, -2, List.of("minecraft:air"), List.of()));
+    }
+
+    @Test
+    void acceptsABandOfTheFullBuildHeight() {
+        var full = plain(3, 7, 0, 4096, -2, List.of("minecraft:air"), List.of());
+
+        assertEquals(4096, full.maxYExclusive() - full.minY());
+    }
+
+    @Test
+    void refusesABandOneLayerOverTheFullBuildHeight() {
+        assertThrows(IllegalArgumentException.class,
+                () -> plain(3, 7, 0, 4097, -2, List.of("minecraft:air"), List.of()));
+    }
+
+    /** The height a band carries is its own extent, whatever its two ends add up to. */
+    @Test
+    void acceptsABandWhoseEndsSitHighInTheWorld() {
+        var high = plain(3, 7, 3000, 4000, -2, List.of("minecraft:air"), List.of());
+
+        assertEquals(1000, high.maxYExclusive() - high.minY());
+    }
+
+    @Test
+    void refusesABandWhoseChunkIsNotPartOfItsBoundary() {
+        assertThrows(IllegalArgumentException.class,
+                () -> plain(3, 7, MIN_Y, MAX_Y, 5, List.of("minecraft:air"), List.of()));
+    }
+
+    @Test
+    void acceptsAPaletteTokenAtItsCharBound() {
+        var token = "minecraft:block[" + "x".repeat(BandTokens.MAX_TOKEN_CHARS - 17) + "]";
+        assertEquals(BandTokens.MAX_TOKEN_CHARS, token.length());
+
+        assertEquals(List.of(token), plain(3, 7, MIN_Y, MAX_Y, -2, List.of(token), List.of()).palette());
+    }
+
+    @Test
+    void acceptsEveryProposalItMayCarryAndRefusesOneMore() {
+        var proposals = new ArrayList<BandSummary.Proposal>(BandSummary.MAX_PROPOSALS);
+        for (int i = 0; i < BandSummary.MAX_PROPOSALS; i++) {
+            proposals.add(new BandSummary.Proposal(-18, -48, -24, -17, -48, -24, List.of(), List.of()));
+        }
+        assertEquals(BandSummary.MAX_PROPOSALS,
+                plain(3, 7, MIN_Y, MAX_Y, -2, List.of("minecraft:air"), proposals).proposals().size());
+
+        proposals.add(new BandSummary.Proposal(-18, -48, -24, -17, -48, -24, List.of(), List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> plain(3, 7, MIN_Y, MAX_Y, -2, List.of("minecraft:air"), proposals));
     }
 }
