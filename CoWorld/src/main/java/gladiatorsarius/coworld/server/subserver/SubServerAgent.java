@@ -532,6 +532,10 @@ public final class SubServerAgent {
 				destination.offer(offer, ownership.session().orElse(null));
 				CoWorldLog.debug("[subserver] offer attempt={} held={} preparing_state={}", offer.attemptId(), held,
 					preparing);
+				// A consolidation attempt is only answerable by a source that holds it, and nothing else tells the real
+				// server that this one does. The answer is small and carries no state.
+				send(HandoverRelay.frame(new gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Attempt(
+					offer.attemptId(), held)));
 			}
 			case HandoverPackets.Stop stop -> {
 				// Admit first: a stop the book refuses for room must leave ownership and the offers exactly as they
@@ -628,6 +632,23 @@ public final class SubServerAgent {
 					restoring.add(dropped);
 				}
 				CoWorldLog.debug("[subserver] abort attempt={}", abort.attemptId());
+				// The real server gave this attempt up, so this child no longer holds it: that release is what retires
+				// the real server's reservation for it.
+				send(HandoverRelay.frame(new gladiatorsarius.coworld.common.protocol.ConsolidationPackets.Attempt(
+					abort.attemptId(), false)));
+			}
+			case gladiatorsarius.coworld.common.protocol.ConsolidationPackets.PrepareRequest request -> {
+				// The answer is this child's own observation of the units it owns, or nothing: a partial observation
+				// would claim a boundary the child never reached.
+				var prepared = ChildPreparedObservation.of(request.dimension(), request.chunks(), ownership, versions);
+				if (prepared.isEmpty()) {
+					CoWorldLog.debug("[subserver] consolidation prepare dropped chunks={} reason=not this child's to attest",
+						request.chunks().size());
+					return;
+				}
+				send(HandoverRelay.frame(prepared.get()));
+				CoWorldLog.debug("[subserver] consolidation prepared chunks={} histories={}",
+					request.chunks().size(), prepared.get().histories().size());
 			}
 			default -> CoWorldLog.debug("[subserver] handover step ignored kind={}", payload.type().id());
 		}

@@ -1,0 +1,242 @@
+package gladiatorsarius.coworld.server.ownership;
+
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Boundary;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier;
+import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History;
+import gladiatorsarius.coworld.common.protocol.ConsolidationPackets;
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.ConsolidationHold;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.FinalState;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Ownership;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** How far a live hold gets without, and then with, everything the ledger needs to start an attempt. */
+class ConsolidationCoordinatorTest {
+    private static final Identifier WORLD = Identifier.fromNamespaceAndPath("test", "world");
+    private static final String DIMENSION = WORLD.toString();
+    private static final ChunkPos A = new ChunkPos(0, 0);
+    private static final ChunkPos B = new ChunkPos(1, 0);
+    private static final UUID HISTORY_ID = new UUID(0, 11);
+    private static final SubServer ALICE = new SubServer(new UUID(0, 1));
+    private final OwnershipLedger ledger = new OwnershipLedger(10);
+    private final ConsolidationDriver driver = new ConsolidationDriver(ledger, 64);
+
+    @Test
+    void aHoldWhoseSourcesHaveNotReportedDoesNotBegin() {
+        var hold = holdOfBoth();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.empty());
+
+        assertTrue(coordinator.begin(hold, 6).isEmpty());
+    }
+
+    @Test
+    void aHoldWhoseSourceHasNoAdmittedScopeDoesNotBegin() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.empty());
+
+        assertTrue(coordinator.begin(hold, 6).isEmpty());
+    }
+
+    @Test
+    void aHoldWhoseSourcesAllReportAndHoldAScopeBegins() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var cycles = new CompletedCycles(ALICE.sessionId(), 0,
+                Map.of(new History(DIMENSION, HISTORY_ID), new Frontier(1, 2,
+                        Map.of(new Chunk(DIMENSION, A.x(), A.z()), new Boundary(2, 0),
+                                new Chunk(DIMENSION, B.x(), B.z()), new Boundary(2, 0)), Set.of())),
+                Set.of(),
+                Map.of(new Chunk(DIMENSION, A.x(), A.z()), 0L, new Chunk(DIMENSION, B.x(), B.z()), 0L),
+                0, 100, 8, 1L << 24);
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles));
+
+        var group = coordinator.begin(hold, 6);
+
+        assertTrue(group.isPresent(), "the hold reached a group");
+        assertEquals(1, group.get().sources().size());
+    }
+
+    @Test
+    void everySourceIsOfferedItsOwnAttemptOnce() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+
+        coordinator.expose(group, 6);
+        coordinator.expose(group, 7);
+
+        assertEquals(1, sent.size(), "the hold's one source is offered one attempt");
+        var offer = assertInstanceOf(HandoverPackets.Offer.class, sent.getFirst());
+        assertEquals(Set.of(A, B), offer.unit().chunks());
+        assertEquals(HandoverPackets.OwnerRef.REAL_SERVER, offer.destination());
+    }
+
+    @Test
+    void aSourceThatHoldsItsAttemptIsRegistered() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+
+        assertTrue(ledger.requestConsolidationStops(group, true, 6).isEmpty(),
+            "no stop is requested before the source answers");
+
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+
+        assertTrue(ledger.requestConsolidationStops(group, true, 6).isPresent(),
+            "the source's own answer is its registration");
+    }
+
+    @Test
+    void aSourceThatLetsGoRetiresTheHold() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+
+        assertTrue(coordinator.expire(hold, 20), "the hold's deadline passed");
+        var abort = assertInstanceOf(HandoverPackets.Abort.class, sent.getLast());
+        assertEquals(attemptId, abort.attemptId());
+
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, false), 20);
+
+        assertTrue(ledger.reserveConsolidation(new TransferUnit(WORLD, Set.of(A, B)),
+                Map.of(A, new Ownership(ALICE, 1), B, new Ownership(ALICE, 1)), 21).isPresent(),
+            "the released attempt gives its reservation back");
+    }
+
+    @Test
+    void aStopRequestGoesOutOnceEverySourceHasRegistered() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+
+        coordinator.requestStops(group, true, 6);
+        assertTrue(sent.stream().noneMatch(payload -> payload instanceof HandoverPackets.Stop),
+            "a source that has not registered is not asked to stop");
+
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+        coordinator.requestStops(group, true, 6);
+        var stop = assertInstanceOf(HandoverPackets.Stop.class, sent.getLast());
+        assertEquals(attemptId, stop.attemptId());
+        assertEquals(Set.of(A, B), stop.unit().chunks());
+
+        int sentSoFar = sent.size();
+        coordinator.requestStops(group, true, 7);
+        assertEquals(sentSoFar, sent.size(), "the group is asked to stop once");
+    }
+
+    @Test
+    void aSourceStopIsAnsweredHereAndAnUnknownAttemptIsNot() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+        coordinator.requestStops(group, true, 6);
+
+        assertTrue(coordinator.handles(attemptId), "the exposed attempt is this server's");
+        var marker = new HandoverPackets.FinalMarker(attemptId, new HandoverPackets.FinalState(
+            Map.of(A, 2L, B, 2L),
+            new HandoverPackets.Boundary(Map.of(A, new HandoverPackets.Frontier(3, 2),
+                B, new HandoverPackets.Frontier(3, 2))),
+            new UUID(0, 99)));
+        assertTrue(coordinator.received(ALICE, marker, 7), "the stop is this server's to record");
+        assertFalse(coordinator.received(ALICE, new HandoverPackets.FinalMarker(attemptId + 1, marker.state()), 7),
+            "an attempt this server never exposed belongs to the handover book");
+        assertFalse(coordinator.received(new SubServer(new UUID(0, 2)), marker, 7),
+            "another source cannot answer for an attempt it does not hold");
+
+        assertTrue(coordinator.expire(hold, 40), "the hold's deadline passed");
+        var abort = assertInstanceOf(HandoverPackets.Abort.class, sent.getLast());
+        assertEquals(attemptId, abort.attemptId());
+        assertTrue(abort.cancelStop(), "an aborted hold tells the source to let the attempt go");
+    }
+
+    private CompletedCycles cycles() {
+        return new CompletedCycles(ALICE.sessionId(), 0,
+                Map.of(new History(DIMENSION, HISTORY_ID), new Frontier(1, 2,
+                        Map.of(new Chunk(DIMENSION, A.x(), A.z()), new Boundary(2, 0),
+                                new Chunk(DIMENSION, B.x(), B.z()), new Boundary(2, 0)), Set.of())),
+                Set.of(),
+                Map.of(new Chunk(DIMENSION, A.x(), A.z()), 0L, new Chunk(DIMENSION, B.x(), B.z()), 0L),
+                0, 100, 8, 1L << 24);
+    }
+
+    private void prepared(ConsolidationHold hold) {
+        var preparation = new ConsolidationPreparation(ledger);
+        var observation = new ConsolidationPackets.Prepared(List.of(new ConsolidationPackets.History(WORLD,
+                HISTORY_ID, 2, Map.of(A, 2L, B, 2L))));
+        var applied = new CompletedCycles.InstalledScope(0,
+                Map.of(new History(DIMENSION, HISTORY_ID), new Frontier(1, 2,
+                        Map.of(new Chunk(DIMENSION, A.x(), A.z()), new Boundary(2, 0),
+                                new Chunk(DIMENSION, B.x(), B.z()), new Boundary(2, 0)), Set.of())),
+                Set.of());
+        assertTrue(preparation.record(hold, ALICE, observation, applied, 6).isPresent());
+    }
+
+    private ConsolidationHold holdOfBoth() {
+        offload(unit(A));
+        offload(unit(B));
+        var expected = Map.of(A, new Ownership(ALICE, 1), B, new Ownership(ALICE, 1));
+        return ledger.reserveConsolidation(new TransferUnit(WORLD, Set.of(A, B)), expected, 5).orElseThrow();
+    }
+
+    private void offload(TransferUnit unit) {
+        var offer = ledger.offer(unit, INSTANCE, ALICE, 1).orElseThrow();
+        var ready = new OwnershipLedger.Boundary(unit.chunks().stream()
+                .collect(Collectors.toMap(chunk -> chunk, chunk -> new OwnershipLedger.Frontier(0, 0))));
+        var stopped = new FinalState(unit.chunks().stream().collect(Collectors.toMap(chunk -> chunk, chunk -> 0L)),
+                new OwnershipLedger.Boundary(unit.chunks().stream()
+                        .collect(Collectors.toMap(chunk -> chunk, chunk -> new OwnershipLedger.Frontier(1, 1)))),
+                new UUID(0, offer.id()));
+        assertTrue(ledger.ready(offer, ALICE, ready, 2));
+        assertTrue(ledger.requestStop(offer, true, 3));
+        assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, 4));
+        ledger.destinationInstalled(offer, ALICE, stopped, 4).orElseThrow();
+    }
+
+    private static TransferUnit unit(ChunkPos chunk) {
+        return new TransferUnit(WORLD, Set.of(chunk));
+    }
+}

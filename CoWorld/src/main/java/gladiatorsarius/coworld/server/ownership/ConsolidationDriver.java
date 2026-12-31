@@ -5,6 +5,7 @@ import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.ConsolidationHold;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Ownership;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
@@ -14,6 +15,8 @@ import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner.Plan;
 import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
 import gladiatorsarius.coworld.server.redstone.TopologyChangeDecision;
+import gladiatorsarius.coworld.common.protocol.ConsolidationPackets;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
@@ -36,13 +39,32 @@ import java.util.Objects;
  * only, like the topology, the ledger and the classifier it reads.
  */
 public final class ConsolidationDriver {
+    /** Where one source session is reachable: the real server reaches it through that client's connection. */
+    @FunctionalInterface
+    public interface Peers {
+        void deliver(SubServer source, CustomPacketPayload payload);
+    }
+
+    /**
+     * Where a hold's expiry goes, when the caller wants to route it itself. Without one the driver releases the hold
+     * through the ledger exactly as before.
+     */
+    @FunctionalInterface
+    public interface Expiry {
+        /** @return whether the expiry entered the abort path, so this hold is no longer one the driver acts on */
+        boolean expire(ConsolidationHold hold, long now);
+    }
+
     private final OwnershipLedger ledger;
     private final int maxSetChunks;
+    private Peers peers = (source, payload) -> { };
+    private Expiry expiry;
     private final Map<Identifier, TopologyChangeDecision> decisions = new HashMap<>();
     private final List<ConsolidationHold> holds = new ArrayList<>();
 
     public ConsolidationDriver(OwnershipLedger ledger, int maxSetChunks) {
         this.ledger = Objects.requireNonNull(ledger);
+        this.expiry = (hold, now) -> this.ledger.expireConsolidation(hold, now).isPresent();
         if (maxSetChunks <= 0) throw new IllegalArgumentException("non-positive set cap");
         this.maxSetChunks = maxSetChunks;
     }
@@ -78,12 +100,40 @@ public final class ConsolidationDriver {
         }
     }
 
+    /** Every live hold, in the order they were placed. Read-only: the driver still owns expiry. */
+    public java.util.List<ConsolidationHold> holds() {
+        return java.util.Collections.unmodifiableList(holds);
+    }
+
+    /** Route a hold's preparation request to a source session; without peers nothing is asked. */
+    public void peers(Peers peers) {
+        this.peers = Objects.requireNonNull(peers);
+    }
+
+    /**
+     * The live hold whose unit is exactly these chunks in this dimension, or null. A preparation observation arrives
+     * without an attempt id - the hold is what it names - and a unit under a live hold is unique, because the ledger
+     * refuses a second hold on any member.
+     */
+    public ConsolidationHold live(Identifier dimension, java.util.Set<ChunkPos> chunks) {
+        if (dimension == null || chunks == null || chunks.isEmpty()) return null;
+        for (var hold : holds) {
+            if (hold.unit().dimension().equals(dimension) && hold.unit().chunks().equals(chunks)) return hold;
+        }
+        return null;
+    }
+
+    /** Route expiry through the caller, which retains the ledger's cancellation work for that hold. */
+    public void expiry(Expiry expiry) {
+        this.expiry = Objects.requireNonNull(expiry);
+    }
+
     /** Expires every hold whose deadline passed, so a set is never pinned for longer than one decision needs. */
     public void tick(long now) {
         if (holds.isEmpty()) {
             return;
         }
-        holds.removeIf(hold -> ledger.expireConsolidation(hold, now).isPresent());
+        holds.removeIf(hold -> expiry.expire(hold, now));
     }
 
     private void hold(TransferUnit unit, Plan plan, long serverTick) {
@@ -101,6 +151,10 @@ public final class ConsolidationDriver {
             return;
         }
         holds.add(hold);
+        // A hold is only useful once its sources have said what they prepared, and a source cannot know a hold was
+        // placed, so the request goes out with the hold itself.
+        var request = new ConsolidationPackets.PrepareRequest(unit.dimension(), unit.chunks());
+        sources.remote().keySet().forEach(source -> peers.deliver(source, request));
         // The expiry is the ledger's, not this driver's: the hold expires at the ledger's handover offer timeout
         // (handover_offer_timeout_ticks, 100 ticks by default), so naming a tick count here would be a second,
         // wrong answer to a question the ledger already owns.

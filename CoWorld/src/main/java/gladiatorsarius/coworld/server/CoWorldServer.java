@@ -70,6 +70,8 @@ import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
 import gladiatorsarius.coworld.server.ownership.ClaimEligibility;
 import gladiatorsarius.coworld.server.ownership.ClaimRounds;
 import gladiatorsarius.coworld.server.ownership.ConsolidationDriver;
+import gladiatorsarius.coworld.server.ownership.ConsolidationCoordinator;
+import gladiatorsarius.coworld.server.ownership.ConsolidationPreparation;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneRuleGate;
 import gladiatorsarius.coworld.server.redstone.capture.BandChangeTrigger;
@@ -82,6 +84,7 @@ import gladiatorsarius.coworld.server.deltasync.ServerChunkInstall;
 import gladiatorsarius.coworld.server.deltasync.ServerCycleLanes;
 import gladiatorsarius.coworld.server.sync.ServerSyncCoordinator;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import gladiatorsarius.coworld.common.protocol.ConsolidationPackets;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
 import gladiatorsarius.coworld.common.protocol.InputPackets;
@@ -174,6 +177,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		return borders;
 	}
 	private static ConsolidationDriver consolidation;
+	private static ConsolidationPreparation consolidationPreparation;
+	private static ConsolidationCoordinator consolidationCoordinator;
 	private static OwnershipSpine ownership;
 	private static OwnershipSessions ownershipSessions;
 	/** Hand-back requests raised off the server thread by the ping monitor and the TPS guard, drained by the tick. */
@@ -361,6 +366,35 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			// A cross-owner piston move only exists while something is offloaded, so the verdict is only worth asking
 			// then; the book stays empty exactly like the consolidation driver it feeds.
 			PistonMoveDeferral.install(consolidation == null ? null : ownership.ledger());
+			// The preparation half of a hold: a source's observation becomes the ledger's receipt for that exact hold,
+			// which is what beginConsolidation needs before any source can be asked to stop.
+			consolidationPreparation = consolidation == null ? null : new ConsolidationPreparation(ownership.ledger());
+			consolidationCoordinator = consolidation == null || cycleLanes == null ? null
+				: new ConsolidationCoordinator(ownership.ledger(), consolidation, session -> {
+					var lanes = cycleLanes;
+					return lanes == null ? java.util.Optional.empty() : lanes.cycles(session.sessionId());
+				});
+			if (consolidation != null) {
+				// A hold asks its sources for the observation they prepared, through the client that hosts each one.
+				// The attempt's own offer and abort take the same route, and the driver's expiry is the coordinator's
+				// to dispatch, because the ledger's cancellation work for a hold is retained there.
+				ConsolidationDriver.Peers sourcePeers = (source, payload) -> {
+					var lanes = ownershipSessions;
+					if (lanes == null) return;
+					for (var player : server.getPlayerList().getPlayers()) {
+						if (source.sessionId().equals(lanes.session(player.getUUID()))) {
+							ServerPlayNetworking.send(player, payload);
+							return;
+						}
+					}
+				};
+				consolidation.peers(sourcePeers);
+				var attemptGroups = consolidationCoordinator;
+				if (attemptGroups != null) {
+					attemptGroups.peers(sourcePeers::deliver);
+					consolidation.expiry(attemptGroups::expire);
+				}
+			}
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();
 			offloadEnabled = config.offloadEnabled();
 			offloadLevel = config.offloadLevel();
@@ -514,6 +548,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			snapshotSessions = null;
 			borders = null;
 			consolidation = null;
+			consolidationPreparation = null;
+			consolidationCoordinator = null;
 			ownership = null;
 			ownershipSessions = null;
 			handovers = null;
@@ -689,6 +725,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			}
 			var consolidations = consolidation;
 			if (consolidations != null) consolidations.tick(server.getTickCount());
+			var consolidationGroups = consolidationCoordinator;
+			if (consolidationGroups != null) consolidationGroups.tick(server.getTickCount());
 			if (driver != null) driver.tick(server);
 			var lanes = cycleLanes;
 			if (lanes != null) closeTimedOutSessions(lanes.tick(server.getTickCount()));
@@ -743,6 +781,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		});
 		ServerPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE,
 			(payload, context) -> receiveCycle(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(ConsolidationPackets.Prepared.TYPE,
+			(payload, context) -> {
+				var player = context.player();
+				context.server().execute(() -> receiveConsolidationPrepared(player, payload));
+			});
+		ServerPlayNetworking.registerGlobalReceiver(ConsolidationPackets.Attempt.TYPE,
+			(payload, context) -> {
+				var player = context.player();
+				context.server().execute(() -> receiveConsolidationAttempt(player, payload));
+			});
 		ServerPlayNetworking.registerGlobalReceiver(InputPackets.Watermark.TYPE,
 			(payload, context) -> receiveWatermark(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(RejoinPackets.ChunkHashes.TYPE,
@@ -1331,6 +1379,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 */
 	private static void receiveHandover(OwnershipLedger.Owner reporter, CustomPacketPayload payload,
 										MinecraftServer server) {
+		// A consolidation attempt rides the same link as a handover, but its attempt id is this server's own and the
+		// handover book has no offer for it, so the frame is answered here before it can be dropped as unknown.
+		var consolidations = consolidationCoordinator;
+		if (consolidations != null && payload instanceof HandoverPackets.FinalMarker marker
+				&& reporter instanceof OwnershipLedger.SubServer source && consolidations.handles(marker.attemptId())) {
+			consolidations.received(source, marker, server.getTickCount());
+			return;
+		}
 		var coordinator = handovers;
 		if (coordinator != null) coordinator.receive(reporter, payload, server.getTickCount());
 	}
@@ -1407,6 +1463,59 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (session == null) return;
 		verification.report(report.attemptId(), new OwnershipLedger.SubServer(session), report.digests(),
 			server.getTickCount());
+	}
+
+	/**
+	 * One source's prepared observation for a live consolidation hold. The hold is found by the chunks the observation
+	 * names, the destination's side of the receipt is this session's own installed scope, and the answer is the receipt
+	 * for exactly that observation. A hold that is not live, a session that owns nothing and a scope that is not there
+	 * all answer nothing: preparation is evidence, and evidence that cannot be built is not sent.
+	 */
+	private static void receiveConsolidationPrepared(ServerPlayer player, ConsolidationPackets.Prepared prepared) {
+		var driver = consolidation;
+		var lanes = cycleLanes;
+		var owned = ownershipSessions;
+		var preparation = consolidationPreparation;
+		var server = player.level().getServer();
+		if (driver == null || lanes == null || owned == null || preparation == null || server == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		var histories = prepared.histories();
+		var chunks = new java.util.HashSet<ChunkPos>();
+		for (var history : histories) chunks.addAll(history.versions().keySet());
+		var hold = driver.live(histories.getFirst().dimension(), chunks);
+		if (hold == null) {
+			CoWorldLog.debug("[redstone] consolidation prepared without a live hold session={} chunks={}", session,
+				chunks.size());
+			return;
+		}
+		var applied = lanes.installedScope(session);
+		var receipt = applied.isEmpty() ? java.util.Optional.<ConsolidationPackets.Applied>empty()
+			: preparation.record(hold, new OwnershipLedger.SubServer(session), prepared, applied.get(),
+				server.getTickCount());
+		if (receipt.isEmpty()) {
+			CoWorldLog.debug("[redstone] consolidation prepared refused session={} chunks={} histories={}", session,
+				chunks.size(), histories.size());
+			return;
+		}
+		ServerPlayNetworking.send(player, receipt.get());
+		CoWorldLog.debug("[redstone] consolidation prepared recorded session={} chunks={} histories={}", session,
+			chunks.size(), histories.size());
+	}
+
+	/**
+	 * One source's answer about the consolidation attempt its offer named: whether this child holds it, or has let it
+	 * go. The session comes from the connection that sent it, so a child cannot answer for another, and a connection
+	 * without an accepted session has no endpoint to answer for.
+	 */
+	private static void receiveConsolidationAttempt(ServerPlayer player, ConsolidationPackets.Attempt answer) {
+		var groups = consolidationCoordinator;
+		var owned = ownershipSessions;
+		var server = player.level().getServer();
+		if (groups == null || owned == null || server == null) return;
+		var session = owned.session(player.getUUID());
+		if (session == null) return;
+		groups.received(new OwnershipLedger.SubServer(session), answer, server.getTickCount());
 	}
 
 	/**

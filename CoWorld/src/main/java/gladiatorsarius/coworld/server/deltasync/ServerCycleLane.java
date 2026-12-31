@@ -116,6 +116,16 @@ public final class ServerCycleLane {
 		return session;
 	}
 
+	/** The admission book behind this lane, for a caller that has to answer for the whole session. */
+	public CompletedCycles cycles() {
+		return cycles.cycles();
+	}
+
+	/** What this lane has installed, in the shape a preparation receipt is compared against. */
+	public Optional<CompletedCycles.InstalledScope> installedScope() {
+		return cycles.installedScope();
+	}
+
 	/** The frontier this lane was opened at, which the owner's first cycle has to continue. */
 	public Map<History, Frontier> baseline() {
 		return baseline;

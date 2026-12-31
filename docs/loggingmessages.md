@@ -90,8 +90,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 
 ## Debug
 
-| Logger | Tag | Message | Purpose |
-|---|---|---|---|
 | `CoWorldClient` | `[handshake]` | `hello not sent reason={}` | The same refusal on a join with no server address, so singleplayer stays quiet. |
 | `CoWorldServer` | `[handshake]` | `hello accepted player={} radius={} schema={}:{} protocol={}` | Hello validation inputs and requested radius. |
 | `CoWorldServer` | `[handshake]` | `probe queued player={} sequence={} id={} queued_ns={}` | Keepalive probe queued for sending. |
@@ -294,6 +292,21 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `child handed back on disconnect` | The connection to the real server ended and this client's child was handed back on the hand-back thread: the link is dropped and the child stopped, so a later frame finds no child instead of a dead link. |
 | `CoWorldClient` | `[subserver]` | `launch refused verdict={}` | A launch was refused because the server's mod-state verdict did not permit it: unverified evidence and a veto both refuse. |
 | `CoWorldServer` | `[redstone]` | `consolidation held unit={} owners={} members={} granted_at={}` | A resulting set spanning owners was reserved, so the triggering operation stays deferred. The expiry is the ledger's (`handover_offer_timeout_ticks`), not this driver's, so the line names the tick the hold was granted at instead of inventing an end. |
+| `CoWorldServer` | `[redstone]` | `consolidation stop requested attempt={} session={} chunks={}` | The ledger accepted the whole group's stop request, so this source was asked to stop at its next completed tick: the attempt it was offered, the session it went to and the chunk count of the unit it holds. |
+| `CoWorldServer` | `[redstone]` | `consolidation stop refused attempt={} session={}` | A source reported the state it stopped at and the ledger would not take it: the attempt is not live any more, the stop arrived before the group's stops were requested, or the state does not cover the unit at the generations the offer named. |
+| `CoWorldServer` | `[redstone]` | `consolidation stopped attempt={} session={} chunks={}` | A source stopped at a completed tick and its final state became the ledger's evidence for that endpoint, which is also what an abort resumes it from. |
+| `CoWorldServer` | `[redstone]` | `consolidation prepared without a live hold session={} chunks={}` | A source reported a prepared observation for chunks no live consolidation hold covers, so nothing was recorded and no receipt was sent. |
+| `CoWorldServer` | `[redstone]` | `consolidation prepared refused session={} chunks={} histories={}` | A prepared observation reached a live hold but the ledger would not take it: the members, the generation or the destination's own installed scope did not match what the hold covers. |
+| `CoWorldServer` | `[redstone]` | `consolidation prepared recorded session={} chunks={} histories={}` | A source's prepared observation became the ledger's receipt for the hold and the receipt went back to that session. |
+| `CoWorldServer` | `[redstone]` | `consolidation began unit={} sources={} members={}` | A live hold reached a group: every remote source had reported its prepared observation, every source's admitted scope covered its held members, and the ledger started the attempt. `unit` is how many chunks the hold covers, `sources` how many sessions own them, `members` how many members the hold names. |
+| `CoWorldServer` | `[subserver]` | `consolidation prepare dropped chunks={} reason=not this child's to attest` | The real server asked the child for the observation it prepared for a hold, and the child could not attest it whole: a requested chunk is not one it owns, a unit has no generation, a member has no completed boundary, or one history's members disagree about their tick. Nothing is sent. |
+| `CoWorldServer` | `[subserver]` | `consolidation prepared chunks={} histories={}` | The child answered a preparation request with its own observation of the units it owns, with how many chunks were asked for and how many histories the answer carries. |
+| `CoWorldServer` | `[redstone]` | `consolidation offered attempt={} session={} chunks={}` | One source was offered its own attempt for the hold, which is what a stop would later be bound to: the attempt id, the session it went to and the chunk count of the unit that attempt carries. |
+| `CoWorldServer` | `[redstone]` | `consolidation registration refused attempt={} session={}` | A source answered that it holds an attempt the ledger would not register, so the group cannot reach its stops and the hold waits for its expiry. |
+| `CoWorldServer` | `[redstone]` | `consolidation registered attempt={} session={}` | A source answered that it holds the exact attempt it was offered, and the ledger recorded that answer as the endpoint's registration. |
+| `CoWorldServer` | `[redstone]` | `consolidation release ignored attempt={} session={}` | A source let an attempt go that this server no longer tracks, so nothing was released for it. |
+| `CoWorldServer` | `[redstone]` | `consolidation released attempt={} session={}` | A source let its attempt go, which is the terminal observation the ledger needs before the hold's reservation comes back. |
+| `CoWorldServer` | `[redstone]` | `consolidation abort attempt={} session={} cancel_stop={}` | A live hold was aborted through its retained cancellation work: the attempt it carried, the source it went to and the tick the source stops at. |
 | `CoWorldServer` | `[redstone]` | `piston proposal holds boundaries cells={} marks={} until={}` | A piston move resolved and the bands it is about to change are held unresolved until the move is over: how many cells the proposal touches, how many boundary marks that set, and the tick the hold expires at. |
 | `CoWorldServer` | `[ownership]` | `claim adopted offer={} unit={}` | A won claim passed eligibility again and was adopted as a handover attempt. |
 | `CoWorldServer` | `[ownership]` | `child state session={} running={} sequence={}` | A client attested whether its child runs. The claim path ranks a session only while its child runs, so this line is how a session becomes, or stops being, a claim destination. |
@@ -387,8 +400,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 
 ## Warnings and errors (always shown)
 
-| Logger | Tag | Message | Purpose |
-|---|---|---|---|
 | `CoWorldClient` | `[handshake]` | `hello failed address={} error={}` | Building or sending Hello threw; the join would otherwise stay silent on both sides. |
 | `CoWorldCommon` | `[install]` | `section failed chunk={} section=block-events reason={}` | Replacing the boundary block-event queue threw for a reason other than the snapshot's own rows being refused, so the install reports `REFUSED_BLOCK_EVENTS`: terrain, metadata and schedules are the snapshot's, and whether the queue ended up the snapshot's, the old one or between them is not known here - which is why the caller keeps the chunk paused. |
 | `CoWorldServer` | `[redstone]` | `band rules incomplete coverage={} missing={}` | The dependency rule registry does not cover every family this mod set needs, so every boundary of that dimension stays server-owned. |
