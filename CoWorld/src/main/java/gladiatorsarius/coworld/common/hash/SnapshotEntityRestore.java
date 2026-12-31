@@ -109,6 +109,28 @@ public final class SnapshotEntityRestore {
 		return new IdentityDecision(Set.copyOf(kept), null);
 	}
 
+	/**
+	 * What one identity refusal can say about where the level holds that identity: the uuid, the entity's type, the
+	 * chunk it is in, that chunk's status, and whether the copy there is a live entity.
+	 *
+	 * <p>Those answer the only question a refusal leaves open. A live entity in another chunk is a member this level
+	 * holds twice over, which is a transfer to resolve between the two chunks; an entity that is already removed there
+	 * is a copy a removal left registered, which is a different fault with a different fix.
+	 */
+	private static String refusalDetail(ServerLevel level, UUID refused, Entity elsewhere) {
+		if (elsewhere == null) return refused.toString();
+		var chunk = elsewhere.chunkPosition();
+		var held = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
+		return refusalDetail(refused, String.valueOf(BuiltInRegistries.ENTITY_TYPE.getKey(elsewhere.getType())),
+			chunk.x(), chunk.z(), held == null ? "not loaded" : held.getFullStatus().toString(),
+			elsewhere.isRemoved() ? "removed=" + elsewhere.getRemovalReason() : "live");
+	}
+
+	/** The refusal detail as one line: identity, type, holding chunk, that chunk's status, and the held copy's state. */
+	static String refusalDetail(UUID refused, String type, int chunkX, int chunkZ, String visibility, String state) {
+		return refused + " " + type + " held in " + chunkX + "," + chunkZ + " " + visibility + " " + state;
+	}
+
 	private SnapshotEntityRestore() {
 	}
 
@@ -135,15 +157,16 @@ public final class SnapshotEntityRestore {
 		var graph = SnapshotEntityGraph.stage(batch);
 		var members = graph.members(position);
 		var memberIds = new HashSet<UUID>();
-		var heldElsewhere = new HashSet<UUID>();
+		var held = new LinkedHashMap<UUID, Entity>();
 		var playersElsewhere = new HashSet<UUID>();
 		for (var member : members) {
 			memberIds.add(member.uuid());
 			var elsewhere = level.getEntity(member.uuid());
 			if (elsewhere == null) continue;
-			heldElsewhere.add(member.uuid());
+			held.put(member.uuid(), elsewhere);
 			if (elsewhere instanceof ServerPlayer) playersElsewhere.add(member.uuid());
 		}
+		var heldElsewhere = new HashSet<UUID>(held.keySet());
 		// What has to leave the level is not only what the caller listed: its list was taken before this attempt, and an
 		// entity that arrived in the chunk since then is the destination's just as much. Without it a repeated attempt
 		// adds the snapshot's entities beside copies of themselves - the level refuses each copy as a duplicate UUID and
@@ -161,7 +184,12 @@ public final class SnapshotEntityRestore {
 		var currentIds = new HashSet<UUID>(present.keySet());
 		var identities = decideIdentities(memberIds, heldElsewhere, playersElsewhere, currentIds);
 		if (identities.hasRefusal()) {
-			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, identities.refused().toString());
+			// Where the level holds that identity is the whole of what this refusal can say, and it is what decides
+			// what the refusal means: the chunk it is in, its type, and whether it is a live entity there. A live one
+			// in another chunk is a member this level holds twice over; a copy already removed there is one a removal
+			// left registered. The uuid alone names neither the chunk nor which of the two it is.
+			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, refusalDetail(level, identities.refused(),
+				held.get(identities.refused())));
 		}
 		if (!identities.kept().isEmpty()) {
 			var kept = identities.kept();
