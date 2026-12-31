@@ -24,10 +24,42 @@ class CacheUseIndexTest {
 	private final SyncAllowance allowance = new SyncAllowance(512);
 
 	@Test
+	void initializeRefusesAMissingRoot() {
+		Path missing = root.resolve("gone");
+
+		IOException failure = assertThrows(IOException.class,
+			() -> new CacheUseIndex(missing).initialize(allowance));
+
+		assertTrue(failure.getMessage().contains("cache root component"), failure.getMessage());
+	}
+
+	@Test
+	void initializeRefusesAnUnresolvedPublication() throws IOException {
+		Files.writeString(root.resolve(CacheUseIndex.PENDING), "x", java.nio.charset.StandardCharsets.UTF_8);
+
+		IOException failure = assertThrows(IOException.class,
+			() -> new CacheUseIndex(root).initialize(allowance));
+
+		assertTrue(failure.getMessage().contains("unresolved publication"), failure.getMessage());
+	}
+
+	@Test
+	void readRefusesWhenTheRootItselfIsGone() throws IOException, SyncFailure {
+		var index = new CacheUseIndex(root);
+		index.initialize(allowance);
+		Files.delete(root.resolve(CacheUseIndex.FILE));
+		Files.delete(root);
+
+		IOException failure = assertThrows(IOException.class, index::readUses);
+
+		assertTrue(failure.getMessage().contains("cache root component"), failure.getMessage());
+	}
+
+	@Test
 	void anIndexThatExactlyFillsTheFreeSpaceIsStillPublished() throws IOException, SyncFailure {
 		new CacheUseIndex(root).initialize(allowance);
 		long bytes = Files.size(root.resolve(CacheUseIndex.FILE));
-		Path exact = Files.createDirectories(root.resolveSibling("exact"));
+		Path exact = Files.createDirectories(root.resolve("exact"));
 
 		new CacheUseIndex(exact, path -> bytes, (source, target, options) -> Files.move(source, target, options))
 			.initialize(allowance);
