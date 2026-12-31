@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -680,5 +681,60 @@ class CycleEnvelopeCodecTest {
 		var records = Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1), GROUP, groupChange(GROUP, 3, 41, 1));
 
 		assertArrayEquals(codec.encode(forward, records), codec.encode(reverse, records));
+	}
+
+	/** The canonical chunk order is by x, then by z, and equal chunks compare equal. */
+	@Test
+	void theChunkOrderIsByXThenZ() {
+		assertEquals(0, CycleEnvelopeCodec.compareChunks(A, A));
+		assertTrue(CycleEnvelopeCodec.compareChunks(A, B) < 0);
+		assertTrue(CycleEnvelopeCodec.compareChunks(A, D) < 0);
+		assertTrue(CycleEnvelopeCodec.compareChunks(D, A) > 0);
+	}
+
+	/** The canonical history order is by dimension name, then by id. */
+	@Test
+	void theHistoryOrderIsByDimensionThenId() {
+		assertEquals(0, CycleEnvelopeCodec.compareHistories(OVERWORLD, OVERWORLD));
+		assertTrue(CycleEnvelopeCodec.compareHistories(OVERWORLD, NETHER) < 0);
+		assertTrue(CycleEnvelopeCodec.compareHistories(NETHER, OVERWORLD) > 0);
+		assertTrue(CycleEnvelopeCodec.compareHistories(OVERWORLD,
+			new History("minecraft:overworld", new UUID(0, 99))) < 0);
+	}
+
+	/** A chunk sorts before a group, and groups sort by their id. */
+	@Test
+	void aChunkSortsBeforeAGroupAndGroupsByTheirId() {
+		assertTrue(CycleEnvelopeCodec.compareTargets(A, GROUP) < 0);
+		assertTrue(CycleEnvelopeCodec.compareTargets(GROUP, A) > 0);
+		assertTrue(CycleEnvelopeCodec.compareTargets(GROUP, new Group("minecraft:overworld", SECOND_GROUP_ID)) < 0);
+		assertTrue(CycleEnvelopeCodec.compareTargets(B, A) > 0);
+		assertTrue(CycleEnvelopeCodec.compareTargets(A, C) < 0);
+		assertTrue(CycleEnvelopeCodec.compareTargets(C, A) > 0);
+		assertEquals(CHUNK_TARGET, CycleEnvelopeCodec.targetKind(A));
+		assertEquals(GROUP_TARGET, CycleEnvelopeCodec.targetKind(GROUP));
+	}
+
+	/** The history rows are sorted whatever order the map holds them in. */
+	@Test
+	void theHistoryRowsAreSortedWhateverOrderTheMapHoldsThem() {
+		var frontiers = new LinkedHashMap<History, Frontier>();
+		frontiers.put(NETHER, frontier(4, 12, Map.of(C, new Boundary(1, 0))));
+		frontiers.put(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2))));
+
+		assertEquals(List.of(OVERWORLD, NETHER),
+			CycleEnvelopeCodec.sortedHistories(frontiers).stream().map(Map.Entry::getKey).toList());
+	}
+
+	/** The rows are sorted whatever order the map holds them in. */
+	@Test
+	void theChunkRowsAreSortedWhateverOrderTheMapHoldsThem() {
+		var chunks = new LinkedHashMap<Chunk, Boundary>();
+		chunks.put(D, new Boundary(4, 1));
+		chunks.put(B, new Boundary(5, 1));
+		chunks.put(A, new Boundary(9, 2));
+
+		assertEquals(List.of(A, D, B),
+			CycleEnvelopeCodec.sortedChunks(chunks).stream().map(Map.Entry::getKey).toList());
 	}
 }
