@@ -29,6 +29,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -857,6 +858,70 @@ class SyncAttemptTest {
 	private void finishTransfer(SyncAttempt attempt, SyncManifest manifest) throws Exception {
 		queueTransferParts(attempt, manifest);
 		drain();
+	}
+
+	@Test
+	void theAttemptReportsItsOwnGenerationAndSession() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt attempt = attempt(manifest, 7L, true);
+
+		assertEquals(7L, attempt.generation());
+		assertEquals(manifest.sessionId(), attempt.sessionId());
+	}
+
+	@Test
+	void aVerifiedCacheHitEndsTheAttempt() throws Exception {
+		SyncManifest manifest = manifest();
+		CachePublisher publisher = new CachePublisher(cache());
+		publisher.beginRevision(manifest.revisionId());
+		Path mod = publisher.entryPath(manifest.revisionId(), manifest.manifest().getFirst());
+		Path runtime = publisher.artifactPath(manifest.revisionId(), manifest.runtimeArtifact());
+		Files.createDirectories(mod.getParent());
+		Files.createDirectories(runtime.getParent());
+		Files.writeString(mod, "aaa");
+		Files.writeString(runtime, "artifact");
+		publisher.publish(manifest.revisionId(), manifest.manifest(), manifest.runtimeArtifact());
+		SyncAttempt attempt = attempt(manifest, 1L, true);
+
+		attempt.open(manifest);
+		drain();
+
+		assertTrue(attempt.isTerminal(), "the world is already published, so this attempt has nothing left to do");
+	}
+
+	@Test
+	void aRejectionNamesTheRevisionThatWasOffered() throws Exception {
+		ExecutorService bounded = Executors.newSingleThreadExecutor();
+		SyncAttempt.WriteQueue limited = new SyncAttempt.WriteQueue(bounded, 1);
+		CountDownLatch blocked = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		try {
+			bounded.execute(() -> {
+				blocked.countDown();
+				try {
+					release.await(5, TimeUnit.SECONDS);
+				} catch (InterruptedException exception) {
+					Thread.currentThread().interrupt();
+				}
+			});
+			assertTrue(blocked.await(5, TimeUnit.SECONDS));
+			assertTrue(limited.submit(() -> { }));
+			SyncManifest manifest = manifest();
+			SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(),
+				() -> new SyncAllowance(10_000), value -> current[0], results::add,
+				limited, Runnable::run);
+
+			attempt.open(manifest);
+			release.countDown();
+			bounded.submit(() -> { }).get(5, TimeUnit.SECONDS);
+
+			assertEquals(1, results.size());
+			assertArrayEquals(manifest.revisionId(), results.getFirst().revisionId(),
+				"the rejection names the revision that was offered, not an empty one");
+		} finally {
+			release.countDown();
+			bounded.shutdownNow();
+		}
 	}
 
 	private SyncAttempt attempt(SyncManifest manifest, long generation, boolean isCurrent) {
