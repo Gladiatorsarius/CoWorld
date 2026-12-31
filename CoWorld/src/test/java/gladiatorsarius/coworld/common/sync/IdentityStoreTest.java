@@ -153,6 +153,42 @@ class IdentityStoreTest {
 		}
 	}
 
+	/**
+	 * Two readers of one save in one process are given one identity. This is the shape of run 52887795903: the manifest
+	 * a joining client was given named 019a16bc and the admission that admitted it named 7baf65d8, for one save, so the
+	 * client was told the world it had just installed was another world's and replaced it - dropping the child's chunk
+	 * partitions and the identity record beside them.
+	 */
+	@Test
+	void oneProcessAndOneSaveGiveEveryReaderTheSameIdentity() throws Exception {
+		Path install = temp.resolve("install");
+		Path world = temp.resolve("world");
+
+		SyncIdentity admitted = IdentityStore.shared(install, world);
+		SyncIdentity manifest = IdentityStore.shared(install, world);
+
+		assertEquals(admitted, manifest);
+	}
+
+	/** A record that goes missing while the process runs does not make the world new to that process. */
+	@Test
+	void aRecordRemovedWhileTheProcessRunsKeepsTheIdentityItAlreadyHad() throws Exception {
+		Path install = temp.resolve("install");
+		Path world = temp.resolve("world");
+		SyncIdentity first = IdentityStore.shared(install, world);
+
+		// The directory is recreated under the server, which is what a level created after the identity was minted
+		// does: the record and the marker that names it both go.
+		Files.delete(world.resolve(IdentityStore.WORLD_FILE));
+		Files.delete(world.resolve("initialized-" + IdentityStore.WORLD_FILE));
+
+		SyncIdentity again = IdentityStore.shared(install, world);
+
+		assertEquals(first, again);
+		assertEquals(first.worldId().toString(),
+			Files.readString(world.resolve(IdentityStore.WORLD_FILE)).trim());
+	}
+
 	private IdentityStore store() {
 		return new IdentityStore(temp.resolve("install"), temp.resolve("world"));
 	}
