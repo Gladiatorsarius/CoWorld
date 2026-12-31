@@ -45,6 +45,26 @@ class SubServerLinkTest {
 		assertEquals(session, SubServerLink.sessionOf(frame));
 	}
 
+	/**
+	 * A release frame names one chunk, so the real server can reclaim that member alone instead of every unit on the
+	 * child that reported it.
+	 */
+	@Test
+	void aReleaseFrameCarriesTheChunkItReleases() {
+		var frame = SubServerLink.releaseFrame("minecraft:the_nether", -5, 12);
+
+		assertEquals(SubServerLink.FRAME_RELEASE, frame[0]);
+		assertEquals(new SubServerLink.Released("minecraft:the_nether", -5, 12), SubServerLink.releasedOf(frame));
+		assertNull(SubServerLink.releasedOf(SubServerLink.failureFrame(1)));
+		assertNull(SubServerLink.releasedOf(null));
+		// A frame whose stated length does not match its bytes is not read as a release: the name and the chunk are
+		// taken from the same buffer, and a truncated one would name a chunk nobody wrote.
+		var truncated = java.util.Arrays.copyOf(frame, frame.length - 1);
+		assertNull(SubServerLink.releasedOf(truncated));
+		assertThrows(IllegalArgumentException.class, () -> SubServerLink.releaseFrame("", 0, 0));
+		assertThrows(IllegalArgumentException.class, () -> SubServerLink.releaseFrame("x".repeat(97), 0, 0));
+	}
+
 	@Test
 	void aFrameOfAnotherKindIsNotASessionFrame() {
 		assertNull(SubServerLink.sessionOf(SubServerLink.failureFrame(1)));

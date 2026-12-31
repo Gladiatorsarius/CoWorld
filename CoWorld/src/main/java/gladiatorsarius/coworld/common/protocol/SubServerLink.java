@@ -49,6 +49,14 @@ public final class SubServerLink {
 	 * {@code 2} is reserved for this link control message like {@code 1}.
 	 */
 	public static final byte FRAME_SESSION = 2;
+	/**
+	 * A frame the child writes to hand one chunk back without stopping: the member it cannot vouch for, named so the
+	 * real server reclaims that chunk alone instead of every unit on this child. {@code 3} is reserved for this link
+	 * control message like {@code 1} and {@code 2}.
+	 */
+	public static final byte FRAME_RELEASE = 3;
+	/** The longest dimension a release frame may name, so the frame's own length stays bounded and small. */
+	public static final int MAX_RELEASE_DIMENSION_BYTES = 96;
 
 	public static final int REFUSE_TOKEN = 1;
 	public static final int REFUSE_VERSION = 2;
@@ -289,6 +297,35 @@ public final class SubServerLink {
 		}
 		var buffer = java.nio.ByteBuffer.wrap(frame, 1, 16);
 		return new java.util.UUID(buffer.getLong(), buffer.getLong());
+	}
+
+	/** One release frame: the kind byte, the dimension's length and bytes, then the chunk's two ints. */
+	public static byte[] releaseFrame(String dimension, int chunkX, int chunkZ) {
+		java.util.Objects.requireNonNull(dimension, "dimension");
+		byte[] name = dimension.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		if (name.length == 0 || name.length > MAX_RELEASE_DIMENSION_BYTES) {
+			throw new IllegalArgumentException("a release frame names a dimension of 1 to "
+				+ MAX_RELEASE_DIMENSION_BYTES + " bytes, not " + name.length);
+		}
+		var frame = java.nio.ByteBuffer.allocate(2 + name.length + 8);
+		frame.put(FRAME_RELEASE).put((byte) name.length).put(name).putInt(chunkX).putInt(chunkZ);
+		return frame.array();
+	}
+
+	/** The chunk a frame releases, or null for a frame that is not a release. */
+	public static Released releasedOf(byte[] frame) {
+		if (frame == null || frame.length < 11 || frame[0] != FRAME_RELEASE) return null;
+		int length = frame[1] & 0xFF;
+		if (length < 1 || length > MAX_RELEASE_DIMENSION_BYTES || frame.length != 2 + length + 8) return null;
+		var buffer = java.nio.ByteBuffer.wrap(frame, 2, length + 8);
+		byte[] name = new byte[length];
+		buffer.get(name);
+		String dimension = new String(name, java.nio.charset.StandardCharsets.UTF_8);
+		return new Released(dimension, buffer.getInt(), buffer.getInt());
+	}
+
+	/** The chunk one release frame names. */
+	public record Released(String dimension, int chunkX, int chunkZ) {
 	}
 
 	/** The failure reason of a frame, or -1 for a frame that is not a failure report. */
