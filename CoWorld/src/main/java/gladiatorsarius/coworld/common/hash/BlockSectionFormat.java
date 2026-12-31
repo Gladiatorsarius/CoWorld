@@ -206,8 +206,14 @@ public final class BlockSectionFormat {
 		return cells;
 	}
 
-	/** The canonical order key of one palette entry: state name, then each property name and value in name order. */
+	/**
+	 * The canonical order key of one palette entry: state name, then each property name and value in name order.
+	 *
+	 * <p>Nearly every terrain state declares no property at all, and then the key is the state name itself: sorting
+	 * nothing was most of what the palette parse spent on a row, which is what an unchanged chunk's delta pays.
+	 */
 	public static String key(String state, CompoundTag properties) {
+		if (properties.isEmpty()) return state;
 		var sorted = new TreeMap<String, String>();
 		for (String name : properties.keySet()) {
 			if (!(properties.get(name) instanceof StringTag value)) {
@@ -215,13 +221,19 @@ public final class BlockSectionFormat {
 			}
 			sorted.put(name, value.value());
 		}
-		return key(state, sorted);
+		return keyOfOrdered(state, sorted);
 	}
 
-	/** The same key for a state whose properties a caller already holds as strings. */
+	/** The same key for a state whose properties a caller already holds as strings, in any order. */
 	public static String key(String state, Map<String, String> properties) {
+		return keyOfOrdered(state, new TreeMap<>(properties));
+	}
+
+	/** The key of a state whose properties are already in name order, so nothing is sorted twice. */
+	private static String keyOfOrdered(String state, Map<String, String> ordered) {
+		if (ordered.isEmpty()) return state;
 		var key = new StringBuilder(state);
-		for (var property : new TreeMap<>(properties).entrySet()) {
+		for (var property : ordered.entrySet()) {
 			key.append('\u0000').append(property.getKey()).append('\u0000').append(property.getValue());
 		}
 		return key.toString();
@@ -238,11 +250,46 @@ public final class BlockSectionFormat {
 	}
 
 	/**
-	 * Checks every rule {@link #decode} checks, and materialises no cell array. An unchanged chunk's delta only needs
-	 * the rules: its two captures hold the same rows, so no cell can differ and the walk over them answers nothing.
+	 * Checks every rule {@link #decode} checks, and materialises no cell array: what a chunk that did not move owes.
 	 */
 	public static void validate(ListTag blocks, int minY, int sectionCount) {
 		forEachRow(blocks, minY, sectionCount, BlockSectionFormat::validateSection);
+	}
+
+	/** A pair of sections one chunk's two lists disagree about, at the Y they sit at; either side may be absent. */
+	@FunctionalInterface
+	public interface SectionPairVisitor {
+		/** Visits one disagreeing pair, in ascending section Y. */
+		void visit(int sectionY, Section before, Section after);
+	}
+
+	/**
+	 * Walks the section lists of two captures of one chunk together, in ascending section Y, checking every rule
+	 * {@link #decode} checks on both, and hands only the pairs that disagree to the visitor.
+	 *
+	 * <p>A row both lists carry identically holds the same cells on both sides, so no cell of it can differ: it is
+	 * checked and skipped, and no cell array is built for it. A row only one list carries is decoded and paired with
+	 * an absent section, which is air everywhere. The encoding of a section is unique, so two rows that are equal as
+	 * tags are the same section and two that differ are not.
+	 */
+	public static void differingSections(ListTag before, ListTag after, int minY, int sectionCount,
+			SectionPairVisitor visitor) {
+		forEachRow(before, minY, sectionCount, row -> { });
+		forEachRow(after, minY, sectionCount, row -> { });
+		int leftAt = 0;
+		int rightAt = 0;
+		while (leftAt < before.size() || rightAt < after.size()) {
+			int leftY = leftAt < before.size() ? yOf(before.get(leftAt)) : Integer.MAX_VALUE;
+			int rightY = rightAt < after.size() ? yOf(after.get(rightAt)) : Integer.MAX_VALUE;
+			int y = Math.min(leftY, rightY);
+			var left = leftY == y ? (CompoundTag) before.get(leftAt++) : null;
+			var right = rightY == y ? (CompoundTag) after.get(rightAt++) : null;
+			if (left != null && right != null && left.equals(right)) {
+				validateSection(left);
+				continue;
+			}
+			visitor.visit(y, left == null ? null : decodeSection(left), right == null ? null : decodeSection(right));
+		}
 	}
 
 	/** Walks one chunk's section list in the order the list carries it, checking the row order and the height. */

@@ -87,27 +87,18 @@ public final class CanonicalChunkDelta {
 	private static List<Slot> between(LevelHeightAccessor level, ChunkPos chunk, ListTag before, ListTag after) {
 		int minY = level.getMinY();
 		int sectionCount = level.getHeight() >>> 4;
-		// Two identical lists hold the same rows, so no cell can differ and no section has to be built: the rules
-		// are still every one of decode's, checked over the packed words, which writes no cell array at all. A
-		// per-tick delta mostly runs on chunks that did not move, and the cell walk was its whole cost.
+		// Two identical lists hold the same rows, so no cell can differ and no section has to be built: the rules are
+		// still every one of decode's, checked over the packed words, which writes no cell array at all. A per-tick
+		// delta mostly runs on chunks that did not move, and the cell walk was its whole cost.
 		if (before.equals(after)) {
 			BlockSectionFormat.validate(before, minY, sectionCount);
 			return List.of();
 		}
-		var left = BlockSectionFormat.decode(before, minY, sectionCount);
-		var right = BlockSectionFormat.decode(after, minY, sectionCount);
+		// A chunk that did move is still mostly rows that did not: only a row the two captures disagree about holds a
+		// cell that can differ, so only those rows are built (see differingSections).
 		var slots = new ArrayList<Slot>();
-		int leftAt = 0;
-		int rightAt = 0;
-		while (leftAt < left.size() || rightAt < right.size()) {
-			// Ascending section Y, which is the order the format carries sections in: a section only one side has is
-			// walked against air rather than skipped, because that side's cells are a difference.
-			int y = Math.min(leftAt < left.size() ? left.get(leftAt).y() : Integer.MAX_VALUE,
-				rightAt < right.size() ? right.get(rightAt).y() : Integer.MAX_VALUE);
-			var leftSection = leftAt < left.size() && left.get(leftAt).y() == y ? left.get(leftAt++) : null;
-			var rightSection = rightAt < right.size() && right.get(rightAt).y() == y ? right.get(rightAt++) : null;
-			compareCells(chunk, y, leftSection, rightSection, slots);
-		}
+		BlockSectionFormat.differingSections(before, after, minY, sectionCount,
+			(y, leftSection, rightSection) -> compareCells(chunk, y, leftSection, rightSection, slots));
 		return List.copyOf(slots);
 	}
 
