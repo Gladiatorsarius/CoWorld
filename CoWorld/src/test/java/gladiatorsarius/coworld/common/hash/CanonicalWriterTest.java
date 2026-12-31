@@ -401,7 +401,7 @@ class CanonicalWriterTest {
 	/** A capture writes whole arrays, which are larger than the writer's first buffer. */
 	@Test
 	void writesAByteArrayLargerThanTheFirstBuffers() {
-		var value = new byte[20_000];
+		var value = new byte[200_000];
 		new java.util.Random(5L).nextBytes(value);
 
 		var writer = new CanonicalWriter().rootCompound().putByteArray("a", value).end();
@@ -429,5 +429,44 @@ class CanonicalWriterTest {
 			.end();
 
 		assertArrayEquals(writtenForwards.toByteArray(), writtenBackwards.toByteArray());
+	}
+
+	/**
+	 * A compound inside another one is written where it stands and then moved down over the space its own members
+	 * took, which is the path a chunk's nested compounds take and the one no test reached.
+	 */
+	@Test
+	void writesANestedCompoundWithTwoMembers() {
+		var writer = new CanonicalWriter().rootCompound()
+			.beginCompound("inner")
+			.putInt("b", 2)
+			.putInt("a", 1)
+			.end()
+			.end();
+
+		assertArrayEquals(hex("0a00000001" + "00000005696e6e6572" + "0a00000002"
+			+ "00000001610300000001" + "00000001620300000002"), writer.toByteArray());
+	}
+
+	@Test
+	void writesANestedCompoundWithOneMember() {
+		var writer = new CanonicalWriter().rootCompound()
+			.beginCompound("inner")
+			.putInt("a", 1)
+			.end()
+			.end();
+
+		assertArrayEquals(hex("0a00000001" + "00000005696e6e6572" + "0a00000001"
+			+ "00000001610300000001"), writer.toByteArray());
+	}
+
+	@Test
+	void writesANestedEmptyCompound() {
+		var writer = new CanonicalWriter().rootCompound()
+			.beginCompound("inner")
+			.end()
+			.end();
+
+		assertArrayEquals(hex("0a00000001" + "00000005696e6e6572" + "0a00000000"), writer.toByteArray());
 	}
 }
