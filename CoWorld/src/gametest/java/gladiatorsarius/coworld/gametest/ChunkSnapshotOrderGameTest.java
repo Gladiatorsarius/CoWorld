@@ -72,12 +72,15 @@ public final class ChunkSnapshotOrderGameTest {
 		var level = helper.getLevel();
 		var dimension = level.dimension().identifier();
 		var origin = helper.absolutePos(new BlockPos(0, 2, 0));
-		var center = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		// Four chunks away from the structure: the test framework's own mock player stands in the structure's
+		// chunk, and a player is an entity the adapter cannot save, which refuses that chunk's capture.
+		var away = origin.offset(64, 0, 64);
+		var center = new ChunkPos(away.getX() >> 4, away.getZ() >> 4);
 		var sessions = new SessionManager(1);
 		var session = sessions.acceptSession(2, 1);
 		var marks = new ServerChunkMarks();
 		ServerChunkMarks.install(marks);
-		var chain = chain(level, owning(dimension, session, List.of(center)), still(dimension, 1, 2, origin), marks);
+		var chain = chain(level, owning(dimension, session, List.of(center)), still(dimension, 1, 2, away), marks);
 		chain.join(session);
 		var held = square(center, 1);
 		var sent = new ArrayList<Sent>();
@@ -135,7 +138,10 @@ public final class ChunkSnapshotOrderGameTest {
 		var level = helper.getLevel();
 		var dimension = level.dimension().identifier();
 		var origin = helper.absolutePos(new BlockPos(0, 2, 0));
-		var center = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		// Four chunks away from the structure: the test framework's own mock player stands in the structure's
+		// chunk, and a player is an entity the adapter cannot save, which refuses that chunk's capture.
+		var away = origin.offset(64, 0, 64);
+		var center = new ChunkPos(away.getX() >> 4, away.getZ() >> 4);
 		var ringOne = new ChunkPos(center.x() - 1, center.z() - 1);
 		var ringTwoLowX = new ChunkPos(center.x() - 2, center.z());
 		var ringTwoHighX = new ChunkPos(center.x() + 2, center.z() + 2);
@@ -145,7 +151,7 @@ public final class ChunkSnapshotOrderGameTest {
 		ServerChunkMarks.install(marks);
 		var chain = chain(level,
 			owning(dimension, session, List.of(center, ringOne, ringTwoLowX, ringTwoHighX)),
-			still(dimension, 2, 0, origin), marks);
+			still(dimension, 2, 0, away), marks);
 		chain.join(session);
 		var held = List.of(center, ringOne, ringTwoLowX, ringTwoHighX);
 		var sent = new ArrayList<Sent>();
@@ -203,12 +209,15 @@ public final class ChunkSnapshotOrderGameTest {
 		var level = helper.getLevel();
 		var dimension = level.dimension().identifier();
 		var origin = helper.absolutePos(new BlockPos(0, 2, 0));
-		var center = new ChunkPos(origin.getX() >> 4, origin.getZ() >> 4);
+		// Four chunks away from the structure: the test framework's own mock player stands in the structure's
+		// chunk, and a player is an entity the adapter cannot save, which refuses that chunk's capture.
+		var away = origin.offset(64, 0, 64);
+		var center = new ChunkPos(away.getX() >> 4, away.getZ() >> 4);
 		var sessions = new SessionManager(1);
 		var session = sessions.acceptSession(2, 1);
 		var marks = new ServerChunkMarks();
 		ServerChunkMarks.install(marks);
-		var chain = chain(level, owning(dimension, session, List.of(center)), still(dimension, 1, 0, origin), marks);
+		var chain = chain(level, owning(dimension, session, List.of(center)), still(dimension, 1, 0, away), marks);
 		chain.join(session);
 		var held = List.of(center);
 		var sent = new ArrayList<Sent>();
