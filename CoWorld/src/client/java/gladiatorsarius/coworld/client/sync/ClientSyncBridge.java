@@ -179,7 +179,6 @@ public final class ClientSyncBridge {
 		current.send().accept(hello);
 	}
 
-	/** Binds the accepted session to the exact Fabric addon that received Accept. */
 	/** Called with the manifest of a revision the server accepted, once this client holds it. */
 	public void onAcceptedRevision(Consumer<SyncManifest> listener) {
 		this.acceptedRevision = java.util.Objects.requireNonNull(listener, "listener");
@@ -190,6 +189,7 @@ public final class ClientSyncBridge {
 		return caches.get();
 	}
 
+	/** Binds the accepted session to the exact Fabric addon that received Accept. */
 	public void accept(PacketSender sender, UUID sessionId) {
 		acceptFrom(sender, sessionId);
 	}

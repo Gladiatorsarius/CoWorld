@@ -445,10 +445,6 @@ public final class ResidentChunkGeneralInstall {
 		return writer.end().toByteArray();
 	}
 
-	/**
-	 * The snapshot root fields whose recapture bytes disagree, for the log a refused verification leaves behind.
-	 * The fields are named rather than enumerated so the answer has the same shape whatever else the root carries.
-	 */
 	/** The snapshot's bytes with the recapture's own entity rows in place, which the install tick compared. */
 	private static byte[] withEntities(byte[] expected, byte[] recaptured, CanonicalReader.Limits limits) {
 		var root = CanonicalReader.decodeRoot(expected, limits);
@@ -519,6 +515,10 @@ public final class ResidentChunkGeneralInstall {
 		}
 	}
 
+	/**
+	 * The snapshot root fields whose recapture bytes disagree, for the log a refused verification leaves behind.
+	 * The fields are named rather than enumerated so the answer has the same shape whatever else the root carries.
+	 */
 	public static List<String> differingFields(byte[] after, byte[] wanted, CanonicalReader.Limits limits) {
 		return differingFields(after, wanted, Set.of(), limits);
 	}

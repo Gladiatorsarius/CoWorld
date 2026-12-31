@@ -153,12 +153,6 @@ public final class ChunkSnapshotSender {
 	}
 
 	/**
-	 * Plan this session's pending chunks and produce the next snapshot, if one is ready.
-	 *
-	 * <p>The caller supplies the same ordering inputs the docs name: the two authoritative player samples, the
-	 * session's ownership and view chunks in the current dimension, and the stored background chunks per dimension.
-	 */
-	/**
 	 * Offer one chunk to this session again on its next tick, whatever the resend window says.
 	 *
 	 * <p>A unit chunk is otherwise offered again only after {@link #RESEND_TICKS}, which is right for a plan that is
@@ -175,6 +169,12 @@ public final class ChunkSnapshotSender {
 		if (sent != null) sent.remove(new ChunkHashComparer.ChunkKey(dimension, chunk));
 	}
 
+	/**
+	 * Plan this session's pending chunks and produce the next snapshot, if one is ready.
+	 *
+	 * <p>The caller supplies the same ordering inputs the docs name: the two authoritative player samples, the
+	 * session's ownership and view chunks in the current dimension, and the stored background chunks per dimension.
+	 */
 	public Optional<SnapshotPackets.Snapshot> next(UUID sessionId, BackgroundSyncQueue.PlayerSample previous,
 			BackgroundSyncQueue.PlayerSample current, Collection<ChunkPos> ownership, Collection<ChunkPos> view,
 			Map<Identifier, ? extends Collection<ChunkPos>> background) {

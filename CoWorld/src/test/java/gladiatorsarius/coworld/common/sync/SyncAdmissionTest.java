@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SyncAdmissionTest {
-	private final long[] clock = {0L};
 
 	@TempDir
 	Path temp;

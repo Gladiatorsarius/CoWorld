@@ -34,13 +34,6 @@ class ClientWorldTransferTest {
 		return text.getBytes(StandardCharsets.UTF_8);
 	}
 
-	private static SyncPackets.WorldManifestEntry wireEntry(int rootKind, String path, String text)
-		throws Exception {
-		byte[] data = content(text);
-		return new SyncPackets.WorldManifestEntry(rootKind, path, data.length,
-			MessageDigest.getInstance("SHA-256").digest(data));
-	}
-
 	private static SyncPackets.WorldManifest manifest(long generation, String... pathsAndTexts) throws Exception {
 		var entries = new java.util.ArrayList<gladiatorsarius.coworld.common.sync.WorldManifestEntry>();
 		long total = 0;

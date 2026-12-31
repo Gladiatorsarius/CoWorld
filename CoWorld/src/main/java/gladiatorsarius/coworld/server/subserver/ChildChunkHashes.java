@@ -132,12 +132,6 @@ public final class ChildChunkHashes {
 	}
 
 	/**
-	 * Take one client question.
-	 *
-	 * @return how many chunks were accepted for answering; a chunk that does not exist, or that would push the child
-	 * 	past {@link #MAX_HELD}, is left out of the answer rather than held
-	 */
-	/**
 	 * What the last {@link #accept} found of the chunks it was asked about: how many the child's own world holds, how
 	 * many it does not, and how many it could not answer yet. The count the method returns is the first of the three
 	 * plus nothing, so a line that only carried it could not tell "the world is empty" from "the scan is still running".
@@ -152,6 +146,12 @@ public final class ChildChunkHashes {
 		return lastCounts;
 	}
 
+	/**
+	 * Take one client question.
+	 *
+	 * @return how many chunks were accepted for answering; a chunk that does not exist, or that would push the child
+	 * 	past {@link #MAX_HELD}, is left out of the answer rather than held
+	 */
 	public int accept(HashRelay.Request request, long tick) {
 		Objects.requireNonNull(request, "request");
 		Answer answer = answers.computeIfAbsent(request.dimension(), ignored -> new Answer());

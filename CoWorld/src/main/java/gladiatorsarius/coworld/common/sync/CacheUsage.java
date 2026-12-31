@@ -90,10 +90,6 @@ public final class CacheUsage {
 		return Files.getFileStore(cacheRoot).getUsableSpace();
 	}
 
-	/**
-	 * A store counts only where the cache layout puts it: directly under the cache root, or under one
-	 * server UUID and world UUID pair. Staging counts because abandoned bytes still occupy disk.
-	 */
 	/** A world directory is two levels down; its compatibility record is charged to the ledger. */
 	private static boolean isWorldDirectory(Path cacheRoot, Path dir) {
 		return cacheRoot.relativize(dir).getNameCount() == 2;
@@ -105,6 +101,10 @@ public final class CacheUsage {
 		addBytes(total, useIndexBytes(world.resolve(CachePublisher.RECORD_PENDING)));
 	}
 
+	/**
+	 * A store counts only where the cache layout puts it: directly under the cache root, or under one
+	 * server UUID and world UUID pair. Staging counts because abandoned bytes still occupy disk.
+	 */
 	private static boolean isCacheStore(Path cacheRoot, Path dir) {
 		String name = dir.getFileName().toString();
 		if (!name.equals(CachePublisher.REVISIONS) && !name.equals(CachePublisher.STAGING)) {

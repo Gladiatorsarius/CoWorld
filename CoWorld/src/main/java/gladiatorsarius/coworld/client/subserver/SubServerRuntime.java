@@ -331,11 +331,6 @@ public final class SubServerRuntime {
 		return tokenFile;
 	}
 
-	/**
-	 * The derived listener settings, plus the one gameplay setting the child has to differ on. The child
-	 * binds loopback on an ephemeral port and needs no authentication beyond the link token, so these
-	 * values must never be inherited from the real server's own {@code server.properties}.
-	 */
 	/** The level directory a child runs for this world, which is where its world bootstrap goes. */
 	public static Path levelDirectory(Path workingDirectory, java.util.UUID worldUuid) {
 		Objects.requireNonNull(workingDirectory, "working directory");
@@ -343,6 +338,11 @@ public final class SubServerRuntime {
 		return workingDirectory.resolve(LEVEL_PREFIX + worldUuid);
 	}
 
+	/**
+	 * The derived listener settings, plus the one gameplay setting the child has to differ on. The child
+	 * binds loopback on an ephemeral port and needs no authentication beyond the link token, so these
+	 * values must never be inherited from the real server's own {@code server.properties}.
+	 */
 	static String serverProperties(String worldIdentity, java.util.Map<String, String> carriedSettings) {
 		var properties = new StringBuilder(256);
 		properties.append("# CoWorld sub-server launch scaffold, derived per launch; never copied from the real server.\n")

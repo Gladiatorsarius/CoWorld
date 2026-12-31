@@ -25,7 +25,6 @@ class EntityGroupTransfersTest {
 	private static final UUID PASSENGER = new UUID(0L, 0x22);
 	private static final UUID TRAILING = new UUID(0L, 0x33);
 	private static final UUID SESSION = new UUID(0L, 0xAA);
-	private static final Ownership SOURCE = new Ownership(RealServer.INSTANCE, 0);
 	private static final Ownership DESTINATION = new Ownership(new SubServer(SESSION), 7);
 	private static final GroupKey GROUP = new GroupKey(OVERWORLD, LEAD);
 

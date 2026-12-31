@@ -541,11 +541,6 @@ public final class ClientNetworkBridge {
 		}
 	}
 
-	/**
-	 * Starts this client's child for the revision the server just accepted. The plan comes from the accepted
-	 * manifest, so the child runs exactly what this client holds; a failure here leaves the client playing
-	 * without a child rather than taking the session down.
-	 */
 	/** The staging root this client's world transfer writes into, beside the cache it already uses. */
 	private ClientWorldTransfer worldTransfer() {
 		ClientWorldTransfer transfer = worldTransfer;
@@ -708,6 +703,11 @@ public final class ClientNetworkBridge {
 		return text.toString();
 	}
 
+	/**
+	 * Starts this client's child for the revision the server just accepted. The plan comes from the accepted
+	 * manifest, so the child runs exactly what this client holds; a failure here leaves the client playing
+	 * without a child rather than taking the session down.
+	 */
 	private void startChild(SyncManifest manifest) {
 		// Named at info so a client that never got here, and one that got here and could not stage its world, are
 		// told apart from the log alone: the two world-bootstrap outcomes below are the only lines that follow.
@@ -863,12 +863,6 @@ public final class ClientNetworkBridge {
 	}
 
 	/**
-	 * One relayed cycle from the real server, applied to this client's level copy. A chunk this client does not hold
-	 * loaded, a slot that no longer holds the state the record names, and a version this client already applied are
-	 * each dropped rather than forced; the level write is the only effect, so a relayed result never becomes a
-	 * simulated or owned chunk here.
-	 */
-	/**
 	 * The child reported its completed cycle: every chunk its frontiers name is a chunk it holds, and every record it
 	 * carries changed one. Both are read here, before the cycle is sent on, so a rejoin's declaration follows the
 	 * child's own view of what it has.
@@ -908,6 +902,12 @@ public final class ClientNetworkBridge {
 		}
 	}
 
+	/**
+	 * One relayed cycle from the real server, applied to this client's level copy. A chunk this client does not hold
+	 * loaded, a slot that no longer holds the state the record names, and a version this client already applied are
+	 * each dropped rather than forced; the level write is the only effect, so a relayed result never becomes a
+	 * simulated or owned chunk here.
+	 */
 	private void applyRelayed(CyclePackets.Cycle cycle, net.minecraft.client.Minecraft client) {
 		// A relayed result changed this client's copy of those chunks, so no digest for them survives.
 		noteChanges(cycle);

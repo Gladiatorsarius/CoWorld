@@ -178,7 +178,6 @@ class BorderBandCaptureDriverTest {
             "a cleared boundary reports the same failure again");
     }
 
-    /** A throw whose stack starts inside this mod, so the frame and line in the key are the test's own. */
     /**
      * The budget is spent per side, but the queue entry is taken before the visit. A visit that runs out of budget
      * after one side drops the entry, and nothing marks that boundary again: its component then never resolves, which
@@ -208,6 +207,7 @@ class BorderBandCaptureDriverTest {
         }
     }
 
+    /** A throw whose stack starts inside this mod, so the frame and line in the key are the test's own. */
     private static RuntimeException thrownAt(String method, int line) {
         var thrown = new IllegalStateException(method + ":" + line);
         thrown.setStackTrace(new StackTraceElement[]{

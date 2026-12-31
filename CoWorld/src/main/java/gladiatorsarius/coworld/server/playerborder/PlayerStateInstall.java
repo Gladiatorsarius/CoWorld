@@ -33,11 +33,6 @@ import java.util.UUID;
  * <p>Server thread only, once it is wired; it holds nothing but the transfers it has already applied.
  */
 public final class PlayerStateInstall {
-	/**
-	 * Nothing is remembered per transfer: what a player has applied is one record, so a long session cannot push an
-	 * older one out and let a late retry through.
-	 */
-
 	/** What a transfer is applied to: the player's own state, read and written as one thing. */
 	public interface Target {
 		/** The state this player has now, as the format would carry it. */
