@@ -538,4 +538,17 @@ class CycleEnvelopeCodecTest {
 			return envelope.encoded();
 		}
 	}
+
+	/** Every limit is refused below its own minimum, so the smallest one each may take has to be accepted. */
+	@Test
+	void acceptsTheSmallestLimitEachFieldMayTake() {
+		var smallest = new Limits(CycleEnvelopeCodec.FRAME_OVERHEAD, 1, 0, 0, 0, 1, 1);
+
+		assertEquals(CycleEnvelopeCodec.FRAME_OVERHEAD, smallest.maxEnvelopeBytes());
+		assertEquals(0, smallest.maxChunksPerHistory());
+		assertEquals(0, smallest.maxEntityGroupsPerHistory());
+		assertEquals(0, smallest.maxInventoryTargets());
+		assertEquals(1, smallest.maxDimensionBytes());
+		assertEquals(1, smallest.maxRecordBytes());
+	}
 }
