@@ -234,45 +234,6 @@ public final class SnapshotRelay {
 		}
 	}
 
-	/** What one part did to an assembly. */
-	public enum Outcome {
-		/** The part was stored; the snapshot is not complete yet. */
-		PART,
-		/** The part completed the snapshot, which is returned. */
-		COMPLETE,
-		/** The part was refused: it duplicates one that arrived, or it breaks the set's own boundary or bound. */
-		REFUSED
-	}
-
-	/** One part's result: the snapshot when it completed the set, and the reason when it was refused. */
-	public record Result(Outcome outcome, Snapshot snapshot, String reason) {
-		public Result {
-			Objects.requireNonNull(outcome, "outcome");
-			Objects.requireNonNull(reason, "reason");
-		}
-
-		/** This side's result for what the shared assembly did. */
-		static Result of(PartAssemblies.Result result) {
-			return switch (result.outcome()) {
-				case PART -> part();
-				case COMPLETE -> complete(result.snapshot());
-				case REFUSED -> refused(result.reason());
-			};
-		}
-
-		static Result part() {
-			return new Result(Outcome.PART, null, "");
-		}
-
-		static Result complete(Snapshot snapshot) {
-			return new Result(Outcome.COMPLETE, snapshot, "");
-		}
-
-		static Result refused(String reason) {
-			return new Result(Outcome.REFUSED, null, reason);
-		}
-	}
-
 	/**
 	 * The child's assemblies: one per snapshot id, dropped when it has been idle too long or when the link ends.
 	 *
@@ -294,9 +255,9 @@ public final class SnapshotRelay {
 		}
 
 		/** Accept one part, returning the snapshot when the set is complete. */
-		public synchronized Result accept(Part part) {
+		public synchronized PartAssemblies.Result accept(Part part) {
 			Objects.requireNonNull(part, "part");
-			return Result.of(assemblies.accept(part.snapshotId(), part));
+			return assemblies.accept(part.snapshotId(), part);
 		}
 
 		/** Drop every assembly: the link ended, so no part of any of them can complete. */

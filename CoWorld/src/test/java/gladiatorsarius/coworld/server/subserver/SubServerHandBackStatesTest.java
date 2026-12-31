@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.PartAssemblies;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotParts;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
@@ -132,7 +133,7 @@ class SubServerHandBackStatesTest {
 			assertEquals(VERSION, part.version());
 			assertEquals(GENERATION, part.generation(), "every part names the generation the offer recorded");
 			var result = assembler.accept(part);
-			if (result.outcome() == SnapshotParts.Outcome.COMPLETE) completed = result.snapshot();
+			if (result.outcome() == PartAssemblies.Outcome.COMPLETE) completed = result.snapshot();
 		}
 
 		assertNotNull(completed, "the parts reassemble into the state that was captured");

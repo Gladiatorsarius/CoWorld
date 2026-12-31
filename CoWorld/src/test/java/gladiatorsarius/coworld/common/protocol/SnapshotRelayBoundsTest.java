@@ -223,13 +223,13 @@ class SnapshotRelayBoundsTest {
 		assembler.accept(part(1L, 0, 2, new byte[]{1}));
 
 		clock[0] = START + 1;
-		assertEquals(SnapshotRelay.Outcome.COMPLETE, assembler.accept(part(1L, 1, 2, new byte[]{2})).outcome(),
+		assertEquals(PartAssemblies.Outcome.COMPLETE, assembler.accept(part(1L, 1, 2, new byte[]{2})).outcome(),
 			"one nanosecond is a timeout: a part exactly at it still belongs to the set");
 
 		clock[0] = START + 2;
 		assembler.accept(part(2L, 0, 2, new byte[]{1}));
 		clock[0] = START + 4;
-		assertEquals(SnapshotRelay.Outcome.PART, assembler.accept(part(2L, 1, 2, new byte[]{2})).outcome(),
+		assertEquals(PartAssemblies.Outcome.PART, assembler.accept(part(2L, 1, 2, new byte[]{2})).outcome(),
 			"past the shortest timeout the set is gone");
 	}
 
@@ -242,7 +242,7 @@ class SnapshotRelayBoundsTest {
 		clock[0] = START + IDLE;
 		var result = assembler.accept(part(1L, 1, 2, new byte[]{2}));
 
-		assertEquals(SnapshotRelay.Outcome.COMPLETE, result.outcome(),
+		assertEquals(PartAssemblies.Outcome.COMPLETE, result.outcome(),
 			"a part exactly at the timeout still belongs to the set it started");
 	}
 
@@ -255,7 +255,7 @@ class SnapshotRelayBoundsTest {
 		clock[0] = START + IDLE + 1;
 		var result = assembler.accept(part(1L, 1, 2, new byte[]{2}));
 
-		assertEquals(SnapshotRelay.Outcome.PART, result.outcome(),
+		assertEquals(PartAssemblies.Outcome.PART, result.outcome(),
 			"the abandoned set is gone, so this part starts a new one and completes nothing");
 	}
 
@@ -292,7 +292,7 @@ class SnapshotRelayBoundsTest {
 
 		var refused = assembler.accept(part(1L, 1, 4, new byte[]{2}));
 
-		assertEquals(SnapshotRelay.Outcome.REFUSED, refused.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, refused.outcome());
 		assertNotNull(refused.reason(), "a refusal names its reason");
 		assertEquals("part count disagrees with the assembly", refused.reason());
 	}
@@ -303,12 +303,12 @@ class SnapshotRelayBoundsTest {
 		var chunk = new byte[SubServerLink.MAX_FRAME_BYTES];
 		int parts = SnapshotPackets.SNAPSHOT_LIMIT / chunk.length;
 
-		SnapshotRelay.Result last = null;
+		PartAssemblies.Result last = null;
 		for (int index = 0; index < parts; index++) {
 			last = assembler.accept(part(1L, index, parts, chunk));
 		}
 
-		assertEquals(SnapshotRelay.Outcome.COMPLETE, last.outcome());
+		assertEquals(PartAssemblies.Outcome.COMPLETE, last.outcome());
 		assertEquals(SnapshotPackets.SNAPSHOT_LIMIT, last.snapshot().canonical().length);
 	}
 
@@ -323,7 +323,7 @@ class SnapshotRelayBoundsTest {
 
 		var refused = assembler.accept(part(1L, parts, parts + 1, new byte[]{1}));
 
-		assertEquals(SnapshotRelay.Outcome.REFUSED, refused.outcome());
+		assertEquals(PartAssemblies.Outcome.REFUSED, refused.outcome());
 		assertNotNull(refused.reason());
 		assertEquals("snapshot exceeds its bound", refused.reason());
 	}
@@ -362,7 +362,7 @@ class SnapshotRelayBoundsTest {
 		assembler.clear();
 
 		assertEquals(0, assembler.assemblyCount());
-		assertEquals(SnapshotRelay.Outcome.PART, assembler.accept(part(1L, 1, 2, new byte[]{2})).outcome(),
+		assertEquals(PartAssemblies.Outcome.PART, assembler.accept(part(1L, 1, 2, new byte[]{2})).outcome(),
 			"a part after the reset starts a new set rather than completing the old one");
 	}
 
