@@ -9,7 +9,7 @@ import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.gametest.support.HeldChunk;
-import gladiatorsarius.coworld.gametest.support.TickProbe;
+import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
 import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
@@ -55,12 +55,12 @@ public final class SnapshotInstallGameTest {
 		// The held chunk is only known once the hold has loaded it, so the assertion takes the position from here.
 		var chunkPos = new AtomicReference<ChunkPos>();
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var captured = new AtomicReference<Snapshot>();
 		var problem = new AtomicReference<String>();
-		var probe = TickProbe.open(VERDICT_TICKS - 20, server -> {
-			if (problem.get() != null) return true;
+		var probe = SnapshotTails.open(helper.getLevel(), VERDICT_TICKS - 20, level -> {
+			if (problem.get() != null || result.get() != null) return true;
 			try {
-				var level = helper.getLevel();
 				// The hold's prologue, once per tail and before anything else this tail does.
 				var ready = held.at(level);
 				if (ready.problem() != null) {
@@ -74,22 +74,37 @@ public final class SnapshotInstallGameTest {
 					problem.set("the chunk is not resident at the tail: " + position);
 					return true;
 				}
-				var bytes = captureOrNull(level, position);
-				// A column whose light the engine has not published declines the capture: this tick stages nothing and
-				// the next one asks again, rather than failing the fixture over a busy engine.
-				if (bytes == null) return false;
-				// A capture that still carries the chunk's own scheduled work is refused: the install restores those
-				// rows, so a tick pending here fires after it and the verdict would blame a correct install.
-				var settle = held.settle(bytes, LIMITS);
-				if (settle != HeldChunk.Settle.READY) {
-					if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
-					return false;
+				if (captured.get() == null) {
+					var bytes = captureOrNull(level, position);
+					// A column whose light the engine has not published declines the capture: this tick stages nothing
+					// and the next one asks again, rather than failing the fixture over a busy engine.
+					if (bytes == null) return false;
+					// A capture that still carries the chunk's own scheduled work is refused: the install restores those
+					// rows, so a tick pending here fires after it and the verdict would blame a correct install.
+					var settle = held.settle(bytes, LIMITS);
+					if (settle != HeldChunk.Settle.READY) {
+						if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
+						return false;
+					}
+					captured.set(snapshot(level, position, bytes));
 				}
-				var snapshot = snapshot(level, position, bytes);
-				captured.set(snapshot);
-				result.set(SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(position)),
-					snapshot, new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(),
-					new SubServerChunkRandoms()));
+				// One install driven to its verdict: an install that read nothing is offered the snapshot again at a
+				// later tail, and one that wrote the chunk and queued its light is verified at a later tail.
+				if (pending.get() == null) {
+					var install = SubServerSnapshotInstall.install(level,
+						SubServerSnapshotInstall.ownership(owning(position)), captured.get(),
+						new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms());
+					if (install.awaitsVerification()) {
+						pending.set(install.pending());
+						return false;
+					}
+					if (install.deferredBeforeReading()) return false;
+					result.set(install);
+				} else {
+					var verified = SubServerSnapshotInstall.verify(level, pending.get());
+					if (verified.awaitsVerification()) return false;
+					result.set(verified);
+				}
 				return true;
 			} catch (Throwable thrown) {
 				problem.set(thrown.getClass().getName() + ": " + thrown.getMessage());
@@ -118,13 +133,16 @@ public final class SnapshotInstallGameTest {
 	public void oneDifferingSlotIsRestoredFromTheSnapshot(GameTestHelper helper) {
 		var held = HeldChunk.of(helper);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var problem = new AtomicReference<String>();
 		var placed = new AtomicReference<BlockPos>();
 		var restored = new AtomicReference<Boolean>();
-		var probe = TickProbe.open(VERDICT_TICKS - 20, server -> {
-			if (problem.get() != null) return true;
+		// The state the snapshot names, taken before the slot moves. The install runs at a later tail than that capture,
+		// which is what the install is for: the destination holds one block the snapshot does not.
+		var captured = new AtomicReference<byte[]>();
+		var probe = SnapshotTails.open(helper.getLevel(), VERDICT_TICKS - 20, level -> {
+			if (problem.get() != null || result.get() != null) return true;
 			try {
-				var level = helper.getLevel();
 				var ready = held.at(level);
 				if (ready.problem() != null) {
 					problem.set(ready.problem());
@@ -142,21 +160,44 @@ public final class SnapshotInstallGameTest {
 					problem.set("the slot is not interior to its chunk: " + slot + " in " + position);
 					return true;
 				}
-				// The one-slot restore handles exactly stone and andesite, so the pair the test moves between is that
-				// one.
-				level.setBlockAndUpdate(slot, Blocks.STONE.defaultBlockState());
-				var bytes = captureOrNull(level, position);
-				if (bytes == null) return false;
-				var settle = held.settle(bytes, LIMITS);
-				if (settle != HeldChunk.Settle.READY) {
-					if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
+				if (captured.get() == null) {
+					// The one-slot restore handles exactly stone and andesite, so the pair the test moves between is that
+					// one.
+					level.setBlockAndUpdate(slot, Blocks.STONE.defaultBlockState());
+					var bytes = captureOrNull(level, position);
+					if (bytes == null) return false;
+					var settle = held.settle(bytes, LIMITS);
+					if (settle != HeldChunk.Settle.READY) {
+						if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
+						return false;
+					}
+					// The write that makes the destination differ happens after the capture and the install reads the
+					// column at a later tail: a block edit queues the section's light, and an install in the same tail
+					// reads a column the engine has not published, which routes it to the general install and defers it
+					// to a verification. The case is about the one-slot restore, so it lets the write settle first.
+					level.setBlockAndUpdate(slot, Blocks.ANDESITE.defaultBlockState());
+					placed.set(slot);
+					captured.set(bytes);
 					return false;
 				}
-				level.setBlockAndUpdate(slot, Blocks.ANDESITE.defaultBlockState());
-				placed.set(slot);
-				result.set(SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(position)),
-					snapshot(level, position, bytes), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(),
-					new SubServerChunkRandoms()));
+				// One install driven to its verdict: an install that read nothing is offered the snapshot again at a
+				// later tail, and one that wrote the chunk and queued its light is verified at a later tail.
+				if (pending.get() == null) {
+					var install = SubServerSnapshotInstall.install(level,
+						SubServerSnapshotInstall.ownership(owning(position)),
+						snapshot(level, position, captured.get()), new ChunkCatchUpSession(UUID.randomUUID()),
+						LIMITS, List.of(), new SubServerChunkRandoms());
+					if (install.awaitsVerification()) {
+						pending.set(install.pending());
+						return false;
+					}
+					if (install.deferredBeforeReading()) return false;
+					result.set(install);
+				} else {
+					var verified = SubServerSnapshotInstall.verify(level, pending.get());
+					if (verified.awaitsVerification()) return false;
+					result.set(verified);
+				}
 				// Read at the install's own tail: a later tick says what the level did next, not what the install
 				// wrote.
 				restored.set(level.getBlockState(slot).is(Blocks.STONE));

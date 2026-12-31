@@ -10,7 +10,7 @@ import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.gametest.support.HeldChunk;
-import gladiatorsarius.coworld.gametest.support.TickProbe;
+import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.subserver.SubServerChunkRandoms;
 import gladiatorsarius.coworld.server.subserver.SubServerOwnership;
 import gladiatorsarius.coworld.server.subserver.SubServerSnapshotInstall;
@@ -41,7 +41,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * into a chunk: the gametest area's grid is not chunk aligned, so every chunk inside it holds parts of up to four
  * plots, and a neighbouring plot's writes land in the chunk an install owns. The hold also refuses a capture that still
  * carries the chunk's own scheduled work, so a tick pending there cannot fire after the install and be read as the
- * install's doing.
+ * install's doing. Both cases open their step through {@link SnapshotTails}, because a capture also refuses at a tail
+ * where the level's light engine is publishing or where a section of the column has rows it has not published yet.
  */
 public final class SnapshotPartitionAdoptionGameTest {
 	private static final CanonicalReader.Limits LIMITS =
@@ -76,10 +77,9 @@ public final class SnapshotPartitionAdoptionGameTest {
 		// same state, so that has to be false before the comparison means anything.
 		helper.assertTrue(!sourceState().draws().equals(destinationState()),
 			"the source and destination streams capture the same state");
-		var probe = TickProbe.open(VERDICT_TICKS - 20, server -> {
+		var probe = SnapshotTails.open(helper.getLevel(), VERDICT_TICKS - 20, level -> {
 			if (problem.get() != null || "ok".equals(result.get())) return true;
 			try {
-				var level = helper.getLevel();
 				// The hold's prologue, once per tail and before anything else this tail does.
 				var ready = held.at(level);
 				if (ready.problem() != null) {
@@ -137,10 +137,9 @@ public final class SnapshotPartitionAdoptionGameTest {
 		var baseline = new AtomicReference<RngCapture.PartitionState>();
 		var installed = new AtomicBoolean();
 		var awaiting = new AtomicReference<SubServerSnapshotInstall.Pending>();
-		var probe = TickProbe.open(VERDICT_TICKS - 20, server -> {
+		var probe = SnapshotTails.open(helper.getLevel(), VERDICT_TICKS - 20, level -> {
 			if (problem.get() != null || "ok".equals(result.get())) return true;
 			try {
-				var level = helper.getLevel();
 				var ready = held.at(level);
 				if (ready.problem() != null) {
 					problem.set(ready.problem());
@@ -228,8 +227,12 @@ public final class SnapshotPartitionAdoptionGameTest {
 		if (held.settle(bytes, LIMITS) != HeldChunk.Settle.READY) {
 			return false;
 		}
-		randoms.adopt(level.dimension().identifier(), chunk,
-			new RngCapture.PartitionState(destinationState(), 0));
+		// The destination's own stream, adopted once: a tail that read nothing offers the snapshot again, and a second
+		// adopt would be refused by the child's fail-closed partitions instead of the install being tried again.
+		if (!randoms.holds(level.dimension().identifier(), chunk)) {
+			randoms.adopt(level.dimension().identifier(), chunk,
+				new RngCapture.PartitionState(destinationState(), 0));
+		}
 		var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)),
 			snapshot(level, chunk, bytes), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), randoms);
 		if (install.awaitsVerification()) {
