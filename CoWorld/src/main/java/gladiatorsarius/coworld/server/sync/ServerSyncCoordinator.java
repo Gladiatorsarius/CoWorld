@@ -243,8 +243,15 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		SelectedRoots roots;
 		SyncIdentity identity;
 		try {
-			identity = new IdentityStore(server.getServerDirectory(),
-				server.getWorldPath(LevelResource.ROOT)).loadOrCreate();
+			// The records this admission reads, before and after it reads them: a world that is given a second identity
+			// in one server process is either a directory that was recreated (its record and marker both absent, and
+			// its level file written after the session that used it) or a record that did not survive its own write.
+			// The two want opposite fixes, and nothing else in the log tells them apart.
+			Path worldSave = server.getWorldPath(LevelResource.ROOT);
+			String recordsBefore = IdentityStore.describe(worldSave);
+			identity = new IdentityStore(server.getServerDirectory(), worldSave).loadOrCreate();
+			CoWorldLog.debug("[sync] identity records save={} before={} after={}", worldSave, recordsBefore,
+				IdentityStore.describe(worldSave));
 			roots = selectedRoots(server);
 		} catch (IllegalArgumentException | SecurityException exception) {
 			CoWorldLog.warn("[sync] admission unavailable player={} reason={}",
