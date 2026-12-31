@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotParts;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
@@ -42,8 +43,9 @@ import net.minecraft.world.level.ChunkPos;
  * unit again.
  *
  * <p>A member's generation is the one the offer recorded for it, because that is what the receiving gate checks. A
- * state too large for one link frame is refused with its reason rather than truncated: the part framing the other
- * direction uses does not exist upwards yet, and a truncated state would install as corruption.
+ * state too large for one link frame travels as parts, each carrying the same boundary, the same generation and its own
+ * index: the receiving side reassembles them and refuses a repeat, a missing index or a total past its own bound, so
+ * nothing is truncated. The wire allows a state up to the snapshot bound, which the part framing covers whole.
  *
  * <p>The reader thread puts offers and stops here and the tick thread captures and sends, so the queue is touched under
  * this object's lock and every capture happens on the caller's thread, at the tail it names. Server thread only for
@@ -71,7 +73,6 @@ public final class SubServerHandBackStates {
 
 	/** The most units this child holds a preparation for at once. An offer is cheap to send, so the queue is bounded. */
 	public static final int MAX_PREPARED = 64;
-
 	/** One unit whose preparation is not complete yet, with the members it has already sent. */
 	private static final class Prepared {
 		private final TransferUnit unit;
@@ -91,6 +92,8 @@ public final class SubServerHandBackStates {
 	private final java.util.function.Supplier<UUID> session;
 	private final Capture capture;
 	private final Send send;
+	/** Names the set a split state's parts share, so the receiving side can tell two states of one chunk apart. */
+	private long nextSnapshotId = 1L;
 	/** Units whose preparation is not complete yet, in the order the offers arrived. */
 	private final ArrayDeque<Long> order = new ArrayDeque<>();
 	private final Map<Long, Prepared> prepared = new HashMap<>();
@@ -231,25 +234,62 @@ public final class SubServerHandBackStates {
 					unit.dimension(), chunk.x(), chunk.z(), "no session has been accepted");
 				continue;
 			}
-			byte[] frame;
-			try {
-				frame = SnapshotRelay.frame(new SnapshotPackets.Snapshot(session, unit.dimension(), chunk.x(),
-					chunk.z(), completedTick, state.version(), generation, state.canonical()));
-			} catch (IllegalArgumentException tooLarge) {
-				CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,
-					unit.dimension(), chunk.x(), chunk.z(), "the state does not fit a link frame");
-				continue;
-			}
-			if (!send.frame(frame)) {
-				CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,
-					unit.dimension(), chunk.x(), chunk.z(), "the frame did not reach the link");
-				continue;
-			}
+			var snapshot = new SnapshotPackets.Snapshot(session, unit.dimension(), chunk.x(), chunk.z(),
+				completedTick, state.version(), generation, state.canonical());
+			if (frames(attemptId, unit, chunk, kind, completedTick, state, snapshot) < 1) continue;
 			if (alreadySent != null) alreadySent.add(chunk);
 			sent++;
-			CoWorldLog.debug("[subserver] hand-back state sent attempt={} chunk={},{},{} kind={} tick={} version={}",
-				attemptId, unit.dimension(), chunk.x(), chunk.z(), kind, completedTick, state.version());
 		}
 		return sent;
+	}
+
+	/**
+	 * Send one member's state and report how many frames carried it, or zero when it did not reach the link.
+	 *
+	 * <p>A state that fits one link frame goes out whole. One that does not travels as the parts the real server's gate
+	 * reassembles: the wire allows a state up to the snapshot bound, which is larger than a link frame, and parts are
+	 * what makes the difference carryable instead of truncated. Each part names the same boundary, the same generation
+	 * and the state's own id, so the receiving assembly refuses a repeat, a missing index and a total past its bound.
+	 *
+	 * <p>A part stream that fails halfway is not a member sent: the receiving side holds a half-assembled member until
+	 * its own bound, so this reports zero rather than letting the member look complete.
+	 */
+	private int frames(long attemptId, TransferUnit unit, ChunkPos chunk, String kind, long completedTick, State state,
+			SnapshotPackets.Snapshot snapshot) {
+		byte[] whole;
+		try {
+			whole = SnapshotRelay.frame(snapshot);
+		} catch (IllegalArgumentException tooLarge) {
+			return parts(attemptId, unit, chunk, kind, completedTick, state, snapshot);
+		}
+		if (!send.frame(whole)) {
+			CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,
+				unit.dimension(), chunk.x(), chunk.z(), "the frame did not reach the link");
+			return 0;
+		}
+		sent(attemptId, unit, chunk, kind, completedTick, state, 1);
+		return 1;
+	}
+
+	/** The same state as the parts the real server reassembles, or zero when one of them did not reach the link. */
+	private int parts(long attemptId, TransferUnit unit, ChunkPos chunk, String kind, long completedTick, State state,
+			SnapshotPackets.Snapshot snapshot) {
+		var parts = SnapshotParts.split(snapshot, nextSnapshotId++, SnapshotPackets.MAX_PART_BYTES);
+		for (var part : parts) {
+			if (!send.frame(SnapshotRelay.statePartFrame(part))) {
+				CoWorldLog.debug("[subserver] hand-back state not sent attempt={} chunk={},{},{} reason={}", attemptId,
+					unit.dimension(), chunk.x(), chunk.z(), "a part did not reach the link");
+				return 0;
+			}
+		}
+		sent(attemptId, unit, chunk, kind, completedTick, state, parts.size());
+		return parts.size();
+	}
+
+	/** One line per member that went out, naming how many frames carried it. */
+	private static void sent(long attemptId, TransferUnit unit, ChunkPos chunk, String kind, long completedTick,
+			State state, int frames) {
+		CoWorldLog.debug("[subserver] hand-back state sent attempt={} chunk={},{},{} kind={} tick={} version={} parts={}",
+			attemptId, unit.dimension(), chunk.x(), chunk.z(), kind, completedTick, state.version(), frames);
 	}
 }
