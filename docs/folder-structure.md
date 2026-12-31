@@ -17,6 +17,7 @@ common/
 │   ├── HandoverShadowPackets.java      # optional verification: the boundary-named hash request and its per-member report
 │   ├── InputPackets.java               # sequenced input delivery and the owner's applied watermark
 │   ├── InputRelay.java                 # link frames for one delivery and one applied watermark
+│   ├── PartAssemblies.java             # the shared part assemblies behind SnapshotParts and SnapshotRelay
 │   ├── RedstonePackets.java            # one captured border-band side as a bounded payload
 │   └── ProtocolVersion.java            # wire-format version, must match (handshake.md)
 ├── simdistance/                        # coremodel.md simulation-distance update

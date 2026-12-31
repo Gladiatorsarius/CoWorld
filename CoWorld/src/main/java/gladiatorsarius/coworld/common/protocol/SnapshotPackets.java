@@ -39,7 +39,7 @@ public final class SnapshotPackets {
 	 */
 	public record SnapshotPart(UUID sessionId, long snapshotId, int index, int total, Identifier dimension,
 							   int x, int z, long completedTick, long version, long generation,
-							   byte[] part) implements CustomPacketPayload {
+							   byte[] part) implements CustomPacketPayload, PartAssemblies.Part {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "chunk_snapshot_part");
 		public static final Type<SnapshotPart> TYPE = new Type<>(ID);
 		public static final StreamCodec<FriendlyByteBuf, SnapshotPart> CODEC = StreamCodec.of(
@@ -64,7 +64,8 @@ public final class SnapshotPackets {
 		}
 
 		/** The part's own bytes, for this package's assembler: it only stores and reads them. */
-		byte[] partBytes() {
+		@Override
+		public byte[] partBytes() {
 			return part;
 		}
 
