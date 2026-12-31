@@ -18,7 +18,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.Objects;
-import java.util.Optional;
 
 /**
  * Captures one chunk of the real server's own world for a snapshot.

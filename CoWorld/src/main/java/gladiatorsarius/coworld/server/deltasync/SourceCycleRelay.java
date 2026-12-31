@@ -10,7 +10,6 @@ import gladiatorsarius.coworld.common.cyclesync.UnitHistory;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkDelta;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.hash.PlainSlotState;
 import gladiatorsarius.coworld.common.hash.ResidentChangeRecord;
 import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;

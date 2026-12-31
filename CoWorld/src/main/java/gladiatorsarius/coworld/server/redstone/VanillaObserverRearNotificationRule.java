@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.server.redstone;
 
-import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ObserverBlock;
 

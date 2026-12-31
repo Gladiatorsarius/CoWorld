@@ -13,7 +13,6 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner.Plan;
-import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
 import gladiatorsarius.coworld.server.redstone.TopologyChangeDecision;
 import gladiatorsarius.coworld.common.protocol.ConsolidationPackets;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

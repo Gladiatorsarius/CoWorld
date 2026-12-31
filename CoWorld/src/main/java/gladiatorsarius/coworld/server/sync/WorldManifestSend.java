@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.server.sync;
 
-import gladiatorsarius.coworld.common.protocol.SyncPackets;
 
 import java.util.Objects;
 import java.util.function.Consumer;

@@ -13,7 +13,6 @@ import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.Sample
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Offer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
-import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
