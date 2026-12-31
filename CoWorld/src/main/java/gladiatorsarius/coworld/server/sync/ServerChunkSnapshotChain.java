@@ -298,7 +298,7 @@ public final class ServerChunkSnapshotChain {
 				dropUnsentAnchor(chunk);
 				CoWorldLog.warn("[sync] chunk snapshot capture threw chunk={},{} error={}", chunk.position().x(),
 					chunk.position().z(), unreadable.toString());
-				return ChunkSnapshotSender.Captures.Captured.declined(false);
+				return ChunkSnapshotSender.Captures.Captured.declined(false, unreadable.toString());
 			}
 			if (captured.bytes().isEmpty()) dropUnsentAnchor(chunk);
 			return captured;

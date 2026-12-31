@@ -119,14 +119,14 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 			// The blocks, the entities and the queues were already written before the light read was refused, so this
 			// attempt spent the work the caller's budget bounds and must not give it back.
 			AdapterLog.logDeclined(chunk.dimension(), "light publication busy");
-			return ChunkSnapshotSender.Captures.Captured.declined(true);
+			return ChunkSnapshotSender.Captures.Captured.declined(true, "light publication busy");
 		}
 	}
 
 	/** A refusal that read nothing, named in the adapter's own line before it is answered. */
 	private static ChunkSnapshotSender.Captures.Captured decline(ChunkHashComparer.ChunkKey chunk, String reason) {
 		AdapterLog.logDeclined(chunk.dimension(), reason);
-		return ChunkSnapshotSender.Captures.Captured.declined(false);
+		return ChunkSnapshotSender.Captures.Captured.declined(false, reason);
 	}
 
 	/**
