@@ -280,18 +280,25 @@ jobs:
             echo 'the client could not open its audio device, so it ran with sound off'
             exit 1
           fi
-      - name: assert a player action reached the owner of the chunk it touched
-        # The forwarded half of the action path is only in the server's log, because the server is another process and
-        # its lines never reach the client test. Skipped when the run was narrowed to one client test, which may not be
-        # the one that plays block actions.
-        if: ${{ github.event.inputs.client_gametest_only == '' }}
+      - name: report whether a player action reached the owner of the chunk it touched
+        # A report, not a gate. The forwarded half of the action path cannot be produced from this job: a client moves
+        # only its own copy of the player, the real server refuses that move, and the action is then rejected before any
+        # write carries the mark, so the server's log holds no forwarded action and not even the "player action not
+        # forwarded" line. Forwarding and the confirmed drop are proven in the gametest job, by
+        # ForwardedActionServerGameTest, where the unit and the acting player are both under the test's control.
+        # The lines are still printed when they do appear, because a run that produces them is worth seeing.
+        if: ${{ always() && github.event.inputs.client_gametest_only == '' }}
         run: |
-          grep -Fq '[deltasync] input forwarded session=' server.log || {
-            echo 'no action was forwarded: every player action was applied by the real server, so none landed in an owned chunk'
-            exit 1; }
-          grep -Fq '[deltasync] input drop confirmed player=' server.log || {
-            echo 'no forwarded break was confirmed: the break never reached an owned chunk, or its cycle never confirmed the removal'
-            exit 1; }
+          if grep -Fq '[deltasync] input forwarded session=' server.log; then
+            echo '::notice::a player action was forwarded to the owner of the chunk it touched'
+          else
+            echo '::notice::no player action was forwarded from this client run (expected: the server refuses a client-side move, so nothing lands in an owned chunk)'
+          fi
+          if grep -Fq '[deltasync] input drop confirmed player=' server.log; then
+            echo '::notice::a forwarded break was confirmed and its drop produced'
+          else
+            echo '::notice::no forwarded break was confirmed in this client run (expected: see ForwardedActionServerGameTest in the gametest job)'
+          fi
       - name: stop the dedicated server after the accepting run
         run: |
           if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
