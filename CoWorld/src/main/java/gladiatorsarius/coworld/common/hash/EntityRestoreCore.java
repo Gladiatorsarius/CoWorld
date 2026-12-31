@@ -228,16 +228,8 @@ public final class EntityRestoreCore {
 	 * half-replaced has to be reclaimed instead of ticked, so the caller is told which members and how many.
 	 */
 	public static final class Untracked extends IllegalStateException {
-		private final List<String> members;
-
 		Untracked(List<String> members, int added) {
 			super("the level did not take " + members.size() + " of " + added + " entities into its lookup: " + members);
-			this.members = List.copyOf(members);
-		}
-
-		/** The members the level holds and cannot find, as "uuid type". */
-		public List<String> members() {
-			return members;
 		}
 	}
 
