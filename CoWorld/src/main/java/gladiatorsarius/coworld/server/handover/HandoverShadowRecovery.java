@@ -57,11 +57,6 @@ public final class HandoverShadowRecovery {
 	/** One recovery the real server started: the message it sent, its kept state and what is left to install. */
 	private record Pending(HandoverShadowPackets.ShadowRecovery message, OwnershipLedger.Owner owner,
 			Map<ChunkPos, byte[]> state, Map<ChunkPos, Long> versions, List<ChunkPos> waiting) {
-		private Pending installed(ChunkPos member) {
-			var rest = new ArrayList<>(waiting);
-			rest.remove(member);
-			return new Pending(message, owner, state, versions, List.copyOf(rest));
-		}
 	}
 
 	/** What one recovery came to: the ownership it moved and how many members it installed. */
@@ -113,33 +108,30 @@ public final class HandoverShadowRecovery {
 		var finished = new ArrayList<Finished>();
 		for (var entry : List.copyOf(pending.entrySet())) {
 			var recovery = entry.getValue();
-			var remaining = new ArrayList<>(recovery.waiting());
+			var message = recovery.message();
+			var unit = message.unit();
 			var fresh = new LinkedHashMap<ChunkPos, Long>();
 			fresh.putAll(recovery.versions());
-			for (var member : remaining) {
-				var boundary = recovery.message().boundary().get(member);
-				long version = fresh.computeIfAbsent(member,
-					ignored -> versions.next(recovery.message().unit().dimension(), member));
+			var stillWaiting = new ArrayList<ChunkPos>();
+			for (var member : recovery.waiting()) {
+				var boundary = message.boundary().get(member);
+				long version = fresh.computeIfAbsent(member, ignored -> versions.next(unit.dimension(), member));
 				long completedTick = boundary.completedTick() + 1;
-				if (!install.install(recovery.message().attemptId(), recovery.message().unit().dimension(), member,
-						completedTick, version, recovery.message().revokedGeneration(), recovery.state().get(member))) {
-					continue;
+				if (!install.install(message.attemptId(), unit.dimension(), member, completedTick, version,
+						message.revokedGeneration(), recovery.state().get(member))) {
+					stillWaiting.add(member);
 				}
-				recovery = recovery.installed(member);
-				remaining.remove(member);
 			}
-			recovery = new Pending(recovery.message(), recovery.owner(), recovery.state(), fresh,
-				List.copyOf(remaining));
-			if (!remaining.isEmpty()) {
-				pending.put(entry.getKey(), recovery);
+			if (!stillWaiting.isEmpty()) {
+				pending.put(entry.getKey(), new Pending(message, recovery.owner(), recovery.state(), fresh,
+					List.copyOf(stillWaiting)));
 				continue;
 			}
 			pending.remove(entry.getKey());
-			var moved = ledger.reclaimUnit(recovery.owner(), recovery.message().unit());
-			finished.add(new Finished(recovery.message(), moved, recovery.message().unit().chunks().size()));
+			var moved = ledger.reclaimUnit(recovery.owner(), unit);
+			finished.add(new Finished(message, moved, unit.chunks().size()));
 			CoWorldLog.info("[handover] shadow recovery installed attempt={} members={} reclaimed={} kept={}",
-				recovery.message().attemptId(), recovery.message().unit().chunks().size(),
-				moved.reclaimed().size(), moved.kept().size());
+				message.attemptId(), unit.chunks().size(), moved.reclaimed().size(), moved.kept().size());
 		}
 		return List.copyOf(finished);
 	}
