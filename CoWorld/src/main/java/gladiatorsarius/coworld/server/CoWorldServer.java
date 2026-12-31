@@ -1517,22 +1517,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
-	 * One inbound handover message, attributed to the owner that holds the session behind this connection. A
-	 * connection without an accepted session has no owner here, so its message is dropped rather than attributed
-	 * to the real server.
-	 */
-	/**
-	 * Ask every held piston whose move is due again, through the game's own neighbour path. The piston resolves its
-	 * move from scratch, so the classification runs again before anything can move; a move that still joins owners is
-	 * held again by the mixin, and one whose deferral ran out is dropped by the book itself.
-	 */
-	/**
 	 * Asks every held piston whose interval is up again, through the game's own neighbour path, so the move is
 	 * resolved and classified from scratch before it can run. A move the rule still refuses is held again from the
 	 * mixin's own call, and one it now allows simply happens.
 	 */
 	private static void retriggerDeferredPistons(MinecraftServer server) {
-		if (!PistonMoveDeferrals.installed() || PistonMoveDeferrals.empty()) return;
+		if (PistonMoveDeferrals.empty()) return;
 		var spine = ownership;
 		if (spine == null) return;
 		var ledger = spine.ledger();
@@ -1570,6 +1560,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 	}
 
+	/**
+	 * One inbound handover message, attributed to the owner that holds the session behind this connection. A
+	 * connection without an accepted session has no owner here, so its message is dropped rather than attributed
+	 * to the real server.
+	 */
 	private static void receiveHandover(OwnershipLedger.Owner reporter, CustomPacketPayload payload,
 										MinecraftServer server) {
 		// A consolidation attempt rides the same link as a handover, but its attempt id is this server's own and the

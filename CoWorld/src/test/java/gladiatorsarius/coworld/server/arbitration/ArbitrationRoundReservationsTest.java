@@ -26,7 +26,6 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.TestRuleSets;
-import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Dependency;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Kind;

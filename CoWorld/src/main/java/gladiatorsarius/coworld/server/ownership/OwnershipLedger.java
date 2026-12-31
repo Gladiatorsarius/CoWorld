@@ -219,7 +219,6 @@ public final class OwnershipLedger {
 		this.timeoutTicks = timeoutTicks;
 	}
 
-	/** The committed owner remains unchanged while stopped; only the source role may stop/resume ticks. */
 	/**
 	 * The ledger's handover offer timeout: how long an offer may stay unanswered. A caller that has to wait on the
 	 * ledger's own answer takes its bound from here rather than naming a tick count of its own.
@@ -228,6 +227,7 @@ public final class OwnershipLedger {
 		return timeoutTicks;
 	}
 
+	/** The committed owner remains unchanged while stopped; only the source role may stop/resume ticks. */
 	public Ownership ownership(Identifier dimension, ChunkPos position) {
 		var current = committed.get(new Chunk(dimension, position));
 		return current == null ? INITIAL : current.ownership();

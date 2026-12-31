@@ -70,12 +70,10 @@ public final class PistonMoveDeferrals {
         installed = null;
     }
 
-    /** Whether a book exists at all, which is what makes a deferral mean something. */
-    public static boolean installed() {
-        return installed != null;
-    }
-
-    /** Whether the book holds nothing, which is the ordinary case: a caller on a hot path returns here first. */
+    /**
+     * Whether the book holds nothing, which is the ordinary case: a caller on a hot path returns here first. A book
+     * that was never installed holds nothing either, so this is also the one answer a caller needs before asking.
+     */
     public static boolean empty() {
         var deferrals = installed;
         return deferrals == null || deferrals.deferred.isEmpty();

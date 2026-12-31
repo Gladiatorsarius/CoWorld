@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.server.handshake;
 
-import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
 import gladiatorsarius.coworld.server.sync.ModStateEvidence;
 
 import java.util.Objects;

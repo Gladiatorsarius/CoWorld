@@ -334,11 +334,6 @@ public final class BorderBandCaptureDriver {
     }
 
     /**
-     * The queue entry to drain next: the one nearest a player's chunk, and the first inserted among equals. With no
-     * player to measure from, the queue keeps its insertion order, so a server with nobody on it drains exactly as
-     * it did before.
-     */
-    /**
      * The next {@code count} entries to drain, nearest a player first, selected in one pass so the cost is one scan
      * per tick rather than one per capture. A 1000-entry queue at four captures a tick was four full scans a tick
      * before this; it is one now.

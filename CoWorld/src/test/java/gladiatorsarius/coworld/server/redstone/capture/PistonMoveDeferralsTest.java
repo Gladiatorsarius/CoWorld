@@ -124,6 +124,6 @@ class PistonMoveDeferralsTest {
 
         assertFalse(PistonMoveDeferrals.defer(DIMENSION, PISTON, Direction.EAST, 0));
         assertTrue(PistonMoveDeferrals.due(DIMENSION, 0).isEmpty());
-        assertFalse(PistonMoveDeferrals.installed());
+        assertTrue(PistonMoveDeferrals.empty(), "a cleared book holds nothing");
     }
 }
