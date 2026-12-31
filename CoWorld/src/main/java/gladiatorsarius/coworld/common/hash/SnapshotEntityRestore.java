@@ -213,6 +213,24 @@ public final class SnapshotEntityRestore {
 		try {
 			EntityRestoreCore.removeDeepestFirst(leaving);
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
+			// The add promotes the chunk, and a promotion is what makes the chunk load the entities it has on disk: the
+			// destination's own saved members materialise here, after the leaving set was built, so they were never
+			// removed and the verification counted them (run 53043957112: 510 item entities `from_install=false
+			// findable=true`, `count expected=1 captured=16`, with the same items invisible to the scan a few statements
+			// earlier). What the chunk holds after the add is the set that has to match the snapshot, so anything in it
+			// the snapshot does not name leaves now. The snapshot's own members are named by `memberIds` and are never
+			// taken, and a player is never taken whatever the chunk holds.
+			var late = new ArrayList<Entity>();
+			for (var entity : level.getEntities(EntityTypeTest.forClass(Entity.class),
+					candidate -> !candidate.isRemoved() && candidate.chunkPosition().equals(position))) {
+				if (entity instanceof ServerPlayer || memberIds.contains(entity.getUUID())) continue;
+				late.add(entity);
+			}
+			if (!late.isEmpty()) {
+				CoWorldLog.info("[install] entities loaded after the add chunk={} count={}", position.x() + "," + position.z(),
+					late.size());
+				EntityRestoreCore.removeDeepestFirst(late);
+			}
 			var created = new ArrayList<Entity>();
 			for (var member : loaded.values()) created.add(member.entity());
 			return new Result(Outcome.REPLACED, loaded.size() + " entities", created);
