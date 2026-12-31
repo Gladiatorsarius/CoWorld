@@ -107,10 +107,6 @@ public final class PingMonitor {
 		CoWorldLog.debug("[ping] probe sent player={} id={} tick={}", player, probeId, serverTick);
 	}
 
-	public long probeId() {
-		return probeId;
-	}
-
 	public int ticksAbove() {
 		return counter.ticksAbove();
 	}
