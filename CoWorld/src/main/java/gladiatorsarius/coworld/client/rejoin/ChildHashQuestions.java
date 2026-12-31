@@ -68,13 +68,13 @@ public final class ChildHashQuestions {
 	 */
 	public Optional<Identifier> answered(HashRelay.Reply reply) {
 		Objects.requireNonNull(reply, "reply");
-		Integer left = outstanding.get(reply.dimension());
-		if (left == null) return Optional.empty();
-		if (left > 1) {
-			outstanding.put(reply.dimension(), left - 1);
-			return Optional.empty();
-		}
-		outstanding.remove(reply.dimension());
+		// One reply answers the dimension, however many messages the question was split into. The child keeps one
+		// answer per dimension and sends it once, when everything it accepted for that dimension is answered or given
+		// up; it does not send one reply per message. Counting messages here made a dimension complete only if it did:
+		// a wide area is five messages and the client asked again while the child was still answering, so it waited
+		// for replies that were never coming, `acceptChildAnswer` returned on every one of them, and the client never
+		// declared anything (run 52922938257: the child answered, and no declaration line appeared at all).
+		if (outstanding.remove(reply.dimension()) == null) return Optional.empty();
 		return Optional.of(reply.dimension());
 	}
 
