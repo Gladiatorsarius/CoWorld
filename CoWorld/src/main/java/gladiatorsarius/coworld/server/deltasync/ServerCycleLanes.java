@@ -8,7 +8,9 @@ import gladiatorsarius.coworld.common.protocol.CyclePackets;
 import gladiatorsarius.coworld.server.handover.HandoverCoordinator;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -139,9 +141,14 @@ public final class ServerCycleLanes {
 		return Optional.of(received);
 	}
 
-	/** Age every lane's liveness timer and drop the ones that reclaimed their session. */
-	public void tick(long now) {
-		if (lanes.isEmpty()) return;
+	/**
+	 * Age every lane's liveness timer and answer the sessions that reclaimed their chunks, so the caller can close
+	 * the session itself: the ledger has taken the chunks back, but the player is still bound to an owner that owns
+	 * nothing and the client has no lane left to publish a cycle into.
+	 */
+	public List<OwnershipLedger.Reclaimed> tick(long now) {
+		if (lanes.isEmpty()) return List.of();
+		var timedOut = new ArrayList<OwnershipLedger.Reclaimed>();
 		var iterator = lanes.values().iterator();
 		while (iterator.hasNext()) {
 			var lane = iterator.next();
@@ -153,8 +160,11 @@ public final class ServerCycleLanes {
 				iterator.remove();
 				continue;
 			}
-			if (reclaimed.isPresent()) iterator.remove();
+			if (reclaimed.isEmpty()) continue;
+			iterator.remove();
+			timedOut.add(reclaimed.get());
 		}
+		return List.copyOf(timedOut);
 	}
 
 	/** Forget a session's lane. Its chunks stay the session's until the ledger reclaims them. */

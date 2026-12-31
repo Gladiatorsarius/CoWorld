@@ -691,7 +691,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (consolidations != null) consolidations.tick(server.getTickCount());
 			if (driver != null) driver.tick(server);
 			var lanes = cycleLanes;
-			if (lanes != null) lanes.tick(server.getTickCount());
+			if (lanes != null) closeTimedOutSessions(lanes.tick(server.getTickCount()));
 			retryFailureReclaims(server.getTickCount());
 			resendUnacknowledgedInputs(server.getTickCount());
 			revertGivenUpPredictions(server);
@@ -1781,6 +1781,38 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			session, failure.reason(), reclaimed.reclaimed().size(), reclaimed.kept().size());
 		CoWorldLog.debug("[disconnect] offers held back session={} failures={} until={}", session,
 			childFailures.failures(session), until);
+	}
+
+	/**
+	 * A session whose completed-cycle lane timed out owns nothing any more: the lane abandoned its attempts and the
+	 * ledger took its chunks back at a generation newer than the session's own, on the frontier the real server had
+	 * already installed. The session itself is closed here as well, because this timer is the one path that decides an
+	 * owner is gone while its connection may still be up: the player is unbound, so a later message from that
+	 * connection finds no session instead of a dead one, and everything this server kept for it is forgotten. The
+	 * connection is left alone, because a timeout says the owner stopped publishing, not that the client closed.
+	 *
+	 * <p>A member the timeout's own reclaim kept is fenced by an attempt whose source is still alive, so it goes to the
+	 * same retry list a reported child failure uses: the fence is released by that source's abort confirmation or by
+	 * the attempt's offer timeout, and the member comes home in the tick after.
+	 */
+	private static void closeTimedOutSessions(List<OwnershipLedger.Reclaimed> timedOut) {
+		if (timedOut.isEmpty()) return;
+		var owned = ownershipSessions;
+		for (var reclaimed : timedOut) {
+			var sessionId = reclaimed.gone().sessionId();
+			var playerId = owned == null ? null : owned.player(sessionId);
+			if (playerId != null) owned.unbind(playerId);
+			// The child that published this player stopped publishing, so nothing lifts a freeze on them.
+			PlayerFreeze.server().unfreezeSession(sessionId, PlayerFreeze.Reason.CHILD_GONE);
+			var declared = rejoinHashes;
+			if (declared != null) declared.forget(sessionId);
+			var transfers = worldTransfers;
+			if (transfers != null) transfers.forget(sessionId);
+			leaving.remove(sessionId);
+			if (!reclaimed.kept().isEmpty()) reclaimRetries.retry(reclaimed);
+			CoWorldLog.info("[disconnect] timed-out session closed session={} player={} reclaimed={} kept={}",
+				sessionId, playerId, reclaimed.reclaimed().size(), reclaimed.kept().size());
+		}
 	}
 
 	/**

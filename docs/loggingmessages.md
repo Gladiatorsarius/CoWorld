@@ -86,6 +86,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[subserver]` | `no child to tell the session: this session launches its own` | A session arrived while no child runs, and this session launches its own child for it. |
 | `CoWorldClient` | `[sync]` | `attempt progress session={} parts={}` | How many snapshot parts this attempt has received so far. |
 | `CoWorldClient` | `[sync]` | `admission answered client-side accepted={} reason={}` | The client's own answer to the server's admission offer, with the reason when it refused. |
+| `CoWorldServer` | `[disconnect]` | `timed-out session closed session={} player={} reclaimed={} kept={}` | A session's completed-cycle liveness timer expired and the session is closed, not only its chunks: the session, the player that was bound to it (none when the connection had already ended), how many chunks went back to the real server and how many a live attempt still fenced. Normal level on purpose: an owner that stopped publishing is the event a server operator needs to see. |
 
 ## Debug
 
