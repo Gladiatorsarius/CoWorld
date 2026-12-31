@@ -1,7 +1,9 @@
 package gladiatorsarius.coworld.gametest;
 
+import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.ScheduledTickCapture;
 import gladiatorsarius.coworld.gametest.support.GameTestCapture;
+import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Scheduled ticks captured from the runtime queue and restored from that capture, with their execution order.
@@ -24,30 +27,64 @@ import java.util.Set;
  * <p>adapter.md reads the runtime {@code LevelChunkTicks} rather than saved NBT because the saved form drops
  * {@code subTickOrder} and reassigns it from list position. Only a live level has a runtime queue, and the capture
  * refuses while the level is handling a tick, so every case runs at the end-of-tick tail.
+ *
+ * <p>The capture also refuses at a tail the whole level shares: the neighbour-update queue is not empty, the light
+ * engine is publishing, or a section of the column has rows the engine has not published yet. Those belong to the level
+ * and to the case's own block edits, not to what the case checks, so both cases open their step through
+ * {@link SnapshotTails} and ask again at the next tail when a capture declines, which is what a live sender does with a
+ * declined capture.
  */
 public final class ScheduledTickOrderGameTest {
-	private static final int DELAY = 20;
+	/**
+	 * The due tick of the fixture's three scheduled ticks, far enough out that a case which asks again at a later tail
+	 * still finds them pending: a due tick inside the verdict window would let the queue drain under the retries.
+	 */
+	private static final int DELAY = 200;
+	/** How long a case may take: the retries a busy batch asks for, well inside {@link #DELAY}. */
+	private static final int VERDICT_TICKS = 60;
 
 	/** One captured scheduled tick: position, due tick, priority and the runtime sub-tick order. */
 	private record Row(BlockPos pos, long due, int priority, long order) {}
 
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void scheduledTicksCaptureTheirExecutionOrder(GameTestHelper helper) {
 		var fixtures = fixtures(helper);
-		GameTestCapture.onceAtServerTail(helper, "scheduled tick capture", level ->
-			orderProblem(rowsAt(capturedRows(level, fixtures.position()), fixtures.positions()), fixtures.ordered()));
+		var outcome = new AtomicReference<String>("not run");
+		var probe = SnapshotTails.open(helper.getLevel(), VERDICT_TICKS - 20, level -> {
+			ListTag captured;
+			try {
+				captured = capturedRows(level, fixtures.position());
+			} catch (PublishedLightGate.Busy declined) {
+				// A column whose light this level has not published yet: the next quiet tail can read it.
+				return false;
+			}
+			outcome.set(orderProblem(rowsAt(captured, fixtures.positions()), fixtures.ordered()));
+			return true;
+		});
+
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("ok".equals(outcome.get()), "scheduled tick capture: " + outcome.get());
+		});
 	}
 
-	@GameTest
+	@GameTest(maxTicks = VERDICT_TICKS)
 	public void restoredScheduledTicksKeepTheirOrderKeys(GameTestHelper helper) {
 		var fixtures = fixtures(helper);
-		GameTestCapture.onceAtServerTail(helper, "scheduled tick restore", level -> {
+		var outcome = new AtomicReference<String>("not run");
+		var probe = SnapshotTails.open(helper.getLevel(), VERDICT_TICKS - 20, level -> {
 			var position = fixtures.position();
-			ListTag captured = capturedRows(level, position);
+			ListTag captured;
+			try {
+				captured = capturedRows(level, position);
+			} catch (PublishedLightGate.Busy declined) {
+				return false;
+			}
 			List<Row> expected = rowsAt(captured, fixtures.positions());
 			if (expected.size() != fixtures.ordered().size()) {
-				return "the capture carries " + expected.size() + " of the " + fixtures.ordered().size()
-					+ " scheduled ticks";
+				outcome.set("the capture carries " + expected.size() + " of the " + fixtures.ordered().size()
+					+ " scheduled ticks");
+				return true;
 			}
 			var restored = ScheduledTickCapture.restoreBlockTicks(position, captured);
 			var actual = new ArrayList<Row>();
@@ -55,8 +92,14 @@ public final class ScheduledTickOrderGameTest {
 				if (!fixtures.positions().contains(tick.pos())) continue;
 				actual.add(new Row(tick.pos(), tick.triggerTick(), tick.priority().getValue(), tick.subTickOrder()));
 			}
-			return new HashSet<>(actual).equals(new HashSet<>(expected)) ? "ok"
-				: "the restored queue carries " + actual + " instead of " + expected;
+			outcome.set(new HashSet<>(actual).equals(new HashSet<>(expected)) ? "ok"
+				: "the restored queue carries " + actual + " instead of " + expected);
+			return true;
+		});
+
+		helper.succeedWhen(() -> {
+			probe.assertNoFailure(helper);
+			helper.assertTrue("ok".equals(outcome.get()), "scheduled tick restore: " + outcome.get());
 		});
 	}
 
