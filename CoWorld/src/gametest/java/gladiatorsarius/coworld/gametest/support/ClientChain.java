@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
@@ -680,10 +681,20 @@ public final class ClientChain {
 			this.appender = appender;
 		}
 
+		/**
+		 * The number this capture's appender is named with. Removing an appender removes every appender of that name, so
+		 * two captures that shared a name were never two captures: the short one {@link #leave} installs to watch the
+		 * child exit took the test's own capture with it when it closed, and every line after the first disconnect went
+		 * unseen. That is how a child that answered was reported as a child that never answered (run 52882713221: the
+		 * rejoin's answer was in the log, and the assertion that wanted it saw nothing).
+		 */
+		private static final AtomicInteger INSTALLED = new AtomicInteger();
+
 		public static Capture install() {
 			List<String> lines = new CopyOnWriteArrayList<>();
 			Logger root = (Logger) LogManager.getRootLogger();
-			AbstractAppender appender = new AbstractAppender("coworld-chain-gametest", null, null, true) {
+			AbstractAppender appender = new AbstractAppender(
+				"coworld-chain-gametest-" + INSTALLED.incrementAndGet(), null, null, true) {
 				@Override
 				public void append(LogEvent event) {
 					lines.add(event.getMessage().getFormattedMessage());
