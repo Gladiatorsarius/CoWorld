@@ -1,7 +1,5 @@
 package gladiatorsarius.coworld.common.config;
 
-import net.fabricmc.loader.api.FabricLoader;
-
 public final class CoWorldDefaults {
 	public static final String LOG_LEVEL = "normal";
 	public static final long DISK_ALLOWANCE_BYTES = 1L << 30;
@@ -46,12 +44,5 @@ public final class CoWorldDefaults {
 	public static final int HANDOVER_VERIFICATION_TICKS = 0;
 
 	private CoWorldDefaults() {
-	}
-
-	public static String releaseVersion() {
-		return FabricLoader.getInstance()
-			.getModContainer("coworld")
-			.map(container -> container.getMetadata().getVersion().getFriendlyString())
-			.orElseThrow(() -> new IllegalStateException("coworld mod metadata is unavailable"));
 	}
 }

@@ -271,17 +271,18 @@ pitest {
 	// room for it; four of those at once still fit the runner.
 	jvmArgs = ['-Xmx512m']
 	threads = 4
-	// A package joins once its unit tests reach every mutant in it. Eight are in: the shared wire
+	// A package joins once its unit tests reach every mutant in it. Ten are in: the shared wire
 	// language, the post-Accept simulation-distance payload, the transfer unit, the shared log
 	// switch, the outside-input bookkeeping, the handover link with its source fence, the server
-	// config with its property readers, and the disconnect lane with its grace boundaries. Mixins and
+	// config with its property readers, the disconnect lane with its grace boundaries, the shared
+	// defaults with the offload level's two spellings, and the entity group maths. Mixins and
 	// the server and client classes that only exist inside a running game cannot be reached by a unit
 	// test. The rest of common carries unit tests but is not measured yet: a run that targets
-	// cyclesync, entityhandover and redstone as well leaves 260 mutants no test kills.
+	// cyclesync and redstone as well leaves mutants no test kills.
 	// A log line is behaviour: the capture in src/test/.../logcapture reads what a CoWorld logger
 	// emitted, so a deleted call fails a test instead of quietly changing what an operator sees.
-	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*']
-	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*']
+	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*']
+	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
