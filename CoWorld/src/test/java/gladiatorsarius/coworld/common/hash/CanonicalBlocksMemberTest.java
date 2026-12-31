@@ -190,6 +190,24 @@ class CanonicalBlocksMemberTest {
 	}
 
 	@Test
+	void aCompoundInsideTheListIsWalkedMemberByMember() {
+		// One compound element holding a byte, a string and a byte array: every one of them has to be
+		// stepped over exactly, or the walk lands inside a member and the member is declined.
+		byte[] element = concat(new byte[]{10}, concat(intBytes(3), concat(
+			named("a", 1, new byte[]{1}),
+			concat(named("bb", 8, concat(intBytes(3), "xyz".getBytes(StandardCharsets.UTF_8))),
+				named("ccc", 7, concat(intBytes(2), new byte[]{1, 2}))))));
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), element)));
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	private static byte[] named(String key, int tag, byte[] payload) {
+		byte[] name = key.getBytes(StandardCharsets.UTF_8);
+		return concat(concat(intBytes(name.length), name), concat(new byte[]{(byte) tag}, payload));
+	}
+
+	@Test
 	void anEmptyArrayWhoseLengthEndsTheRootIsComplete() {
 		// The length field is the last four bytes and says zero: the value ends exactly with the array.
 		byte[] element = concat(new byte[]{7}, intBytes(0));
