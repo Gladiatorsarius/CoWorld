@@ -1033,7 +1033,7 @@ public final class SubServerAgent {
 			trackInstalled(attempt.installed());
 			attestReady(attempt.installed());
 		} else {
-			if (attempt.refusal() != null) {
+			if (attempt.refusal() != null && terminalRefusal(attempt.refusal())) {
 				reportInstallRefused(attempt.snapshot(), attempt.refusal());
 			}
 			if (attempt.untrustworthy()) {
@@ -1051,6 +1051,24 @@ public final class SubServerAgent {
 	 * <p>Only an attempt this child was offered is reported. A view chunk's snapshot is authorized by no offer, and a
 	 * refusal of one ends nothing the server is waiting on.
 	 */
+	/**
+	 * Whether a refused install is one this child cannot recover from at all, which is the only kind worth ending the
+	 * attempt over.
+	 *
+	 * <p>A write that could not be verified is deliberately not one. The chunk is then neither its old state nor the
+	 * snapshot's, the child already drops it through {@link #abandon}, and the unit has to stay offerable: the next
+	 * attempt at a later state can install, and the handover's own scenario waits on exactly that second attempt. An
+	 * outcome that only says the snapshot is stale, early or unauthorized is not terminal either - those are the
+	 * ordinary refusals of an attempt that arrives at the wrong moment.
+	 */
+	static boolean terminalRefusal(SubServerSnapshotInstall.Outcome refusal) {
+		return switch (refusal) {
+			case REFUSED_NOT_A_PLAIN_CHUNK, REFUSED_MALFORMED -> true;
+			case INSTALLED, PENDING_VERIFICATION, REFUSED_NOT_OWNED, REFUSED_SUPERSEDED, REFUSED_NOT_PAUSED,
+				REFUSED_NOT_ONE_SLOT, REFUSED_UNSUPPORTED_PAIR, REFUSED_UNVERIFIED, FAILED -> false;
+		};
+	}
+
 	private void reportInstallRefused(SnapshotPackets.Snapshot snapshot, SubServerSnapshotInstall.Outcome refusal) {
 		var session = ownership.session();
 		if (session.isEmpty()) {
