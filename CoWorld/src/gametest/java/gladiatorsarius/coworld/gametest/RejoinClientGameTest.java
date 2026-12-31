@@ -47,6 +47,13 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 				ClientChain.SNAPSHOT_TIMEOUT_TICKS,
 				"rejoin: the first connection's child never received a chunk of this world, so the session it ends leaves"
 					+ " nothing on disk for a rejoin to reuse");
+			// A chunk in memory is not a chunk on disk: the child writes its world while it runs, and only then does the
+			// level directory hold anything the next session can read. Leaving before that line is leaving before the
+			// session has left anything at all, which is exactly what every earlier run of this chain did.
+			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_WORLD_SAVED),
+				ClientChain.SNAPSHOT_TIMEOUT_TICKS,
+				"rejoin: the first connection's child never wrote its world, so the session it ends left nothing on disk"
+					+ " for a rejoin to reuse");
 			int published = capture.count(ClientChain.REVISION_PUBLISHED);
 			ClientChain.leave(context);
 
