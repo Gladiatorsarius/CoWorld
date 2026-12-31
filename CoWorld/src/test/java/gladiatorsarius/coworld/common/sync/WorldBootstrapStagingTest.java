@@ -96,6 +96,29 @@ class WorldBootstrapStagingTest {
 	}
 
 	@Test
+	void aZeroGenerationIsACompletedSave() throws Exception {
+		try (WorldBootstrapStaging staging = WorldBootstrapStaging.capture(WorldRoots.forSave(save()), IDENTITY,
+			() -> 0L, store(), LIMIT)) {
+			assertEquals(0L, staging.generation(), "only a negative generation means a save in progress");
+		}
+	}
+
+	@Test
+	void anAllowanceThatExactlyCoversTheWorldIsEnough() throws Exception {
+		Path save = save();
+		long total;
+		try (WorldBootstrapStaging probe = capture(save)) {
+			total = probe.manifest().totalStoredBytes();
+		}
+
+		try (WorldBootstrapStaging staging = WorldBootstrapStaging.capture(WorldRoots.forSave(save), IDENTITY,
+			() -> 42L, store(), total)) {
+			assertEquals(total, staging.manifest().totalStoredBytes(),
+				"an allowance equal to the world's bytes is exactly enough");
+		}
+	}
+
+	@Test
 	void rejectsACaptureWithoutItsInputs() throws Exception {
 		WorldRoots roots = WorldRoots.forSave(save());
 
