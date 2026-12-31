@@ -213,10 +213,13 @@ public final class SnapshotEntityRestore {
 				member.passengers()));
 		}
 		try {
-			// The members keep the entities the chunk already held, so what leaves is everything else.
+			// A member keeps the copy the chunk already holds when that copy is live. A copy that is already removed
+			// cannot be revived, so it leaves with the rest and the snapshot's entity takes its place: leaving it in
+			// the level beside the new one is a chunk whose entity is not the snapshot's - the prologue names one
+			// entity and the destination holds another, which is what `snapshot_general_install_game_test` fails on.
 			var going = new ArrayList<Entity>();
 			for (var entity : leaving) {
-				if (!byId.containsKey(entity.getUUID())) going.add(entity);
+				if (!byId.containsKey(entity.getUUID()) || entity.isRemoved()) going.add(entity);
 			}
 			EntityRestoreCore.removeDeepestFirst(going);
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
