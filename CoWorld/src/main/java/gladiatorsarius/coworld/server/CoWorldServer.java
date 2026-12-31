@@ -70,6 +70,7 @@ import gladiatorsarius.coworld.server.ownership.MovementClaims;
 import gladiatorsarius.coworld.server.playerborder.PlayerBorderCoordinator;
 import gladiatorsarius.coworld.server.rejoin.RejoinHashExchange;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
+import gladiatorsarius.coworld.common.hash.CanonicalMemberDigests;
 import gladiatorsarius.coworld.common.protocol.RejoinPackets;
 import gladiatorsarius.coworld.server.ownership.SessionReadiness;
 import gladiatorsarius.coworld.server.ownership.LiveClaimFacts;
@@ -1223,6 +1224,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			CanonicalChunkHasher.comparison(canonical), authoritative);
 		if (decision.isEmpty()) return false;
 		boolean reuse = decision.get() == RejoinPackets.Decision.REUSE;
+		if (!reuse && CoWorldLog.isDebugEnabled()) {
+			// A replacement says only that the two values differ. This names the members of the capture the session's
+			// own per-member line can be read against, so a rejoin that replaced a chunk it could have kept is a
+			// comparison to read rather than a guess about what the server did in the meantime.
+			CoWorldLog.debug("[rejoin] differs chunk={},{} members={}", chunk.position().x(), chunk.position().z(),
+				CanonicalMemberDigests.line(canonical));
+		}
 		ServerPlayer player = view.player(session);
 		if (player == null) return reuse;
 		var answers = new RejoinPackets.ChunkAnswers(session, chunk.dimension(),
