@@ -798,6 +798,63 @@ class BrainCaptureTest {
 			field(net.minecraft.world.entity.ai.behavior.ShufflingList.class, "entries").get(shuffled);
 	}
 
+	/**
+	 * A gate child this build has no mapping for carries state only while it runs. A stopped one is skipped instead of
+	 * declining the unit: the entry keeps the class and the weight, restore leaves the destination's own instance alone,
+	 * and the recapture is the snapshot again - which is what the install compares. Declining here refused the whole
+	 * chunk, and on a child server it stalled every unit the session owned.
+	 */
+	@Test
+	void skipsAGateChildItHasNoMappingForWhileItIsStopped() {
+		var unmapped = new UnmappedBehavior();
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(unmapped, 3)));
+
+		CompoundTag snapshot = CompositeBehaviorCapture.capture(gate, List.of(unmapped));
+
+		var children = snapshot.getList("children").orElseThrow();
+		assertEquals(1, children.size());
+		var child = (CompoundTag) children.getFirst();
+		assertEquals(2, child.size(), "a child with nothing to carry records its class and weight only");
+		assertEquals(UnmappedBehavior.class.getName(), child.getStringOr("class", ""));
+		assertEquals(3, child.getIntOr("weight", -1));
+	}
+
+	@Test
+	void aStoppedUnmappedGateChildComesBackStoppedAndRecapturesTheSame() {
+		var source = new UnmappedBehavior();
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(source, 1)));
+		CompoundTag snapshot = CompositeBehaviorCapture.capture(gate, List.of(source));
+
+		var restored = new UnmappedBehavior();
+		var destination = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(restored, 1)));
+		CompositeBehaviorCapture.prepare(destination, List.of(restored), snapshot).run();
+
+		assertEquals(Behavior.Status.STOPPED, restored.getStatus(), "it comes back stopped, which is what it was");
+		assertEquals(snapshot, CompositeBehaviorCapture.capture(destination, List.of(restored)),
+			"and the recapture is the snapshot again, which is what an install compares");
+	}
+
+	@Test
+	void declinesAGateChildItHasNoMappingForWhileItIsRunning() {
+		var running = new UnmappedBehavior() {
+			@Override
+			public Behavior.Status getStatus() {
+				return Behavior.Status.RUNNING;
+			}
+		};
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(running, 1)));
+
+		assertThrows(IllegalStateException.class, () -> CompositeBehaviorCapture.capture(gate, List.of(running)));
+	}
+
+	/** A behavior the adapter's tables do not name: its exact class is in none of them. */
+	private static class UnmappedBehavior extends DoNothing {
+		UnmappedBehavior() {
+			super(1, 1);
+		}
+	}
+
 	@Test
 	void restoresTimedBehaviorToItsOriginalRegistrationSlot() throws ReflectiveOperationException {
 		TestBrain source = new TestBrain(MemoryMap.EMPTY);
