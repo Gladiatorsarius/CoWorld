@@ -379,6 +379,51 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
+	void thePairedWalkChecksARowBothListsCarryIdentically() {
+		// The unused palette entry makes this row invalid, but the row is identical in both lists and the lists differ
+		// only at the other section, so the refusal has to come from the check the skipped row still gets.
+		var shared = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"),
+			new int[BlockSectionFormat.CELLS]);
+		var before = new ListTag();
+		before.add(shared);
+		before.add(BlockSectionFormat.encode(16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		var after = new ListTag();
+		after.add(shared);
+		after.add(BlockSectionFormat.encode(16, palette("minecraft:dirt"), new int[BlockSectionFormat.CELLS]));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> BlockSectionFormat.differingSections(before, after, 0, 2, (y, left, right) -> { }));
+	}
+
+	@Test
+	void thePairedWalkChecksTheBeforeListAgainstItsOwnRules() {
+		// Only the before list is unordered; the after list is a single canonical row. A walk that checked one list's
+		// rows only as it paired them would let this through, because the pair it hands over is the valid section 0.
+		var before = new ListTag();
+		before.add(BlockSectionFormat.encode(16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		before.add(BlockSectionFormat.encode(0, palette("minecraft:dirt"), new int[BlockSectionFormat.CELLS]));
+		var after = new ListTag();
+		after.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> BlockSectionFormat.differingSections(before, after, 0, 2, (y, left, right) -> { }));
+	}
+
+	@Test
+	void thePairedWalkPairsARowOnlyTheBeforeListCarriesWithAnAbsentSection() {
+		// The other direction of the one-sided case: the section went back to all air, so the before row has no pair.
+		var before = new ListTag();
+		before.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		var after = new ListTag();
+		var seen = new ArrayList<String>();
+
+		BlockSectionFormat.differingSections(before, after, 0, 2,
+			(y, left, right) -> seen.add(y + " " + (left == null) + " " + (right == null)));
+
+		assertEquals(List.of("0 false true"), seen);
+	}
+
+	@Test
 	void validateRefusesAPaletteIndexOutsideThePalette() {
 		int[] cells = new int[BlockSectionFormat.CELLS];
 		cells[0] = 2;

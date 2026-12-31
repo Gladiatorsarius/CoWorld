@@ -242,10 +242,6 @@ class CanonicalSectionDiffMeasurementTest {
 	}
 
 	/**
-	 * The call as it stands on main: both roots decoded, then the shared walk. The pairing is the delta's own, by
-	 * ascending section Y, so the two answers are the same question asked twice.
-	 */
-	/**
 	 * The unchanged call as it stands on main, written out by hand instead of through the shared row walk: the
 	 * whole-list compare, then a rule pass over one root's rows that builds no cell. It is the floor the unchanged call
 	 * could reach if the shared walk cost nothing, which is what makes the difference between the two figures the price
@@ -257,6 +253,10 @@ class CanonicalSectionDiffMeasurementTest {
 		return List.of();
 	}
 
+	/**
+	 * The call as it stands on main: both roots decoded, then the shared walk. The pairing is the delta's own, by
+	 * ascending section Y, so the two answers are the same question asked twice.
+	 */
 	private static List<String> mainSlots(CompoundTag before, CompoundTag after) {
 		var left = decode(before);
 		var right = decode(after);
