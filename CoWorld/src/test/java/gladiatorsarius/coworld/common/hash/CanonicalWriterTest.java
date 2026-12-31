@@ -566,4 +566,22 @@ class CanonicalWriterTest {
 		assertArrayEquals(hex("0a00000002" + "000000016107000000020102" + "00000001620300000004"),
 			writer.toByteArray());
 	}
+
+	/** The entry's own bytes are what the list carries, so a capture's finished value arrives whole. */
+	@Test
+	void writesTheEntrysOwnBytesIntoTheList() {
+		var writer = new CanonicalWriter().rootCompound().beginList("l");
+		writer.addEntry(new byte[]{9, 8, 7}, 3);
+		writer.end().end();
+
+		assertArrayEquals(new byte[]{9, 8, 7}, lastBytes(writer.toByteArray(), 3));
+	}
+
+	/** An entry is an element like any other, so outside a list it has nowhere to go. */
+	@Test
+	void refusesAnEntryOutsideAList() {
+		var writer = new CanonicalWriter().rootCompound();
+
+		assertThrows(IllegalStateException.class, () -> writer.addEntry(new byte[]{1}, 1));
+	}
 }
