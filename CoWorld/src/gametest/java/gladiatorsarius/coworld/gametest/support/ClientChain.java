@@ -826,6 +826,20 @@ public final class ClientChain {
 			return seen;
 		}
 
+		/**
+		 * How many captured lines contain {@code needle}, which is the count a child line needs: the client forwards the
+		 * child's own output with its own prefix in front, so such a line never starts with the child's text.
+		 */
+		public int countContaining(String needle) {
+			int seen = 0;
+			for (String line : lines) {
+				if (line.contains(needle)) {
+					seen++;
+				}
+			}
+			return seen;
+		}
+
 		/** The CoWorld lines seen so far, so a failed wait says what the client did instead. */
 		public String summary() {
 			List<String> tags = new CopyOnWriteArrayList<>();

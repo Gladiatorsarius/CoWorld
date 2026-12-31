@@ -69,7 +69,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			// square this leaves behind reaches past its ticking radius.
 			int taken = 0;
 			for (int waited = 0, settled = 0; waited <= TAKING_TIMEOUT_TICKS; waited += 10) {
-				int now = capture.count(ClientChain.CHILD_SNAPSHOT_RECEIVED);
+				int now = capture.countContaining(ClientChain.CHILD_SNAPSHOT_RECEIVED);
 				settled = now >= DECLARED_CHUNKS_FLOOR && now == taken ? settled + 10 : 0;
 				taken = now;
 				if (settled >= TAKING_SETTLED_TICKS) break;
