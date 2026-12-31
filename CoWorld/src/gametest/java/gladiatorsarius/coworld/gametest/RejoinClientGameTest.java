@@ -99,6 +99,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			// session's child.
 			int askedBefore = capture.count(ClientChain.REJOIN_ASKED);
 			int answeredBefore = capture.count(ClientChain.REJOIN_ANSWERED);
+			int exitedBefore = capture.count(ClientChain.CHILD_EXITED);
 			int declaredBefore = capture.count(ClientChain.REJOIN_DECLARED);
 			ClientChain.leave(context);
 			// The question belongs to the session that is ending, not to the one that follows it: this child is the only
@@ -109,9 +110,10 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 				ClientChain.CHILD_TIMEOUT_TICKS,
 				"rejoin: the first connection left without asking its child which cached chunks it can still produce, so"
 					+ " the rejoin has nothing to declare and the real server sends every chunk again");
-			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_ANSWERED, answeredBefore + 1,
-				ClientChain.CHILD_TIMEOUT_TICKS,
-				"rejoin: the child never answered which cached chunks it can still produce on the way out");
+			// The answer needs a child that is still running to give it. A child that handed back and died before the
+			// leave leaves the question unanswerable, and that is a different failure from a question that was asked and
+			// ignored: it is named here rather than waited out, because the wait would report the ask as the fault.
+			awaitWayOutAnswer(context, capture, answeredBefore, exitedBefore);
 			String onTheWayOut = capture.lastContaining(ClientChain.REJOIN_ANSWERED);
 			if (count(onTheWayOut, "chunks") <= 0) {
 				throw new AssertionError("rejoin: the child produced none of the chunks the session before it held ("
@@ -206,6 +208,30 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 		throw new AssertionError("rejoin: " + which + " neither asked its child for cached chunks, nor refused to, nor"
 			+ " declared what the session before it answered, so the question was never decided for it. CoWorld lines"
 			+ " seen: " + capture.summary());
+	}
+
+	/**
+	 * The child's answer to the question put on the way out, or a named failure when the child is gone before it can
+	 * give one.
+	 *
+	 * <p>A running child hands back on its own on some runs, and a handback that cannot capture its chunks exits the
+	 * child before the connection ends: the question then has nobody to answer it. That is a product fault of its own,
+	 * and this step reports it as one instead of timing out as though the question had never been put.
+	 */
+	private static void awaitWayOutAnswer(ClientGameTestContext context, ClientChain.Capture capture, int answeredBefore,
+			int exitedBefore) {
+		for (int waited = 0; waited <= ClientChain.CHILD_TIMEOUT_TICKS; waited += 10) {
+			if (capture.count(ClientChain.REJOIN_ANSWERED) > answeredBefore) return;
+			if (capture.count(ClientChain.CHILD_EXITED) > exitedBefore) {
+				throw new AssertionError("rejoin: the child died before it could answer which cached chunks it can"
+					+ " still produce on the way out, so the rejoin has nothing to declare and the real server sends"
+					+ " every chunk again. The child's own log is " + ClientChain.childLog() + ". CoWorld lines seen: "
+					+ capture.summary());
+			}
+			context.waitTicks(10);
+		}
+		throw new AssertionError("rejoin: the child never answered which cached chunks it can still produce on the"
+			+ " way out. CoWorld lines seen: " + capture.summary());
 	}
 
 	/** One {@code key=value} count of a line, or 0 when the line does not carry it. */
