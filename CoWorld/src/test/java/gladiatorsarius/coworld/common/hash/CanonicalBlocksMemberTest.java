@@ -1,0 +1,171 @@
+package gladiatorsarius.coworld.common.hash;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
+import org.junit.jupiter.api.Test;
+
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/**
+ * The byte comparison a per-tick chunk delta answers from, and the decode a chunk that moved still owes.
+ *
+ * <p>{@link CanonicalChunkDelta#between(LevelHeightAccessor, ChunkPos, byte[], byte[], Identifier,
+ * CanonicalReader.Limits)} reads the two {@code blocks} members out of the encoded roots instead of decoding them,
+ * because a chunk that did not move is captured to the same section bytes twice. These pin both halves of that: a
+ * capture whose section member equals the other's answers no slots without a decode, and a capture the walk cannot
+ * read - no member, a member that is not a list, a root that stops in the middle of a value - is handed to the decoder
+ * and refused by it, never judged here.
+ */
+class CanonicalBlocksMemberTest {
+	/** The overworld: lowest section at -64, so a negative Y is ordinary here. */
+	private static final LevelHeightAccessor LEVEL = LevelHeightAccessor.create(-64, 384);
+	private static final ChunkPos CHUNK = new ChunkPos(-2, 3);
+	private static final Identifier DIMENSION = Identifier.parse("minecraft:overworld");
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
+	/** In canonical key order, which the format validates: air, andesite, stone. */
+	private static final List<BlockSectionFormat.PaletteEntry> PALETTE = List.of(
+		new BlockSectionFormat.PaletteEntry("minecraft:air", new CompoundTag()),
+		new BlockSectionFormat.PaletteEntry("minecraft:andesite", new CompoundTag()),
+		new BlockSectionFormat.PaletteEntry("minecraft:stone", new CompoundTag()));
+	private static final int ANDESITE = 1;
+	private static final int STONE = 2;
+
+	@Test
+	void twoCapturesOfAChunkThatDidNotMoveAnswerNoSlots() {
+		var capture = encode(envelope(blocks(section(5, STONE))));
+
+		assertEquals(List.of(), CanonicalChunkDelta.between(LEVEL, CHUNK, capture, capture, DIMENSION, LIMITS));
+	}
+
+	@Test
+	void aCaptureWhoseOnlyOtherFieldMovedStillAnswersNoSlots() {
+		// The sub-tick counter is level-global and advances on a chunk that did not move, so the two captures are not
+		// the same bytes even when every cell of theirs is: what is compared is the section member, not the root.
+		var before = envelope(blocks(section(5, STONE)));
+		var after = envelope(blocks(section(5, STONE)));
+		after.getCompound("extra").orElseThrow().putLong("sub_tick_count", 8L);
+
+		assertEquals(List.of(), CanonicalChunkDelta.between(LEVEL, CHUNK, encode(before), encode(after), DIMENSION,
+			LIMITS));
+	}
+
+	@Test
+	void aChunkThatMovedIsDecodedAndAnsweredWithBothStates() {
+		var before = encode(envelope(blocks(section(5, STONE))));
+		var after = encode(envelope(blocks(section(5, ANDESITE))));
+
+		var slots = CanonicalChunkDelta.between(LEVEL, CHUNK, before, after, DIMENSION, LIMITS);
+
+		assertEquals(1, slots.size());
+		assertEquals("minecraft:stone", slots.getFirst().before().id());
+		assertEquals("minecraft:andesite", slots.getFirst().after().id());
+	}
+
+	@Test
+	void aRootWithoutABlockMemberIsDecodedAndRefused() {
+		var root = encode(new CompoundTag());
+
+		assertFalse(CanonicalBlocksMember.identical(root, root), "a root the walk cannot read is not compared here");
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, root, root, DIMENSION, LIMITS));
+	}
+
+	@Test
+	void aBlockMemberThatIsNotAListIsDecodedAndRefused() {
+		var root = envelope(blocks(section(5, STONE)));
+		root.putString("blocks", "minecraft:stone");
+		var capture = encode(root);
+
+		assertFalse(CanonicalBlocksMember.identical(capture, capture), "a member that is not a list is not compared here");
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, capture, capture, DIMENSION, LIMITS));
+	}
+
+	@Test
+	void aRootThatStopsInsideAValueIsDecodedAndRefused() {
+		var capture = encode(envelope(blocks(section(5, STONE))));
+		var truncated = Arrays.copyOf(capture, capture.length / 2);
+
+		assertFalse(CanonicalBlocksMember.identical(truncated, truncated));
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, truncated, truncated, DIMENSION, LIMITS));
+	}
+
+	@Test
+	void aRootThatIsNotACompoundIsDecodedAndRefused() {
+		// A list tag where a root has to start with a compound, followed by nothing it could hold.
+		var notARoot = new byte[] {(byte) 9, 0, 0, 0, 0};
+
+		assertFalse(CanonicalBlocksMember.identical(notARoot, notARoot));
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, notARoot, notARoot, DIMENSION, LIMITS));
+	}
+
+	private static ListTag blocks(CompoundTag... sections) {
+		var list = new ListTag();
+		for (var section : sections) {
+			list.add(section);
+		}
+		return list;
+	}
+
+	/**
+	 * One section row whose first three cells hold the palette's three entries in order, so the row passes the format's
+	 * "every entry is held by a cell" rule whatever the first cell holds.
+	 */
+	private static CompoundTag section(int sectionIndex, int firstCell) {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[0] = firstCell;
+		cells[1] = ANDESITE;
+		cells[2] = STONE;
+		return BlockSectionFormat.encode(LEVEL.getMinY() + sectionIndex * 16, PALETTE, cells);
+	}
+
+	/** The format-1 root the adapter accepts, carrying one block section list and nothing else that moves. */
+	private static CompoundTag envelope(ListTag blocks) {
+		var root = new CompoundTag();
+		root.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
+		root.putString("dimension", DIMENSION.toString());
+		root.putInt("chunk_x", CHUNK.x());
+		root.putInt("chunk_z", CHUNK.z());
+		root.put("blocks", blocks);
+		root.put("block_entities", new ListTag());
+		root.put("entities", new ListTag());
+		root.put("block_ticks", new ListTag());
+		root.put("fluid_ticks", new ListTag());
+		root.put("redstone", new CompoundTag());
+		root.put("mod_data", new CompoundTag());
+		var random = new CompoundTag();
+		random.putString("kind", RngCapture.State.LEGACY);
+		random.putLong("seed", 42L);
+		random.putByte("have_next_next_gaussian", (byte) 0);
+		random.putDouble("next_next_gaussian", 0.0);
+		random.putInt("position_state", 0);
+		root.put("random", random);
+		var extra = new CompoundTag();
+		extra.putString("chunk_status", "minecraft:full");
+		extra.putLong("inhabited_time", 0L);
+		extra.putByte("light_correct", (byte) 1);
+		extra.putLong("sub_tick_count", 7L);
+		extra.put("block_events", new ListTag());
+		extra.put("biomes", new ListTag());
+		extra.put("heightmaps", new ListTag());
+		extra.put("light", new ListTag());
+		root.put("extra", extra);
+		return root;
+	}
+
+	private static byte[] encode(CompoundTag root) {
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(root, writer);
+		return writer.end().toByteArray();
+	}
+}

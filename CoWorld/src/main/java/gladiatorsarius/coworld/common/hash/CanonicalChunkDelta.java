@@ -32,7 +32,10 @@ import java.util.TreeMap;
  * BlockSectionFormat#cellIndex} defines.
  *
  * <p>A list that is not a valid canonical section list is refused rather than compared, and the answer is a list with
- * no cap: a delta that silently stopped at a bound would describe a chunk as smaller than it is.
+ * no cap: a delta that silently stopped at a bound would describe a chunk as smaller than it is. That refusal is the
+ * decoder's, so it holds for every root the comparison decodes; a capture that is byte for byte the same section list
+ * as the one it is compared with states no difference at all, and is answered without decoding either root (see
+ * {@link #between(LevelHeightAccessor, ChunkPos, byte[], byte[], Identifier, CanonicalReader.Limits)}).
  */
 public final class CanonicalChunkDelta {
 	/** The state a cell holds in a section the root does not carry. */
@@ -75,11 +78,22 @@ public final class CanonicalChunkDelta {
 		return between(level, chunk, blocks(before), blocks(after));
 	}
 
-	/** The same comparison on the canonical bytes, decoded at the chunk they name. */
+	/**
+	 * The same comparison on the canonical bytes, decoded at the chunk they name.
+	 *
+	 * <p>A chunk that did not move is captured to the same section bytes twice, and a delta runs on every tracked chunk
+	 * of a unit on every completed tick whether or not it moved. Two captures that carry the same {@code blocks} member
+	 * hold the same rows, so no cell of theirs can differ and the answer is empty without either root being decoded.
+	 * Only a chunk that moved is decoded, and there every rule of the format is checked exactly as before.
+	 *
+	 * <p>The member is compared in the bytes and refuses nothing: a root whose member this walk cannot read is decoded,
+	 * so a malformed root is still refused by the decoder's own rules instead of being answered here.
+	 */
 	public static List<Slot> between(LevelHeightAccessor level, ChunkPos chunk, byte[] before, byte[] after,
 			Identifier dimension, CanonicalReader.Limits limits) {
 		Objects.requireNonNull(before, "before");
 		Objects.requireNonNull(after, "after");
+		if (CanonicalBlocksMember.identical(before, after)) return List.of();
 		return between(level, chunk, SnapshotAdapter.decodeRoot(before, limits, dimension, chunk),
 			SnapshotAdapter.decodeRoot(after, limits, dimension, chunk));
 	}

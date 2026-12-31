@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,8 @@ class CanonicalSectionDiffMeasurementTest {
 	private static final int ROUNDS = 30;
 	private static final LevelHeightAccessor LEVEL = LevelHeightAccessor.create(-64, SECTIONS * 16);
 	private static final ChunkPos CHUNK = new ChunkPos(-2, 3);
+	private static final Identifier DIMENSION = Identifier.parse("minecraft:overworld");
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final BlockSectionFormat.PaletteEntry AIR =
 		new BlockSectionFormat.PaletteEntry(BlockSectionFormat.AIR, new CompoundTag());
 	/** Seven states a terrain section really holds, in the canonical key order the format requires. */
@@ -71,6 +74,9 @@ class CanonicalSectionDiffMeasurementTest {
 		assertEquals(List.of(), newSlots(before, identical));
 		assertEquals(List.of(), beforeValidateSlots(before, identical));
 		assertEquals(beforeValidateSlots(before, fourCells), newSlots(before, fourCells));
+		// The call the relay makes: the same question on the bytes, answered from the section member alone. The pinned
+		// roots here carry no envelope, so only the unchanged call is asked on them; a chunk that moved is decoded.
+		assertEquals(List.of(), byteSlots(encode(before), encode(identical)));
 
 		var left = decode(before);
 		var right = decode(fourCells);
@@ -81,6 +87,7 @@ class CanonicalSectionDiffMeasurementTest {
 
 		var same = new long[ROUNDS];
 		var sameMain = new long[ROUNDS];
+		var sameBytes = new long[ROUNDS];
 		var samePrevious = new long[ROUNDS];
 		var sameBefore = new long[ROUNDS];
 		var changedMain = new long[ROUNDS];
@@ -99,6 +106,8 @@ class CanonicalSectionDiffMeasurementTest {
 		var unpacked = new long[ROUNDS];
 		var unpackedLegacy = new long[ROUNDS];
 		var differing = new int[1];
+		var beforeBytes = encode(before);
+		var identicalBytes = encode(identical);
 		for (int round = 0; round < ROUNDS; round++) {
 			// The call as it stands on main: both roots decoded, then the shared walk.
 			long callStart = System.nanoTime();
@@ -108,6 +117,12 @@ class CanonicalSectionDiffMeasurementTest {
 			long callEnd = System.nanoTime();
 			sameMain[round] = callSplit - callStart;
 			same[round] = callEnd - callSplit;
+
+			// The same call on the bytes this server captured, which is what the per-tick relay holds.
+			callStart = System.nanoTime();
+			byteSlots(beforeBytes, identicalBytes);
+			callEnd = System.nanoTime();
+			sameBytes[round] = callEnd - callStart;
 
 			// The call as it stood before this change: the list compare, then a rule pass over one root's rows.
 			callStart = System.nanoTime();
@@ -200,6 +215,7 @@ class CanonicalSectionDiffMeasurementTest {
 			unpacked[round] = end - split;
 		}
 		report("between(), nothing changed, call on main", sameMain, same);
+		report("between(), nothing changed, on the captured bytes", sameMain, sameBytes);
 		report("between(), nothing changed, against the same rules without the shared row walk", samePrevious, same);
 		report("between(), nothing changed, before the unchanged fast path", sameBefore, same);
 		report("between(), nothing changed, before the pair table", sameBeforePairTable, same);
@@ -461,6 +477,23 @@ class CanonicalSectionDiffMeasurementTest {
 				+ slot.before().id() + "->" + slot.after().id());
 		}
 		return slots;
+	}
+
+	/** The same answer from the captured bytes, which is the call a per-tick delta makes. */
+	private static List<String> byteSlots(byte[] before, byte[] after) {
+		var slots = new ArrayList<String>();
+		for (var slot : CanonicalChunkDelta.between(LEVEL, CHUNK, before, after, DIMENSION, LIMITS)) {
+			slots.add(slot.position().getX() + "," + slot.position().getY() + "," + slot.position().getZ() + " "
+				+ slot.before().id() + "->" + slot.after().id());
+		}
+		return slots;
+	}
+
+	/** One root as the canonical bytes a capture carries. */
+	private static byte[] encode(CompoundTag root) {
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(root, writer);
+		return writer.end().toByteArray();
 	}
 
 	/** The walk as it was: one canonical key per cell, on both sides. */

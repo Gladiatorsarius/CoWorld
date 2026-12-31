@@ -40,6 +40,7 @@ common/
 │   ├── BlockEventCapture.java          # extra.block_events boundary queue, site category 3
 │   ├── BlockSnapshotRestore.java       # exact blocks list -> detached native block-state palettes
 │   ├── BrainCapture.java               # mob brain activities and sensor countdowns, site 10
+│   ├── CanonicalBlocksMember.java      # one root member compared in a root's own bytes, without decoding it
 │   ├── CanonicalChunkHasher.java       # SHA-256 and lowercase hex of format-1 bytes
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
 │   ├── CanonicalReader.java            # bounded format-1 compound decoding to detached NBT
