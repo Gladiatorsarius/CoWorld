@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.common.hash;
 
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import org.junit.jupiter.api.Test;
 
 
@@ -158,6 +160,30 @@ class ResidentChunkGeneralInstallTest {
 
 		assertTrue(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot, installRoot(4L, "minecraft:stone",
 			"layer-1", "minecraft:pig"), 4L, LIMITS), "the engine publishes the queued light at a later tail");
+	}
+
+	@Test
+	void entityRefusalNamesEveryDifferingKeyAndTheEntityType() {
+		ListTag expected = new ListTag();
+		ListTag captured = new ListTag();
+		expected.add(row("minecraft:cow", "navigation", 4));
+		captured.add(row("minecraft:cow", "navigation", 5));
+
+		String detail = ResidentChunkGeneralInstall.differingEntity(expected, captured);
+
+		assertTrue(detail.contains("type=\"minecraft:cow\""), detail);
+		assertTrue(detail.contains("navigation"), detail);
+		assertFalse(detail.contains("an unlisted key"), detail);
+	}
+
+	private static CompoundTag row(String type, String key, int value) {
+		CompoundTag data = new CompoundTag();
+		data.putString("id", type);
+		data.putInt(key, value);
+		CompoundTag row = new CompoundTag();
+		row.putString("uuid", "entity-1");
+		row.put("data", data);
+		return row;
 	}
 
 	@Test
