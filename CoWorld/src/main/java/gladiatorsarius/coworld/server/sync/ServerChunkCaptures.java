@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.sync;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.AdapterLog;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+import gladiatorsarius.coworld.server.entity.GroupedBoundary;
 import gladiatorsarius.coworld.common.hash.NeighborUpdateBoundary;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.simulation.NativeSchedulerEligibility;
@@ -97,8 +98,14 @@ public final class ServerChunkCaptures implements ChunkSnapshotSender.Captures {
 			var captured = ChunkSnapshotCapture.captureAtTickTail(level, loaded, boundary.completedTick(), carrying,
 				randoms.partitions(chunk.dimension()));
 			warnedColumns.remove(chunk.dimension() + "@" + chunk.position());
-			return ChunkSnapshotSender.Captures.Captured.of(captured,
-				carrying.stream().map(Entity::getUUID).toList());
+			var identities = carrying.stream().map(Entity::getUUID).toList();
+			// A unit that still carries an identity a group payload of this same boundary named is one a destination
+			// can refuse as REFUSED_IDENTITY_IN_USE, so the line names the unit and the identities before that refusal
+			// has to be read for them. Only a capture that was taken reaches this: a declined unit is never sent, so it
+			// cannot meet that refusal.
+			GroupedBoundary.reportCarried(chunk.dimension(), boundary.completedTick(), chunk.position().x(),
+				chunk.position().z(), identities, identity -> identity);
+			return ChunkSnapshotSender.Captures.Captured.of(captured, identities);
 		} catch (NeighborUpdateBoundary.Pending pending) {
 			// The queue is level-global and the guard runs before the first section is written, so nothing of this
 			// attempt was spent and the sender may give the tick's capture back. Declining one unit is the doc's
