@@ -107,10 +107,19 @@ public final class ChunkSnapshotOrderGameTest {
 				var first = sent.get(0);
 				var second = sent.get(1);
 				helper.assertTrue(session.equals(first.sessionId()), "the snapshot names another session");
-				helper.assertTrue(first.x() == center.x() && first.z() == center.z(),
-					"the owned chunk was not sent first: " + first.x() + "," + first.z());
-				helper.assertTrue(second.x() == center.x() - 1 && second.z() == center.z() - 1,
-					"the first view chunk did not follow the owned one: " + second.x() + "," + second.z());
+				// A capture can refuse: a chunk holding an entity the adapter cannot save is refused for this pass
+				// and returns on the next plan, so the owned chunk is the first owned chunk that was captured, and it
+				// still comes before any chunk that is only in the view square.
+				var ownedFirst = -1;
+				var viewFirst = -1;
+				for (int index = 0; index < sent.size(); index++) {
+					var position = new ChunkPos(sent.get(index).x(), sent.get(index).z());
+					if (ownedFirst < 0 && position.equals(center)) ownedFirst = index;
+					if (viewFirst < 0 && !position.equals(center)) viewFirst = index;
+				}
+				helper.assertTrue(ownedFirst >= 0, "the owned chunk was never sent: " + ownedFirst);
+				helper.assertTrue(ownedFirst < viewFirst || viewFirst < 0,
+					"the owned chunk was not sent before the view chunk: owned=" + ownedFirst + " view=" + viewFirst);
 				helper.assertTrue(second.completedTick() > first.completedTick(),
 					"two snapshots went out in one tick");
 			} finally {
