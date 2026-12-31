@@ -125,6 +125,12 @@ public final class ChunkSnapshotSender {
 	private static final int MAX_REMEMBERED_DIGESTS = 8192;
 	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, byte[]>> streamed = new HashMap<>();
 	/**
+	 * The members of each remembered capture, kept only while debug is on. A declaration answered from the remembered
+	 * digest has no canonical left to describe, and a replacement says only that two values differ, so this is the one
+	 * way the server's side of that comparison can be read against the child's own member line.
+	 */
+	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, String>> streamedMembers = new HashMap<>();
+	/**
 	 * When each offered chunk was last sent to a session. A unit is prepended every tick while it is being prepared, so
 	 * without this it would be sent again and again, and a destination whose intake is busy would spend its room on
 	 * the same column. It is not sent only once either: a snapshot the destination refuses is one it never installs, so
@@ -290,6 +296,15 @@ public final class ChunkSnapshotSender {
 		// Nothing remembered means this server never streamed the chunk to this session: there is nothing to confirm,
 		// and the plan settles it when it offers the chunk.
 		if (remembered == null) return;
+		if (gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled()) {
+			// The child logged the same members for the copy it holds, so the two lines name what differs when this
+			// declaration is answered REPLACEMENT from the digest this server sent before it arrived.
+			var members = streamedMembers.getOrDefault(sessionId, Map.of()).get(key);
+			if (members != null) {
+				gladiatorsarius.coworld.server.log.CoWorldLog.debug("[rejoin] capture chunk={},{} members={}",
+					chunk.x(), chunk.z(), members);
+			}
+		}
 		hashes.reuseDigest(sessionId, key, remembered);
 	}
 
@@ -305,6 +320,10 @@ public final class ChunkSnapshotSender {
 		var sent = streamed.computeIfAbsent(sessionId, ignored -> new java.util.LinkedHashMap<>());
 		if (sent.size() >= MAX_REMEMBERED_DIGESTS) sent.clear();
 		sent.put(key, gladiatorsarius.coworld.common.hash.CanonicalChunkHasher.comparison(canonical));
+		if (!gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled()) return;
+		var members = streamedMembers.computeIfAbsent(sessionId, ignored -> new java.util.LinkedHashMap<>());
+		if (members.size() >= MAX_REMEMBERED_DIGESTS) members.clear();
+		members.put(key, gladiatorsarius.coworld.common.hash.CanonicalMemberDigests.line(canonical));
 	}
 
 	/** Drop this session's queue and its place in the capture budget; it will receive nothing more. */
@@ -313,6 +332,7 @@ public final class ChunkSnapshotSender {
 		delivered.remove(sessionId);
 		planned.remove(Objects.requireNonNull(sessionId, "session"));
 		streamed.remove(Objects.requireNonNull(sessionId, "session"));
+		streamedMembers.remove(sessionId);
 		budget.release(sessionId);
 	}
 

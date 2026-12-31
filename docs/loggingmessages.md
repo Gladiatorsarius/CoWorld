@@ -159,6 +159,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldServer` | `[playerborder]` | `position for another player dropped player={} from={}` | A position frame named a different player than the connection it arrived on, so it was dropped. |
 | `CoWorldServer` | `[rejoin]` | `declared hashes session={} dimension={} declared={} kept={}` | A session declared the chunks it already holds: how many it named and how many the exchange kept for comparison. |
 | `CoWorldServer` | `[rejoin]` | `declared hashes trimmed session={} held={} declared={}` | A declaration was dropped whole because the session already holds as many declared chunks as it may. |
+| `CoWorldServer` | `[rejoin]` | `capture chunk={},{} members={}` | The members of the capture a declaration is answered from when the chunk was streamed before it arrived, to be read against the child's own line for that chunk. |
 | `CoWorldServer` | `[rejoin]` | `differs chunk={},{} members={}` | A declared chunk was answered `REPLACEMENT`: the members of the real server's capture, so the child's line for the same chunk names the member that differs. |
 | `CoWorldServer` | `[rejoin]` | `child digest chunk={},{} members={}` | The members of the canonical the child answered for one cached chunk, to be read against the server's own line for it. |
 | `CoWorldServer` | `[rejoin]` | `answered session={} chunk={},{} decision={} bytes={}` | One capture was settled against a declared hash and the client was told the outcome, so it knows whether its copy stands. |
