@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.server.sync;
 
-import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;

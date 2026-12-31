@@ -2,7 +2,6 @@ package gladiatorsarius.coworld.server.ownership;
 
 import gladiatorsarius.coworld.common.handover.control.SourceHandoverFence.Attempt;
 
-import java.util.Objects;
 import java.util.Optional;
 
 /**

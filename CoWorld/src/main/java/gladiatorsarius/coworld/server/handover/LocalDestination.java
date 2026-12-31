@@ -7,7 +7,6 @@ import java.util.function.Consumer;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
-import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 /**

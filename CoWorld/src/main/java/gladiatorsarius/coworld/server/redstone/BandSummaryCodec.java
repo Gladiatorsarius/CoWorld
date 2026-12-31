@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;

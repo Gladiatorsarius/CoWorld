@@ -15,7 +15,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 
 /**
  * One accepted session's completed-cycle lane as the real server runs it: admit the cycle the owner reports, install

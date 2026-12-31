@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.handover.HashRelay;
-import gladiatorsarius.coworld.common.protocol.RejoinPackets;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;

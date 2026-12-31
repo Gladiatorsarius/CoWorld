@@ -2,7 +2,6 @@ package gladiatorsarius.coworld.server.sync;
 
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.chunk.LevelChunk;
 
 import net.minecraft.resources.Identifier;
 

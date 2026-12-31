@@ -3,7 +3,6 @@ package gladiatorsarius.coworld.server.subserver;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
-import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.nbt.StreamTagVisitor;
 import net.minecraft.nbt.TagType;

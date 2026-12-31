@@ -9,7 +9,6 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * One accepted session's completed-cycle lane on the real server: it admits the cycles the owner reports, installs
