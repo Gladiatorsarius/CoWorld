@@ -36,6 +36,23 @@ import java.util.function.Function;
  * <p>This class lives in the {@code support} package, which the game-test scan leaves out, so it registers no test.
  */
 public final class GameTestCapture {
+	/**
+	 * The bytes one capture produced, or a failure that names why it declined. A test that only reads the optional
+	 * reports "No value present", which hides the one thing the answer carried: a chunk that was not loaded, a level
+	 * handling a tick, light the engine has not published, or a capture that threw.
+	 */
+	public static byte[] bytesOrDecline(
+			gladiatorsarius.coworld.server.sync.ChunkSnapshotSender.Captures.Captured captured) {
+		return captured.bytes().orElseThrow(() -> new IllegalStateException(
+			"the capture declined: " + captured.declinedBecause().orElse("no reason recorded")));
+	}
+
+	/** Why one capture declined, for a test that reports the answer instead of failing on it. */
+	public static String whyDeclined(
+			gladiatorsarius.coworld.server.sync.ChunkSnapshotSender.Captures.Captured captured) {
+		return captured.declinedBecause().orElse("no reason recorded");
+	}
+
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final long SEED = 0x5EEDL;
 	/** Work waiting for the next server tail. */

@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.gametest.support.GameTestCapture;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
@@ -50,9 +51,9 @@ public final class SnapshotSectionsGameTest {
 				var chunkPos = new ChunkPos(target.getX() >> 4, target.getZ() >> 4);
 				var captures = new ServerChunkCaptures(dimension -> level, entities,
 					new ServerChunkRandoms(ignored -> seed(11L)), LIMITS);
-				byte[] bytes = captures.capture(
+				byte[] bytes = GameTestCapture.bytesOrDecline(captures.capture(
 					new ChunkHashComparer.ChunkKey(level.dimension().identifier(), chunkPos),
-					new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L)).bytes().orElseThrow();
+					new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L)));
 				String problem = check.problem(CanonicalReader.decodeRoot(bytes, LIMITS));
 				result.set(problem == null ? "ok" : problem);
 			} catch (RuntimeException failed) {

@@ -56,22 +56,34 @@ public final class ChunkSnapshotSender {
 	/** The canonical snapshot bytes for a chunk at a boundary, or empty when it cannot capture them. */
 	public interface Captures {
 		/**
-		 * What one capture attempt did. {@code canonical} is null when the attempt declined, and {@code spent} says
-		 * whether it had already read the chunk when it did: the caller's budget bounds that read, so only an attempt
-		 * that read nothing may give the tick back.
+		 * What one capture attempt did. {@code canonical} is null when the attempt declined, {@code spent} says
+		 * whether it had already read the chunk when it did - the caller's budget bounds that read, so only an attempt
+		 * that read nothing may give the tick back - and {@code reason} names why it declined. The reason travels with
+		 * the answer because a caller that reports it rather than acting on it has nothing else to say: a reader that
+		 * only sees an empty result can tell a chunk that is not loaded from light the engine still holds.
 		 */
-		record Captured(byte[] canonical, boolean spent) {
+		record Captured(byte[] canonical, boolean spent, String reason) {
 			public static Captured of(byte[] canonical) {
-				return new Captured(Objects.requireNonNull(canonical, "canonical"), true);
+				return new Captured(Objects.requireNonNull(canonical, "canonical"), true, null);
 			}
 
 			/** A decline: {@code spent} when the chunk had already been read and the read was refused. */
 			public static Captured declined(boolean spent) {
-				return new Captured(null, spent);
+				return declined(spent, null);
+			}
+
+			/** A decline that names its cause, for a caller that has to say more than "no value". */
+			public static Captured declined(boolean spent, String reason) {
+				return new Captured(null, spent, reason);
 			}
 
 			public Optional<byte[]> bytes() {
 				return Optional.ofNullable(canonical);
+			}
+
+			/** Why the attempt declined, or empty when it did not decline or nothing recorded a cause. */
+			public Optional<String> declinedBecause() {
+				return Optional.ofNullable(reason);
 			}
 		}
 

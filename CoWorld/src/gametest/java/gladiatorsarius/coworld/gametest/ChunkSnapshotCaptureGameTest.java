@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.gametest.support.GameTestCapture;
 import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
@@ -48,16 +49,18 @@ public final class ChunkSnapshotCaptureGameTest {
 				var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
 				var first = captures.capture(chunk, boundary);
 				if (first.bytes().isEmpty()) {
-					result.set("the first capture declined at tick " + boundary.completedTick());
+					result.set("the first capture declined at tick " + boundary.completedTick() + ": "
+						+ GameTestCapture.whyDeclined(first));
 					return false;
 				}
 				var second = captures.capture(chunk, boundary);
 				if (second.bytes().isEmpty()) {
-					result.set("the second capture declined at tick " + boundary.completedTick());
+					result.set("the second capture declined at tick " + boundary.completedTick() + ": "
+						+ GameTestCapture.whyDeclined(second));
 					return false;
 				}
-				result.set(java.util.Arrays.equals(first.bytes().orElseThrow(), second.bytes().orElseThrow())
-					? "same" : "different");
+				result.set(java.util.Arrays.equals(GameTestCapture.bytesOrDecline(first),
+					GameTestCapture.bytesOrDecline(second)) ? "same" : "different");
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
@@ -79,8 +82,10 @@ public final class ChunkSnapshotCaptureGameTest {
 				var chunk = new ChunkHashComparer.ChunkKey(level.dimension().identifier(), new ChunkPos(9_000, 9_000));
 				var randoms = new ServerChunkRandoms(ignored -> seed(9L));
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
-				result.set(captures.capture(chunk, new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L))
-					.bytes().isEmpty() ? "empty" : "captured");
+				var captured = captures.capture(chunk,
+					new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L));
+				result.set(captured.bytes().isEmpty() ? "empty: " + GameTestCapture.whyDeclined(captured)
+					: "captured");
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);
 			}
@@ -89,7 +94,7 @@ public final class ChunkSnapshotCaptureGameTest {
 
 		helper.succeedWhen(() -> {
 			probe.assertNoFailure(helper);
-			helper.assertTrue("empty".equals(result.get()),
+			helper.assertTrue(result.get().startsWith("empty"),
 				"an unloaded chunk was captured: " + result.get());
 		});
 	}
