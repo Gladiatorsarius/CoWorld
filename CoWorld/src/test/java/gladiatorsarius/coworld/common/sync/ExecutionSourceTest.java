@@ -77,6 +77,26 @@ class ExecutionSourceTest {
 	}
 
 	@Test
+	void rejectsASymlinkedDirectoryInTheSelectedPath() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
+		Fixtures.write(roots.root(1).base(), "a.jar", "aaa");
+		Fixtures.write(roots.root(1).base(), "sub/b.jar", "bb");
+		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
+		Path sub = roots.root(1).base().resolve("sub");
+		Path elsewhere = Files.createDirectories(temp.resolve("elsewhere"));
+		Files.writeString(elsewhere.resolve("b.jar"), "bb");
+		Files.delete(sub.resolve("b.jar"));
+		Files.delete(sub);
+		Files.createSymbolicLink(sub, elsewhere);
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> new ExecutionSource(roots).read(manifest, 1, 0, 1));
+
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason(),
+			"a directory in the path that became a symlink is refused even though the file behind it is right");
+	}
+
+	@Test
 	void rejectsLengthChangeAfterTheManifest() throws Exception {
 		Setup setup = setup();
 		Files.writeString(setup.roots().root(1).base().resolve("a.jar"), "aaaa");
