@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -186,5 +187,62 @@ class CanonicalBlocksMemberTest {
 		out.writeBytes(KEY);
 		out.writeBytes(value(TAG_LIST, listOfInts(1, 2)));
 		return out.toByteArray();
+	}
+
+	@Test
+	void aValueThatEndsExactlyAtTheRootIsRead() {
+		for (byte[] element : List.of(
+			value(TAG_BYTE, new byte[]{1}),
+			value(2, new byte[]{0, 1}),
+			value(TAG_INT, intBytes(1)),
+			value(4, new byte[]{0, 0, 0, 0, 0, 0, 0, 1}),
+			value(5, intBytes(1)),
+			value(6, new byte[]{0, 0, 0, 0, 0, 0, 0, 1}),
+			value(TAG_STRING, concat(intBytes(1), new byte[]{'a'})),
+			value(7, concat(intBytes(1), new byte[]{'a'})),
+			value(11, concat(intBytes(1), intBytes(7))),
+			value(12, concat(intBytes(1), new byte[]{0, 0, 0, 0, 0, 0, 0, 1})),
+			value(TAG_LIST, intBytes(0)),
+			value(TAG_COMPOUND, intBytes(0)))) {
+			byte[] root = root(value(TAG_LIST, concat(intBytes(1), element)));
+
+			assertTrue(CanonicalBlocksMember.identical(root, root),
+				"a section list whose value ends exactly at the root must still be read");
+		}
+	}
+
+	@Test
+	void aLengthWithAHighByteSetIsDeclined() {
+		byte[] hugeByteArray = value(7, new byte[]{1, 0, 0, 0});
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), hugeByteArray)));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root),
+			"a byte array whose stated length is millions of bytes cannot fit the root");
+	}
+
+	@Test
+	void aListCountWithAHighByteSetIsDeclined() {
+		byte[] hugeList = value(TAG_LIST, new byte[]{1, 0, 0, 0});
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), hugeList)));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root),
+			"a list whose stated count is millions of elements cannot fit the root");
+	}
+
+	@Test
+	void aCompoundCountWithAHighByteSetIsDeclined() {
+		byte[] hugeCompound = value(TAG_COMPOUND, new byte[]{1, 0, 0, 0});
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), hugeCompound)));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root),
+			"a compound whose stated member count is millions cannot fit the root");
+	}
+
+	@Test
+	void anEmptyByteArrayAtTheEndOfAListIsRead() {
+		byte[] root = root(value(TAG_LIST, concat(intBytes(1), value(7, intBytes(0)))));
+
+		assertTrue(CanonicalBlocksMember.identical(root, root),
+			"a byte array of no bytes that ends exactly at the root is still a value");
 	}
 }
