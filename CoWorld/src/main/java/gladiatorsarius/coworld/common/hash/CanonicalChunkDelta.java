@@ -87,11 +87,15 @@ public final class CanonicalChunkDelta {
 	private static List<Slot> between(LevelHeightAccessor level, ChunkPos chunk, ListTag before, ListTag after) {
 		int minY = level.getMinY();
 		int sectionCount = level.getHeight() >>> 4;
+		// Two identical lists hold the same rows, so no cell can differ and no section has to be built: the rules
+		// are still every one of decode's, checked over the packed words, which writes no cell array at all. A
+		// per-tick delta mostly runs on chunks that did not move, and the cell walk was its whole cost.
+		if (before.equals(after)) {
+			BlockSectionFormat.validate(before, minY, sectionCount);
+			return List.of();
+		}
 		var left = BlockSectionFormat.decode(before, minY, sectionCount);
-		// Two identical lists decode to identical sections, and the first decode already validated every rule
-		// of both, so the second one is only paid for when the chunk actually moved. A per-tick delta mostly
-		// runs on chunks that did not: this is the whole difference between 0.30 ms and 0.17 ms per call.
-		var right = before.equals(after) ? left : BlockSectionFormat.decode(after, minY, sectionCount);
+		var right = BlockSectionFormat.decode(after, minY, sectionCount);
 		var slots = new ArrayList<Slot>();
 		int leftAt = 0;
 		int rightAt = 0;

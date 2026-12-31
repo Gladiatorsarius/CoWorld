@@ -62,6 +62,8 @@ class CanonicalSectionDiffMeasurementTest {
 		assertEquals(mainSlots(before, fourCells), newSlots(before, fourCells));
 		assertEquals(List.of(), mainSlots(before, identical));
 		assertEquals(List.of(), newSlots(before, identical));
+		assertEquals(List.of(), beforeValidateSlots(before, identical));
+		assertEquals(beforeValidateSlots(before, fourCells), newSlots(before, fourCells));
 
 		var left = decode(before);
 		var right = decode(fourCells);
@@ -72,6 +74,7 @@ class CanonicalSectionDiffMeasurementTest {
 
 		var same = new long[ROUNDS];
 		var sameMain = new long[ROUNDS];
+		var sameBefore = new long[ROUNDS];
 		var changedMain = new long[ROUNDS];
 		var sameLegacy = new long[ROUNDS];
 		var changed = new long[ROUNDS];
@@ -93,6 +96,15 @@ class CanonicalSectionDiffMeasurementTest {
 			newSlots(before, identical);
 			long callEnd = System.nanoTime();
 			sameMain[round] = callSplit - callStart;
+			same[round] = callEnd - callSplit;
+
+			// The call as it stood on main before the unchanged fast path: one root decoded, the other reused.
+			callStart = System.nanoTime();
+			beforeValidateSlots(before, identical);
+			callSplit = System.nanoTime();
+			newSlots(before, identical);
+			callEnd = System.nanoTime();
+			sameBefore[round] = callSplit - callStart;
 			same[round] = callEnd - callSplit;
 
 			callStart = System.nanoTime();
@@ -150,6 +162,7 @@ class CanonicalSectionDiffMeasurementTest {
 			unpacked[round] = end - split;
 		}
 		report("between(), nothing changed, call on main", sameMain, same);
+		report("between(), nothing changed, before the unchanged fast path", sameBefore, same);
 		report("between(), four cells changed, call on main", changedMain, changed);
 		report("between(), nothing changed, before the shared walk", sameLegacy, same);
 		report("between(), four cells changed, before the shared walk", changedLegacy, changed);
@@ -214,6 +227,27 @@ class CanonicalSectionDiffMeasurementTest {
 	private static List<String> mainSlots(CompoundTag before, CompoundTag after) {
 		var left = decode(before);
 		var right = decode(after);
+		var slots = new ArrayList<String>();
+		int leftAt = 0;
+		int rightAt = 0;
+		while (leftAt < left.size() || rightAt < right.size()) {
+			int y = Math.min(leftAt < left.size() ? left.get(leftAt).y() : Integer.MAX_VALUE,
+				rightAt < right.size() ? right.get(rightAt).y() : Integer.MAX_VALUE);
+			var leftSection = leftAt < left.size() && left.get(leftAt).y() == y ? left.get(leftAt++) : null;
+			var rightSection = rightAt < right.size() && right.get(rightAt).y() == y ? right.get(rightAt++) : null;
+			BlockSectionFormat.differingCells(leftSection, rightSection, cell -> {
+				slots.add(slot(y, cell, stateId(leftSection == null ? AIR : leftSection.entry(cell)),
+					stateId(rightSection == null ? AIR : rightSection.entry(cell))));
+				return true;
+			});
+		}
+		return slots;
+	}
+
+	/** The call as it stood on main before the unchanged fast path: one root decoded, the other reused when equal. */
+	private static List<String> beforeValidateSlots(CompoundTag before, CompoundTag after) {
+		var left = decode(before);
+		var right = before.equals(after) ? left : decode(after);
 		var slots = new ArrayList<String>();
 		int leftAt = 0;
 		int rightAt = 0;
