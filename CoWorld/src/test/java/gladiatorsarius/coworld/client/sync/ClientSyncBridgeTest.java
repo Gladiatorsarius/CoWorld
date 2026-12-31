@@ -129,9 +129,20 @@ final class ClientSyncBridgeTest {
 	@Test
 	void makeRoomLeavesAdmissionAloneWhenTheCacheCannotBeRanked() throws Exception {
 		Path notADirectory = Files.write(cache.resolve("unusable"), new byte[0]);
+		SyncManifest manifest = manifest();
 
 		assertDoesNotThrow(() -> bridge.makeRoom(notADirectory, 500, new ClientSyncBridge.Offer(
 			new byte[32], 300, UUID.randomUUID(), UUID.randomUUID())));
+
+		assertTrue(Files.isRegularFile(notADirectory), "the path it could not rank was replaced");
+		assertEquals(0L, Files.size(notADirectory), "the path it could not rank was written to");
+
+		bridge.makeRoom(cache, 4096, new ClientSyncBridge.Offer(manifest.revisionId(), 0,
+			manifest.serverUuid(), manifest.worldUuid()));
+
+		assertEquals(1L, new CacheUseIndex(cache).readUses()
+			.get(new SyncIdentity(manifest.serverUuid(), manifest.worldUuid())).longValue(),
+			"a cache that could not be ranked once stopped the next cache being ranked");
 	}
 
 	@Test

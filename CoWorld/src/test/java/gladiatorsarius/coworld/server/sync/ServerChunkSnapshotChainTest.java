@@ -355,9 +355,16 @@ class ServerChunkSnapshotChainTest {
 	@Test
 	void leavingWithoutASessionChangesNothing() {
 		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.tick();
+		assertEquals(1, fixture.sent.size(), "the joined session was not sent the first snapshot");
 
 		assertDoesNotThrow(() -> fixture.chain.leave(null));
-		assertDoesNotThrow(() -> fixture.chain.leave(SESSION));
+		assertDoesNotThrow(() -> fixture.chain.leave(new UUID(0L, 72L)));
+		fixture.tick = 8L;
+		fixture.tick();
+
+		assertEquals(2, fixture.sent.size(), "a leave that names no joined session dropped the one that is joined");
 	}
 
 	@Test
