@@ -85,7 +85,7 @@ final class CompositeBehaviorCapture {
 					state.putLong("end_timestamp", TimedBehaviorCapture.deadline(child));
 				}
 			} else {
-				throw invalid();
+				throw invalid(child);
 			}
 			children.add(state);
 		}
@@ -140,7 +140,7 @@ final class CompositeBehaviorCapture {
 					restores.add(TimedBehaviorCapture.resume(child, end.value()));
 				} else if (childState.size() != 2 || childState.contains("end_timestamp")) throw invalid();
 			} else {
-				throw invalid();
+				throw invalid(child);
 			}
 		}
 		return () -> {
@@ -186,5 +186,14 @@ final class CompositeBehaviorCapture {
 
 	private static IllegalStateException invalid() {
 		return new IllegalStateException("invalid or unmapped composite brain behavior");
+	}
+
+	/**
+	 * The same refusal for the one case that names the behavior: a gate child no mapping covers. Without the class the
+	 * line says a chunk could not be captured and nothing says which behavior the adapter is missing.
+	 */
+	private static IllegalStateException invalid(BehaviorControl<?> child) {
+		return new IllegalStateException("invalid or unmapped composite brain behavior: "
+			+ child.getClass().getName());
 	}
 }

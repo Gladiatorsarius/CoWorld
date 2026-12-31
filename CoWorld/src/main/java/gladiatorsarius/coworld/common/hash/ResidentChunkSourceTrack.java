@@ -245,6 +245,26 @@ public final class ResidentChunkSourceTrack {
 		}
 	}
 
+	/**
+	 * The chunk's own state cannot be read as a canonical capture at all - an entity's brain holds a composite
+	 * behavior whose child the adapter has no mapping for, or another part of the adapter meets state it cannot
+	 * describe. It is a refusal of this chunk's row, not a fault of the tick: the sync path meets the same throw and
+	 * contains it as a warning, so a caller contains this one the same way instead of ending its tick, which on a child
+	 * takes every link after it down with it.
+	 *
+	 * <p>Every throw the read itself makes arrives here, and that is deliberate rather than precise. The capture's own
+	 * guards - a completed tick the level is not at, a chunk the level no longer holds, an adapter that is not loaded, a
+	 * neighbour update still queued - are not told apart from an unmapped state, because failing visibly on a child
+	 * means dying, and one chunk's row is worth less than the session. A wrong call site therefore reads as a warning
+	 * and a refused row rather than as a crash. What stays loud is outside the read: the track's thread and
+	 * precondition checks before it, and a reentrant or wrong-thread call on the driver.
+	 */
+	public static final class CaptureUnavailable extends RuntimeException {
+		public CaptureUnavailable(String message, Throwable cause) {
+			super(message, cause);
+		}
+	}
+
 	/** Drops the held baseline; later captures are refused until a fresh snapshot is started. */
 	public void retire() {
 		requireThread(level);
@@ -258,8 +278,18 @@ public final class ResidentChunkSourceTrack {
 		if (!current.getAsBoolean()) throw new SourceExpired("native source authority or eligibility expired");
 		// The produce tail's capture leaves the published light out: the light is the destination's to publish, and
 		// reading it here would take the publication gate, which a produce tail may not wait on or fail for.
-		byte[] bytes = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, completed,
-			List.copyOf(entities), partitions);
+		byte[] bytes;
+		try {
+			bytes = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, completed,
+				List.copyOf(entities), partitions);
+		} catch (IllegalArgumentException refusal) {
+			// The track's own preconditions and the boundaries it proves keep their type, so a caller that names a
+			// refusal still names the reason the track gave.
+			throw refusal;
+		} catch (RuntimeException unreadable) {
+			throw new CaptureUnavailable("the chunk's state could not be captured: " + unreadable.getMessage(),
+				unreadable);
+		}
 		if (!current.getAsBoolean()) throw new SourceExpired("native source authority or eligibility expired");
 		return bytes;
 	}

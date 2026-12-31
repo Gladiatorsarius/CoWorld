@@ -329,6 +329,44 @@ class SubServerCycleDriverTest {
 		assertTrue(driver.tail(noEntities(), TICK + 2).isEmpty());
 	}
 
+	/**
+	 * A capture that cannot be read at all - the adapter meeting a composite brain behavior whose child it has no
+	 * mapping for - is the one failure the source track does not own. The sync path contains the same throw as a
+	 * warning and declines that capture, so the child contains it the same way: this chunk's row is refused instead of
+	 * thrown through the child's tick loop, which ends the child and every link after it.
+	 */
+	@Test
+	void aCaptureTheTrackCannotReadDropsTheChunkInsteadOfEndingTheTick() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		source.unreadableNext(CHUNK);
+
+		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(),
+			"an unreadable capture means no heartbeat for this tick, not a thrown tick");
+		assertEquals(0, driver.trackedCount(), "the chunk whose capture could not be read is no longer tracked");
+		assertTrue(source.calls.contains("retire"), "the track that could not be read is retired");
+		assertEquals(List.of(new SubServerCycleDriver.Refused(CHUNK, GENERATION)), driver.takeContentRefusals(),
+			"and it is named for a fresh baseline, which is the recovery a row that cannot be produced has");
+		assertTrue(driver.tail(noEntities(), TICK + 2).isEmpty());
+	}
+
+	/**
+	 * The same throw on the settle path, where the baseline is the first capture: nothing is tracked, so the unit
+	 * advertises no frontier and the real server reclaims it on the documented timeout. What must not happen is the
+	 * child ending its tick loop, which is what the live crash did at the capture of tick 3.
+	 */
+	@Test
+	void aChunkWhoseBaselineCannotBeReadIsNotTrackedInsteadOfEndingTheTick() {
+		source.unreadableNext(CHUNK);
+
+		assertFalse(driver.track(null, scope(CHUNK), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()),
+			"an unreadable baseline is refused, not thrown");
+		assertEquals(0, driver.trackedCount());
+		assertEquals(List.of("begin", "tail", "retire"), source.calls);
+		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(), "nothing is tracked, so no cycle goes out");
+	}
+
 	@Test
 	void aTailThatDropsOneChunkDoesNotStrandTheChunkItAlreadyCaptured() {
 		// One history, two chunks, both anchored at the same tick. The first tail captures CHUNK and then loses
@@ -508,6 +546,7 @@ class SubServerCycleDriverTest {
 		private final java.util.Set<ChunkPos> unloaded = new java.util.HashSet<>();
 		private final java.util.Map<ChunkPos, java.util.List<Long>> askedBy = new java.util.HashMap<>();
 		private final java.util.Map<ChunkPos, String> expiries = new java.util.HashMap<>();
+		private final java.util.Set<ChunkPos> unreadable = new java.util.HashSet<>();
 		private final List<String> calls = new ArrayList<>();
 		private final List<Long> asked = new ArrayList<>();
 
@@ -542,6 +581,13 @@ class SubServerCycleDriverTest {
 			if (refusal != null) throw new IllegalArgumentException(refusal);
 			var expired = expiries.remove((ChunkPos) attempt);
 			if (expired != null) throw new ResidentChunkSourceTrack.SourceExpired(expired);
+			if (unreadable.remove((ChunkPos) attempt)) {
+				// The real track's capture cannot describe this chunk at all: an entity's brain holds a composite
+				// behavior whose child the adapter has no mapping for.
+				throw new ResidentChunkSourceTrack.CaptureUnavailable(
+					"the chunk's state could not be captured: invalid or unmapped composite brain behavior",
+					new IllegalStateException("invalid or unmapped composite brain behavior"));
+			}
 			var queue = answers.get((ChunkPos) attempt);
 			return queue == null || queue.isEmpty() ? Optional.empty() : Optional.of(queue.removeFirst());
 		}
@@ -553,6 +599,11 @@ class SubServerCycleDriverTest {
 
 		void expireNext(ChunkPos chunk, String reason) {
 			expiries.put(chunk, reason);
+		}
+
+		/** The next capture for this chunk cannot be read at all, which is the adapter's own refusal of its state. */
+		void unreadableNext(ChunkPos chunk) {
+			unreadable.add(chunk);
 		}
 
 		@Override

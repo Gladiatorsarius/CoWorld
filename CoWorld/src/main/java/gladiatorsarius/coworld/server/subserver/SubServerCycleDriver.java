@@ -144,7 +144,21 @@ public final class SubServerCycleDriver {
 		Objects.requireNonNull(entities, "entities");
 		retire(scope.position());
 		Object attempt = source.begin(chunk, scope, selected, first, () -> true);
-		var baseline = source.onTail(attempt, first.completedTick(), entities);
+		Optional<ResidentChunkSourceDriver.Output> baseline;
+		try {
+			baseline = source.onTail(attempt, first.completedTick(), entities);
+		} catch (ResidentChunkSourceTrack.CaptureUnavailable unreadable) {
+			// A chunk whose own state cannot be read is refused here the way the sync path refuses the same throw with a
+			// warning, instead of being thrown through the child's tick loop, which ends the child and every link after
+			// it with "no child link". The cost is the session, not the unit: nothing is tracked, so no cycle of this
+			// session can name the frontier the real server installed, and CompletedCycles refuses every later cycle of
+			// it as another scope - every unit the session owns stops being simulated until disconnect_timeout_ticks
+			// reclaims them all.
+			CoWorldLog.warn("[subserver] chunk capture failed chunk={} reason={}",
+				scope.position().x() + "," + scope.position().z(), unreadable.getMessage());
+			source.retire(attempt);
+			return false;
+		}
 		if (baseline.isEmpty() || !(baseline.get() instanceof ResidentChunkSourceDriver.Baseline)) {
 			source.retire(attempt);
 			return false;
@@ -184,7 +198,8 @@ public final class SubServerCycleDriver {
 			Optional<ResidentChunkSourceDriver.Output> output;
 			try {
 				output = source.onTail(track.attempt(), logical, chunkEntities);
-			} catch (IllegalArgumentException | ResidentChunkSourceTrack.SourceExpired refused) {
+			} catch (IllegalArgumentException | ResidentChunkSourceTrack.SourceExpired
+					| ResidentChunkSourceTrack.CaptureUnavailable refused) {
 				if (!source.resident(entry.getKey())) {
 					// A chunk the level no longer holds cannot be captured at all. It is dropped - the client sends it
 					// again if it is ever needed - and the cycle the rest of the unit produces goes out without it.
@@ -196,10 +211,11 @@ public final class SubServerCycleDriver {
 					continue;
 				}
 				// The source track proves its own preconditions at every capture and throws when one fails - the chunk
-				// changed outside the slot the install selected, its sub-tick counter regressed, or the authority the
-				// capture was started under expired because the unit changed hands mid-tail. That is a refusal
-				// of this chunk's row, not a reason to end the child's tick loop: a throw from here ends the child,
-				// and every link after it fails with "no child link", which is how a one-chunk refusal became the
+				// changed outside the slot the install selected, its sub-tick counter regressed, the authority the
+				// capture was started under expired because the unit changed hands mid-tail, or the chunk's own state
+				// could not be read at all, which is the adapter meeting a brain behavior it has no mapping for. That
+				// is a refusal of this chunk's row, not a reason to end the child's tick loop: a throw from here ends the
+				// child, and every link after it fails with "no child link", which is how a one-chunk refusal became the
 				// longest stall of the night. It takes the same path as a row the source could not produce, and the
 				// line names the reason the track gave.
 				CoWorldLog.info("[subserver] cycle capture refused chunk={} reason={}",
