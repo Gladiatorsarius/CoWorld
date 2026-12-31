@@ -636,6 +636,26 @@ class CompletedCyclesTest {
 		assertEquals(Admission.INVALID, cycles.offerHeader(SESSION, header(2, 12, 5, 6, Set.of()), 105));
 	}
 
+	@Test
+	void aFreshReceiverStartsItsTimeoutClockAtTheBaselineTick() {
+		var cycles = receiver();
+		assertFalse(cycles.timedOut(104), "five ticks of silence are not yet a timeout");
+		assertTrue(cycles.timedOut(105));
+	}
+
+	@Test
+	void aRequiredRecordTooLargeForItsOwnCycleAsksForASnapshotAfterProgress() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 8, 2, 16);
+		cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 101);
+		cycles.offerFinalMarker(SESSION, 1);
+		assertTrue(cycles.noteInstalled(cycles.ready().orElseThrow()));
+		assertEquals(1, cycles.installedSequence());
+
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(2, 12, 5, 6, Set.of(A)), 102));
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerRecord(SESSION, 2, new Change(A, 7, 12, 4, new byte[9])));
+	}
+
 	private static CompletedCycles receiver() {
 		return new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(), NO_ACKNOWLEDGED_INPUTS, 100, 5, 8, 1024);
 	}
