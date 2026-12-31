@@ -138,6 +138,12 @@ public class CoWorldCommon implements ModInitializer {
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.FinalMarker.TYPE,
 			HandoverPackets.FinalMarker.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Installed.TYPE, HandoverPackets.Installed.CODEC);
+		// The install refusal travels the loopback link from the child to its client as a link frame, and the play
+		// connection from that client to the real server, which is the only side that reads it. Registering it in the
+		// serverbound direction is what a handler needs: without it the server refuses to start, because a receiver
+		// with no registered payload type cannot be bound.
+		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.InstallRefused.TYPE,
+			HandoverPackets.InstallRefused.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.AbortApplied.TYPE,
 			HandoverPackets.AbortApplied.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverShadowPackets.ShadowHashRequest.TYPE,

@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 class HandoverPacketsTest {
 	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
@@ -35,6 +36,38 @@ class HandoverPacketsTest {
 	void boundaryRejectsMissingChunks() {
 		Check.rejects(() -> new HandoverPackets.Boundary(null));
 		Check.accepts(() -> new HandoverPackets.Boundary(Map.of()));
+	}
+
+	@Test
+	void installRefusalRejectsAnAttemptThatCannotExist() {
+		Check.rejects(() -> new HandoverPackets.InstallRefused(0L, OVERWORLD, CHUNK.x(), CHUNK.z(), 0L, "reason"));
+		Check.rejects(() -> new HandoverPackets.InstallRefused(-1L, OVERWORLD, CHUNK.x(), CHUNK.z(), 0L, "reason"));
+		Check.rejects(() -> new HandoverPackets.InstallRefused(7L, null, CHUNK.x(), CHUNK.z(), 0L, "reason"));
+		Check.rejects(() -> new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), -1L, "reason"));
+	}
+
+	@Test
+	void installRefusalAcceptsTheFirstAttemptAndGenerationZero() {
+		Check.accepts(() -> new HandoverPackets.InstallRefused(1L, OVERWORLD, CHUNK.x(), CHUNK.z(), 0L, null));
+	}
+
+	@Test
+	void installRefusalKeepsAReasonInsideItsBound() {
+		var atBound = "x".repeat(HandoverPackets.InstallRefused.MAX_REASON_CHARS);
+
+		var refused = new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), 3L, atBound);
+
+		assertSame(atBound, refused.reason(), "a reason inside the bound is kept as it is, not copied");
+		var over = "x".repeat(HandoverPackets.InstallRefused.MAX_REASON_CHARS + 1);
+		assertEquals(HandoverPackets.InstallRefused.MAX_REASON_CHARS,
+			new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), 3L, over).reason().length(),
+			"and one past it is cut to the bound");
+	}
+
+	@Test
+	void installRefusalReportsItsOwnType() {
+		assertEquals(HandoverPackets.InstallRefused.TYPE,
+			new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), 0L, "reason").type());
 	}
 
 	@Test
