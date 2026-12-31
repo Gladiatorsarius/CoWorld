@@ -235,6 +235,15 @@ public final class ServerChunkSnapshotChain {
 	 * installs it the way it installed the first one and the boundary and version it names are this server's own
 	 * bookkeeping.
 	 */
+	/**
+	 * Settle one chunk a session has declared, now rather than when the plan next offers it. See
+	 * {@link ChunkSnapshotSender#settle}.
+	 */
+	public void settleDeclared(UUID session, Identifier dimension, ChunkPos chunk) {
+		if (session == null || dimension == null || chunk == null) return;
+		sender.settle(session, dimension, chunk);
+	}
+
 	public void resend(UUID session, Identifier dimension, ChunkPos chunk) {
 		if (session == null || dimension == null || chunk == null) return;
 		sender.resend(session, dimension, chunk);

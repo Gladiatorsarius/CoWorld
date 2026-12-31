@@ -1143,7 +1143,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var chain = chunkSnapshots;
 		if (chain == null) return;
 		for (var entry : hashes.entries()) {
-			chain.resend(session, hashes.dimension(), new net.minecraft.world.level.ChunkPos(entry.x(), entry.z()));
+			chain.settleDeclared(session, hashes.dimension(), new net.minecraft.world.level.ChunkPos(entry.x(), entry.z()));
 		}
 	}
 

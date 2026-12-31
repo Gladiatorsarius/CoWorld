@@ -251,6 +251,37 @@ public final class ChunkSnapshotSender {
 		}
 	}
 
+	/**
+	 * Settle one declared chunk now, without waiting for the plan to offer it again.
+	 *
+	 * <p>A declaration can arrive after its chunk has already been streamed, and the plan only reaches a chunk again
+	 * when the resend window opens: the declared hash is then never compared and the session waits for a verdict that
+	 * cannot come (run 52938942369: `declared=24 kept=24` and no ChunkAnswers in 3600 ticks). The capture is taken here
+	 * the way the send path takes it - one capture, hashed once - and the answer goes out on the same callback.
+	 *
+	 * <p>Nothing is sent from here: a chunk that turns out to be replaced is left to the plan, which offers it on its
+	 * own schedule.
+	 */
+	public void settle(UUID sessionId, Identifier dimension, ChunkPos chunk) {
+		Objects.requireNonNull(sessionId, "session");
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(chunk, "chunk");
+		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
+		long tick = ticks.completedTick();
+		if (!budget.tryTake(tick, sessionId)) return;
+		var boundary = boundaries.boundaryOf(key);
+		if (boundary.isEmpty()) {
+			budget.refund(tick);
+			return;
+		}
+		var attempt = captures.capture(key, boundary.get());
+		if (attempt.canonical() == null) {
+			if (!attempt.spent()) budget.refund(tick);
+			return;
+		}
+		hashes.reuse(sessionId, key, attempt.canonical());
+	}
+
 	/** Drop this session's queue and its place in the capture budget; it will receive nothing more. */
 	public void retire(UUID sessionId) {
 		queues.remove(Objects.requireNonNull(sessionId, "session"));
