@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.client;
 
+import gladiatorsarius.coworld.common.CoWorldCommon;
 import gladiatorsarius.coworld.client.deltasync.RelayedCycleApplier;
 import gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets;
@@ -272,7 +273,7 @@ public final class ClientNetworkBridge {
 			CoWorldLog.debug("[cache] declared revision={} entries={}", cached.worldUuid(), cached.manifest().size());
 		}
 		distanceUpdates.hello(settings.simulationDistance());
-		syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),
+		syncBridge.sendHello(listener, new HelloSender(CoWorldCommon.releaseVersion(),
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings, cached));
 	}
 
