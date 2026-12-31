@@ -26,6 +26,7 @@ import net.minecraft.world.entity.ai.goal.SwellGoal;
 import net.minecraft.world.entity.ai.goal.TemptGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
+import net.minecraft.world.entity.ai.goal.target.NonTameRandomTargetGoal;
 import net.minecraft.world.entity.monster.Silverfish;
 import net.minecraft.world.entity.player.Player;
 import org.junit.jupiter.api.Test;
@@ -400,6 +401,7 @@ class GoalCoverageTest {
 			FollowPlayerRiddenEntityGoal.class,
 			LookAtPlayerGoal.class,
 			MoveTowardsTargetGoal.class,
+			NonTameRandomTargetGoal.class,
 			OcelotAttackGoal.class,
 			RangedAttackGoal.class,
 			byName("net.minecraft.world.entity.monster.cubemob.SulfurCube$SulfurCubeSearchForItemsGoal"),
