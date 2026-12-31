@@ -168,4 +168,15 @@ class ExecutionSourceTest {
 
 		assertEquals("aaa", new String(setup.source().read(setup.manifest(), 0, 0, 3), StandardCharsets.UTF_8));
 	}
+
+	/** The table's last entry is a sentinel, so the index one before it is the last part and the sentinel is not a part. */
+	@Test
+	void refusesTheIndexPastTheLastPart() throws Exception {
+		Setup setup = setup();
+		int pastTheLast = 2;
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> setup.source().read(setup.manifest(), pastTheLast, 0, 1));
+		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
+	}
 }
