@@ -4,7 +4,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.gametest.support.HeldChunk;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.handover.HandBackMemberInstall;
@@ -18,10 +17,11 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 
 /**
  * A hand-back member really lands on the real server: a chunk is captured at a completed tick, a block is changed
@@ -54,16 +54,6 @@ public final class HandBackInstallGameTest {
 	/** One fixed seed, so the captured random state is comparable with the one the install writes back. */
 	private static final long SEED = 4711L;
 
-	private static RngCapture.PartitionState seed() {
-		var draws = new CompoundTag();
-		draws.putString("kind", RngCapture.State.LEGACY);
-		draws.putLong("seed", SEED);
-		draws.putByte("have_next_next_gaussian", (byte) 0);
-		draws.putDouble("next_next_gaussian", 0.0);
-		draws.putInt("position_state", 0);
-		return RngCapture.PartitionState.read(draws);
-	}
-
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aHandBackMemberIsInstalledOnTheRealServer(GameTestHelper helper) {
 		var held = HeldChunk.of(helper);
@@ -95,7 +85,7 @@ public final class HandBackInstallGameTest {
 				if (captured.get() == null) {
 					var bytes = new ServerChunkCaptures(
 						d -> server.getLevel(ResourceKey.create(Registries.DIMENSION, d)),
-						new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed()), LIMITS)
+						new ServerChunkEntities(), new ServerChunkRandoms(ignored -> seed(SEED)), LIMITS)
 						.capture(chunk, new ChunkSnapshotSender.Boundary(level.getGameTime(), 0L, 0L))
 						.bytes().orElse(null);
 					// A column whose light the engine has not published declines the capture: this tick stages

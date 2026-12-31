@@ -52,6 +52,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
+
 /**
  * The completed-cycle return path as a live server runs it: an owner's cycle is produced by the real producer, crosses
  * the real envelope codec, is admitted by the real lane and is written into the real server's own chunk.
@@ -414,15 +416,6 @@ public final class DeltaCycleInstallGameTest {
 					+ helper.getLevel().getBlockState(slot.get()));
 			helper.succeed();
 		});
-	}
-
-	/** An interior slot of a chunk near the structure, so a section write cannot fall on a chunk edge. */
-	private static BlockPos interior(GameTestHelper helper, int x, int z) {
-		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
-		var position = new BlockPos(origin.getX() + x, origin.getY() + 1, origin.getZ() + z);
-		var chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
-		helper.getLevel().getChunk(chunk.x(), chunk.z());
-		return position;
 	}
 
 	private static Chunk wire(ChunkPos position, Identifier dimension) {

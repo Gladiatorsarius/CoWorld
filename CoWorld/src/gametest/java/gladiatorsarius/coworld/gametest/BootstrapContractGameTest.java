@@ -8,7 +8,6 @@ import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
-import gladiatorsarius.coworld.common.protocol.HandoverPackets.OwnerRef;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
@@ -51,6 +50,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 
 /**
  * The launch contract of {@code docs/client-server-bootstrap.md} on a real running server: the plan a client builds
@@ -450,7 +451,7 @@ public final class BootstrapContractGameTest {
 				if (arrived != null) {
 					received.set(arrived);
 					installed.set(SubServerSnapshotInstall.install(level,
-						SubServerSnapshotInstall.ownership(owning(chunk)), arrived,
+						SubServerSnapshotInstall.ownership(owning(chunk, GENERATION)), arrived,
 						new ChunkCatchUpSession(UUID.randomUUID()), CanonicalReader.SNAPSHOT_LIMITS, List.of(),
 						new SubServerChunkRandoms()));
 				}
@@ -646,25 +647,6 @@ public final class BootstrapContractGameTest {
 	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes) {
 		return new Snapshot(new UUID(0L, 0xAD), level.dimension().identifier(), position.x(), position.z(),
 			level.getGameTime(), 1, GENERATION, bytes);
-	}
-
-	/** The chunk as a committed unit of this child, at the generation the snapshot names. */
-	private static SubServerOwnership owning(ChunkPos position) {
-		var session = new UUID(0L, 0xAA);
-		var ownership = new SubServerOwnership(new SubServerOwnership.Tickets() {
-			@Override
-			public void retain(TransferUnit unit) {
-			}
-
-			@Override
-			public void release(TransferUnit unit) {
-			}
-		});
-		ownership.session(session);
-		var unit = new TransferUnit(Identifier.withDefaultNamespace("overworld"), Set.of(position));
-		ownership.stopped(1, unit);
-		ownership.committed(1, new OwnerRef(session), GENERATION);
-		return ownership;
 	}
 
 	private static void closeQuietly(java.io.Closeable closeable) {

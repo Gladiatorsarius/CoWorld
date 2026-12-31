@@ -8,13 +8,14 @@ import gladiatorsarius.coworld.server.deltasync.ServerInputPath;
 import gladiatorsarius.coworld.server.playerborder.GametestPlayers;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
-import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 
 import java.util.Optional;
 import java.util.UUID;
+
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 
 /**
  * The server's half of a forwarded action, against a live server: a player's own break in a chunk a child owns leaves
@@ -103,14 +104,5 @@ public final class ForwardedActionServerGameTest {
 		helper.assertTrue(!sequenced, "the break was sequenced for an owner although no child owns the chunk");
 		helper.assertTrue(owed == 0, "an unowned chunk's break recorded a drop the owner owes: " + owed);
 		helper.succeed();
-	}
-
-	/** An interior slot of the structure's chunk, so the write cannot fall on a chunk edge. */
-	private static BlockPos interior(GameTestHelper helper, int x, int z) {
-		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
-		var position = new BlockPos(origin.getX() + x, origin.getY() + 1, origin.getZ() + z);
-		var chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
-		helper.getLevel().getChunk(chunk.x(), chunk.z());
-		return position;
 	}
 }

@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.stream.Collectors;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.handover.HandBackRequests;
@@ -15,6 +14,8 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.ChunkPos;
+
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 
 /**
  * A sustained high ping reaches the ownership path: the request the ping monitor records on the network thread is acted
@@ -80,26 +81,5 @@ public final class HighPingHandBackGameTest {
 		helper.assertTrue(started.sessions().size() == 1, "the request was not acted on at all: " + started);
 		helper.assertTrue(started.attempts() == 0, "an attempt was begun for a session that owns nothing: " + started);
 		helper.succeed();
-	}
-
-	/** Commits one unit to a session, from the real server at the given tick. */
-	private static void commit(OwnershipLedger ledger, TransferUnit unit, OwnershipLedger.SubServer session,
-			long tick) {
-		var out = ledger.offer(unit, OwnershipLedger.RealServer.INSTANCE, session, tick).orElseThrow();
-		var chunks = unit.chunks();
-		var readyOnly = new OwnershipLedger.Boundary(chunks.stream().collect(
-			Collectors.toMap(chunk -> chunk, chunk -> new OwnershipLedger.Frontier(0, 0))));
-		var stoppedOnly = new OwnershipLedger.FinalState(chunks.stream().collect(
-			Collectors.toMap(chunk -> chunk, chunk -> 1L)),
-			new OwnershipLedger.Boundary(chunks.stream().collect(Collectors.toMap(chunk -> chunk,
-				chunk -> new OwnershipLedger.Frontier(2, 1)))), new UUID(0, 3));
-		if (!ledger.ready(out, session, readyOnly, tick)) throw new IllegalStateException("not ready");
-		if (!ledger.requestStop(out, true, tick)) throw new IllegalStateException("no stop");
-		if (!ledger.sourceStopped(out, OwnershipLedger.RealServer.INSTANCE, stoppedOnly, tick + 1)) {
-			throw new IllegalStateException("source did not stop");
-		}
-		if (ledger.destinationInstalled(out, session, stoppedOnly, tick + 2).isEmpty()) {
-			throw new IllegalStateException("destination did not install");
-		}
 	}
 }

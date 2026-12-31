@@ -33,6 +33,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
+
 /**
  * The input half of a completed cycle against a live server: the real server sequences an action for the owner, the
  * child's own lane applies it at a completed tick boundary through the real level edit, and the acknowledgement comes
@@ -215,15 +217,6 @@ public final class DeltaInputGameTest {
 
 	private static Chunk wire(ChunkPos position, Identifier dimension) {
 		return new Chunk(dimension.toString(), position.x(), position.z());
-	}
-
-	/** An interior slot of the structure's chunk, so an applied edit cannot fall on a chunk edge. */
-	private static BlockPos interior(GameTestHelper helper, int x, int z) {
-		var origin = helper.absolutePos(new BlockPos(0, 1, 0));
-		var position = new BlockPos(origin.getX() + x, origin.getY() + 1, origin.getZ() + z);
-		var chunk = new ChunkPos(position.getX() >> 4, position.getZ() >> 4);
-		helper.getLevel().getChunk(chunk.x(), chunk.z());
-		return position;
 	}
 
 	/** A chunk key's own bytes: the dimension name, then the chunk's X and Z. */

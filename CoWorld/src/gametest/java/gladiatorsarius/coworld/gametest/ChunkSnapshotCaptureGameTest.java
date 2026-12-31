@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
@@ -10,11 +9,12 @@ import gladiatorsarius.coworld.server.sync.ServerChunkRandoms;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 
 /**
  * The real server's own chunk capture, at a completed tick, against a live level.
@@ -29,16 +29,6 @@ public final class ChunkSnapshotCaptureGameTest {
 	 * batch decides how often one comes, so the window is the case's own rather than the framework's default.
 	 */
 	private static final int WINDOW_TICKS = 200;
-
-	private static RngCapture.PartitionState seed(long value) {
-		var draws = new CompoundTag();
-		draws.putString("kind", RngCapture.State.LEGACY);
-		draws.putLong("seed", value);
-		draws.putByte("have_next_next_gaussian", (byte) 0);
-		draws.putDouble("next_next_gaussian", 0.0);
-		draws.putInt("position_state", 0);
-		return RngCapture.PartitionState.read(draws);
-	}
 
 	@GameTest(maxTicks = WINDOW_TICKS)
 	public void twoCapturesAtTheSameTickAreIdentical(GameTestHelper helper) {

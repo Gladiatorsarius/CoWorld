@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
-import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
@@ -24,6 +23,8 @@ import net.minecraft.world.level.material.Fluids;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
+
 /**
  * The format-1 sections of the real server's capture, filled from live world state.
  *
@@ -37,16 +38,6 @@ public final class SnapshotSectionsGameTest {
 	/** Returns null when the root is right, or the reason it is not. */
 	private interface Check {
 		String problem(CompoundTag root);
-	}
-
-	private static RngCapture.PartitionState seed(long value) {
-		var draws = new CompoundTag();
-		draws.putString("kind", RngCapture.State.LEGACY);
-		draws.putLong("seed", value);
-		draws.putByte("have_next_next_gaussian", (byte) 0);
-		draws.putDouble("next_next_gaussian", 0.0);
-		draws.putInt("position_state", 0);
-		return RngCapture.PartitionState.read(draws);
 	}
 
 	private static void captureAtTickTail(GameTestHelper helper, BlockPos target,
