@@ -220,7 +220,17 @@ jobs:
           printf 'eula=true\n' > server/eula.txt
           # Creative, because the forwarded-action test breaks blocks: a survival break is a start-and-finish pair
           # the server times itself, and an instant one is refused before it can be forwarded.
-          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\ngamemode=creative\n' > server/server.properties
+          # simulation-distance and randomTickSpeed are what make a rejoin reuse possible at all. The server adds to a
+          # chunk's inhabited time, advances its entities and moves its light on every tick the chunk sits in its ticking
+          # radius, so a chunk around the player is legitimately different from the copy the client kept and is answered
+          # REPLACEMENT - correctly. Run 52961065043 measured exactly that: of one declared chunk's members, blocks, block
+          # entities, scheduled ticks, redstone, random, biomes, heightmaps, status and both counters all matched and only
+          # entities and light differed. A reuse therefore needs a chunk the server did not simulate. At the default
+          # simulation distance of ten every declared chunk is ticked; at two, vanilla's minimum, only a square of five by
+          # five chunks around the player is, and the rest of the view square stays identical. Random ticks are off so the
+          # chunks that do tick cannot change a block and move the light of their neighbours either. The client's view is
+          # unaffected: chunks are sent by view distance, so every other client case sees the same world it did.
+          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\ngamemode=creative\nsimulation-distance=2\nrandomTickSpeed=0\n' > server/server.properties
           # The chain's later links are debug lines only, and the child inherits this config through the synced
           # revision, so the child's own install lines exist only when the real server's log level is debug.
           # The offer timeout is the real server's budget for one uncommitted attempt, and its 100-tick (5 second)

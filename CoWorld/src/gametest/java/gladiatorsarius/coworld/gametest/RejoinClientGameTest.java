@@ -26,6 +26,12 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
  */
 @SuppressWarnings("UnstableApiUsage")
 public final class RejoinClientGameTest implements FabricClientGameTest {
+	/**
+	 * How many chunks of this world the first session's child has to hold before it leaves: enough that the square it
+	 * covers reaches past the server's ticking radius, so the rejoin has chunks the server did not simulate.
+	 */
+	private static final int DECLARED_CHUNKS_FLOOR = 40;
+
 	@Override
 	public void runTest(ClientGameTestContext context) {
 		ClientChain.begin("RejoinClientGameTest");
@@ -47,6 +53,15 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 				ClientChain.SNAPSHOT_TIMEOUT_TICKS,
 				"rejoin: the first connection's child never received a chunk of this world, so the session it ends leaves"
 					+ " nothing on disk for a rejoin to reuse");
+			// One chunk is a declaration of one chunk, and the first chunks the plan sends are the ones around the player,
+			// which the server ticks and legitimately changes. A reuse needs a chunk it did not simulate, and the plan
+			// reaches those further out later, so the first session waits until the child holds a square rather than the
+			// first chunk. The job runs the server two chunks of simulation distance, so the chunks this wait reaches are
+			// the ones outside its ticking square.
+			ClientChain.awaitCount(context, capture, ClientChain.CHILD_SNAPSHOT_RECEIVED, DECLARED_CHUNKS_FLOOR,
+				ClientChain.SNAPSHOT_TIMEOUT_TICKS,
+				"rejoin: the first connection's child took fewer than " + DECLARED_CHUNKS_FLOOR
+					+ " chunks of this world, so the rejoin declares a set too small for a reuse to be expected");
 			// A chunk in memory is not a chunk on disk: the child writes its world while it runs, and only then does the
 			// level directory hold anything the next session can read. Leaving before that line is leaving before the
 			// session has left anything at all, which is exactly what every earlier run of this chain did.
