@@ -59,7 +59,7 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 		FileChannel snapshot = null;
 		boolean captured = false;
 		try {
-			if (!hasRoom(Files.getFileStore(temp).getUsableSpace(), starts[entries + 1])) {
+			if (!hasRoom(Files.getFileStore(temp).getUsableSpace(), snapshotBytes(starts, entries))) {
 				throw SyncFailure.writeFailure("not enough server storage to freeze the revision", null);
 			}
 			snapshot = FileChannel.open(temp, StandardOpenOption.READ, StandardOpenOption.WRITE,
@@ -68,11 +68,7 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 			captured = true;
 			return new FrozenExecutionSource(manifest, snapshot, starts);
 		} finally {
-			if (snapshot == null) {
-				Files.deleteIfExists(temp);
-			} else if (!captured) {
-				snapshot.close();
-			}
+			release(snapshot, temp, captured);
 		}
 	}
 
@@ -112,6 +108,20 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 		if (failure instanceof SyncFailure syncFailure) throw syncFailure;
 		if (failure instanceof IOException ioFailure) throw ioFailure;
 		if (failure != null) throw new IllegalStateException("frozen revision copy failed", failure);
+	}
+
+	/** The whole snapshot's size: the last entry's start, plus its own length. */
+	private static long snapshotBytes(long[] starts, int entries) {
+		return starts[entries + 1];
+	}
+
+	/** Lets go of the temporary file: deleted when no channel was opened, closed when the capture did not finish. */
+	private static void release(FileChannel snapshot, Path temp, boolean captured) throws IOException {
+		if (snapshot == null) {
+			Files.deleteIfExists(temp);
+		} else if (!captured) {
+			snapshot.close();
+		}
 	}
 
 	/** Whether the server has room for a snapshot of this many bytes. */
@@ -164,11 +174,16 @@ public final class FrozenExecutionSource implements SyncAdmission.PartSource, Au
 		}
 		ByteBuffer data = ByteBuffer.allocate(length);
 		while (data.hasRemaining()) {
-			if (ended(file.read(data, starts[index] + offset + data.position()))) {
+			if (ended(file.read(data, positionOf(index, offset, data.position())))) {
 				throw SyncFailure.revisionChanged("frozen revision ended early");
 			}
 		}
 		return data.array();
+	}
+
+	/** Where one read starts: the entry's own start, plus the offset into it, plus what this call has already read. */
+	private long positionOf(int index, long offset, int within) {
+		return starts[index] + offset + within;
 	}
 
 	@Override
