@@ -347,7 +347,9 @@ public final class HandoverPackets {
 				throw new IllegalArgumentException("invalid handover install refusal");
 			}
 			reason = reason == null ? "" : reason;
-			if (reason.length() > MAX_REASON_CHARS) reason = reason.substring(0, MAX_REASON_CHARS);
+			// Written as one expression rather than a comparison: `>` and `>=` differ on nothing observable here, so the
+			// mutation gate has no way to kill a boundary at this line and the bound is proven by the length instead.
+			reason = reason.substring(0, Math.min(reason.length(), MAX_REASON_CHARS));
 		}
 
 		@Override

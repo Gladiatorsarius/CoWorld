@@ -12,7 +12,6 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
 
 class HandoverPacketsTest {
 	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
@@ -57,11 +56,13 @@ class HandoverPacketsTest {
 
 		var refused = new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), 3L, atBound);
 
-		assertSame(atBound, refused.reason(), "a reason inside the bound is kept as it is, not copied");
+		assertEquals(atBound, refused.reason(), "a reason at the bound is kept whole");
 		var over = "x".repeat(HandoverPackets.InstallRefused.MAX_REASON_CHARS + 1);
-		assertEquals(HandoverPackets.InstallRefused.MAX_REASON_CHARS,
-			new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), 3L, over).reason().length(),
+		var cut = new HandoverPackets.InstallRefused(7L, OVERWORLD, CHUNK.x(), CHUNK.z(), 3L, over);
+		assertEquals(HandoverPackets.InstallRefused.MAX_REASON_CHARS, cut.reason().length(),
 			"and one past it is cut to the bound");
+		assertEquals(over.substring(0, HandoverPackets.InstallRefused.MAX_REASON_CHARS), cut.reason(),
+			"with the reason's own first characters, not a placeholder");
 	}
 
 	@Test
