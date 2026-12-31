@@ -16,6 +16,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -73,6 +74,41 @@ class SubServerSnapshotInstallTest {
 			new HandoverPackets.OwnerRef(session), generations), session), "the offer is this session's");
 		assertTrue(ownership.session(session), "the child knows the session its link was accepted for");
 		return new SubServerSnapshotInstall.Intake(ownership, offers, new SubServerChunkVersions(), capacity);
+	}
+
+	/**
+	 * The entity wait rides the intake's own deferral: an install that was not attempted leaves the snapshot queued for
+	 * the next tail, and a chunk whose entities never load is abandoned with a warning rather than retried for ever.
+	 * That is the whole retry contract of the wait, and it is the part that regresses silently.
+	 */
+	@Test
+	void anInstallThatWaitsForItsEntitiesIsTriedAgainThenAbandoned() {
+		var offered = new ChunkPos(4, 5);
+		var session = new UUID(0L, 0xAA);
+		var intake = intake(session, Set.of(offered), 4);
+		assertTrue(intake.accept(new Snapshot(session, WORLD, offered.x(), offered.z(), 100, 3, 1, new byte[] {1})),
+			"the snapshot is queued");
+		SubServerSnapshotInstall.Intake.Installer waiting = (snapshot, catchUp) ->
+			new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, null, null);
+
+		var first = intake.drainAtTickTail(waiting);
+		assertEquals(1, first.size(), "the tail attempted the snapshot");
+		assertEquals(SubServerSnapshotInstall.Outcome.PENDING_VERIFICATION, first.getFirst().refusal(),
+			"a wait is not a refusal");
+		assertNull(first.getFirst().installed(), "nothing was installed");
+
+		assertEquals(1, intake.drainAtTickTail(waiting).size(), "the snapshot is tried again at the next tail");
+
+		// The bound ends it: a chunk whose entities never load is abandoned, not retried for ever.
+		SubServerSnapshotInstall.Outcome last = null;
+		for (int tail = 0; tail <= SubServerSnapshotInstall.Intake.MAX_VERIFY_ATTEMPTS; tail++) {
+			var attempts = intake.drainAtTickTail(waiting);
+			if (attempts.isEmpty()) break;
+			last = attempts.getFirst().refusal();
+		}
+		assertEquals(SubServerSnapshotInstall.Outcome.REFUSED_UNVERIFIED, last,
+			"a chunk whose entities never load is abandoned with the intake's own bound");
+		assertTrue(intake.drainAtTickTail(waiting).isEmpty(), "and the snapshot is not queued again");
 	}
 
 	@Test
