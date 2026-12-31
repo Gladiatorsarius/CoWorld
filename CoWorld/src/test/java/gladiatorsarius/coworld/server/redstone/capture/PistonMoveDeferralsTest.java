@@ -49,6 +49,9 @@ class PistonMoveDeferralsTest {
             "the tick before the bound still asks it again");
         assertTrue(PistonMoveDeferrals.due(DIMENSION, MAX_TICKS).isEmpty(),
             "the move is given up on when its deferral runs out, and the boundary is inclusive");
+        // An empty answer alone would also be a hold that is merely not due yet: the interval just consumed hides a
+        // bound that ends the deferral a few ticks later. Giving up drops the hold, so the book itself has to be empty.
+        assertTrue(PistonMoveDeferrals.empty(), "giving up on the move drops it from the book");
         assertTrue(PistonMoveDeferrals.due(DIMENSION, MAX_TICKS + 50).isEmpty(),
             "and a given-up piston is not held again by itself");
     }
@@ -64,6 +67,9 @@ class PistonMoveDeferralsTest {
             "renewing a hold does not restart its clock");
         assertTrue(PistonMoveDeferrals.due(DIMENSION, MAX_TICKS).isEmpty(),
             "the original deferral tick is still the one the bound counts from");
+        // Not-due and given-up answer the same empty list, so the assertion above holds either way; only the book
+        // itself tells them apart, and a clock restarted on renewal would still be holding this piston here.
+        assertTrue(PistonMoveDeferrals.empty(), "a renewed hold is still given up at the tick it was first held at");
     }
 
     @Test
@@ -99,6 +105,9 @@ class PistonMoveDeferralsTest {
 
         assertEquals(List.of(PISTON), PistonMoveDeferrals.due(DIMENSION, 24), "inside the bound it is still asked");
         assertTrue(PistonMoveDeferrals.due(DIMENSION, 25).isEmpty(), "the installed bound is the one that ends it");
+        // The interval consumed at tick 24 hides a book on a longer bound of its own, so the book has to be empty for
+        // the installed bound to be the one that ended the hold.
+        assertTrue(PistonMoveDeferrals.empty(), "the book counts the bound it was installed with");
     }
 
     @Test
