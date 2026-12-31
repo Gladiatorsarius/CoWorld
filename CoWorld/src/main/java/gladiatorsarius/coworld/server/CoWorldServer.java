@@ -1458,11 +1458,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
-	 * One completed cycle the owner's child reported. The session comes from the connection that sent it, so a message
-	 * cannot name somebody else's session, and a connection without an accepted session has no lane and is dropped.
-	 * Admission and installation both run on this thread, serialized with ownership commits and recovery.
-	 */
-	/**
 	 * One source's prepared observation for a live consolidation hold. The hold is found by the chunks the observation
 	 * names, the destination's side of the receipt is this session's own installed scope, and the answer is the receipt
 	 * for exactly that observation. A hold that is not live, a session that owns nothing and a scope that is not there
@@ -1515,6 +1510,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		groups.received(new OwnershipLedger.SubServer(session), answer, server.getTickCount());
 	}
 
+	/**
+	 * One completed cycle the owner's child reported. The session comes from the connection that sent it, so a message
+	 * cannot name somebody else's session, and a connection without an accepted session has no lane and is dropped.
+	 * Admission and installation both run on this thread, serialized with ownership commits and recovery.
+	 */
 	private static void receiveCycle(ServerPlayer player, CyclePackets.Cycle cycle) {
 		var lanes = cycleLanes;
 		var owned = ownershipSessions;
