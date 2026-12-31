@@ -5,6 +5,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.util.List;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -105,6 +108,116 @@ class WorldBootstrapGenerationTest {
 
 		assertNotEquals(new WorldBootstrapGeneration(WorldRoots.forSave(first)).completed(),
 			new WorldBootstrapGeneration(WorldRoots.forSave(second)).completed());
+	}
+
+	/** The generation a digest of nothing folds to: what a save that records no facts at all would report. */
+	private static long nothingGeneration() throws Exception {
+		byte[] hash = MessageDigest.getInstance("SHA-256").digest();
+		long generation = 0;
+		for (int index = 0; index < Long.BYTES; index++) {
+			generation = (generation << 8) | (hash[index] & 0xffL);
+		}
+		return generation & Long.MAX_VALUE;
+	}
+
+	/** Every root kind the save layout names, all under one parent, so a test can make any of them absent. */
+	private static WorldRoots roots(Path parent, String worldSelection) {
+		WorldRoot world = worldSelection == null
+			? WorldRoot.whole(WorldRoot.WORLD, parent.resolve("world"), true)
+			: WorldRoot.entries(WorldRoot.WORLD, parent.resolve("world"), List.of(worldSelection), true);
+		return new WorldRoots(List.of(world,
+			WorldRoot.whole(WorldRoot.DATAPACKS, parent.resolve("datapacks"), true),
+			WorldRoot.whole(WorldRoot.PLAYERS, parent.resolve("players"), true),
+			WorldRoot.whole(WorldRoot.ADVANCEMENTS, parent.resolve("advancements"), true),
+			WorldRoot.whole(WorldRoot.STATISTICS, parent.resolve("stats"), true)));
+	}
+
+	@Test
+	void anAbsentRootIsAFactOfItsOwn() throws Exception {
+		var absent = roots(temp.resolve("gone"), null);
+
+		assertNotEquals(nothingGeneration(), new WorldBootstrapGeneration(absent).completed(),
+			"a root that is not there is recorded, so it cannot look like a save with nothing to say");
+	}
+
+	@Test
+	void anEmptyPresentRootIsNotTheSameFactAsNoRoot() throws Exception {
+		Path parent = Files.createDirectories(temp.resolve("here"));
+		for (String name : new String[] {"world", "datapacks", "players", "advancements", "stats"}) {
+			Files.createDirectories(parent.resolve(name));
+		}
+
+		assertNotEquals(nothingGeneration(), new WorldBootstrapGeneration(roots(parent, null)).completed(),
+			"a root that exists and holds nothing still exists");
+	}
+
+	@Test
+	void aSelectedDirectoryIsWalkedToItsFiles() throws Exception {
+		Path first = temp.resolve("first");
+		Files.writeString(Files.createDirectories(first.resolve("world/region")).resolve("r.0.0.mca"), "chunks",
+			StandardCharsets.UTF_8);
+		Path second = temp.resolve("second");
+		Files.createDirectories(second.resolve("world/region"));
+
+		assertNotEquals(new WorldBootstrapGeneration(roots(first, "region")).completed(),
+			new WorldBootstrapGeneration(roots(second, "region")).completed(),
+			"a selected directory contributes the files inside it");
+	}
+
+	@Test
+	void aRenameOfTheSameLengthMovesTheGeneration() throws Exception {
+		long time = 1_700_000_000_000L;
+		Path save = Files.createDirectories(temp.resolve("save"));
+		Files.createDirectories(save.resolve("players"));
+		Files.writeString(save.resolve("level.dat"), "level", StandardCharsets.UTF_8);
+		Path player = save.resolve("players/a1");
+		Files.writeString(player, "xy", StandardCharsets.UTF_8);
+		Files.setLastModifiedTime(save.resolve("level.dat"), FileTime.fromMillis(time));
+		Files.setLastModifiedTime(player, FileTime.fromMillis(time));
+		long before = new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed();
+
+		Files.move(player, save.resolve("players/b2"));
+		Files.setLastModifiedTime(save.resolve("players/b2"), FileTime.fromMillis(time));
+
+		assertNotEquals(before, new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed(),
+			"the entry's own name is part of what it records");
+	}
+
+	@Test
+	void theModificationTimeOfAnEntryMovesTheGeneration() throws Exception {
+		long time = 1_700_000_000_000L;
+		Path save = Files.createDirectories(temp.resolve("save"));
+		Files.createDirectories(save.resolve("players"));
+		Path level = save.resolve("level.dat");
+		Files.writeString(level, "level", StandardCharsets.UTF_8);
+		Files.writeString(save.resolve("players/player.dat"), "player", StandardCharsets.UTF_8);
+		Files.setLastModifiedTime(level, FileTime.fromMillis(time));
+		Files.setLastModifiedTime(save.resolve("players/player.dat"), FileTime.fromMillis(time));
+		long before = new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed();
+
+		Files.setLastModifiedTime(level, FileTime.fromMillis(time + 1000L));
+
+		assertNotEquals(before, new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed(),
+			"two saves whose files differ only by when they were written are different saves");
+	}
+
+	@Test
+	void theLengthOfAnEntryMovesTheGenerationOnItsOwn() throws Exception {
+		long time = 1_700_000_000_000L;
+		Path save = Files.createDirectories(temp.resolve("save"));
+		Files.createDirectories(save.resolve("players"));
+		Path level = save.resolve("level.dat");
+		Files.writeString(level, "level", StandardCharsets.UTF_8);
+		Files.writeString(save.resolve("players/player.dat"), "player", StandardCharsets.UTF_8);
+		Files.setLastModifiedTime(level, FileTime.fromMillis(time));
+		Files.setLastModifiedTime(save.resolve("players/player.dat"), FileTime.fromMillis(time));
+		long before = new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed();
+
+		Files.writeString(level, "level!", StandardCharsets.UTF_8);
+		Files.setLastModifiedTime(level, FileTime.fromMillis(time));
+
+		assertNotEquals(before, new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed(),
+			"the recorded length is part of the fold even when nothing else changed");
 	}
 
 	@Test
