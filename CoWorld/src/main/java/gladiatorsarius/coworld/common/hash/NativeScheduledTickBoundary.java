@@ -27,7 +27,7 @@ final class NativeScheduledTickBoundary {
 
 	private NativeScheduledTickBoundary() {}
 
-	static synchronized void verify() throws AdapterAccessor.Mismatch {
+	static synchronized void verifySites() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		allContainers = AdapterAccessor.field(SITE, LevelTicks.class, "allContainers", Long2ObjectMap.class);
 		nextTickForContainer = AdapterAccessor.field(SITE, LevelTicks.class, "nextTickForContainer", Long2LongMap.class);

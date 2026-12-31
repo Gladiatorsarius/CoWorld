@@ -45,7 +45,7 @@ public final class BlockEventCapture {
 	private BlockEventCapture() {
 	}
 
-	public static synchronized void verify() throws AdapterAccessor.Mismatch {
+	public static synchronized void verifySites() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		blockEvents = AdapterAccessor.field(SITE, ServerLevel.class, "blockEvents",
 			ObjectLinkedOpenHashSet.class);
@@ -218,6 +218,6 @@ public final class BlockEventCapture {
 
 	private static void ensureLiveVerified() {
 		if (verified) return;
-		AdapterAccessor.requireVerified(BlockEventCapture::verify);
+		AdapterAccessor.requireVerified(BlockEventCapture::verifySites);
 	}
 }

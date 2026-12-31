@@ -141,16 +141,16 @@ public final class SnapshotAdapter {
 		try {
 			AdapterManifest manifest = requireCompleteRoots(
 				AdapterManifestLoader.loadResource(MANIFEST_RESOURCE));
-			GoalCoverage.verify(manifest);
-			RngCapture.verify();
-			ExtraCapture.verify();
-			ResidentChunkLightBoundary.verify();
-			BlockEventCapture.verify();
-			ScheduledTickCapture.verify();
-			NativeScheduledTickBoundary.verify();
-			NeighborUpdateBoundary.verify();
-			BlockEntityCapture.verify();
-			EntityCapture.verify();
+			GoalCoverage.verifyCoverage(manifest);
+			RngCapture.verifySites();
+			ExtraCapture.verifySites();
+			ResidentChunkLightBoundary.verifySites();
+			BlockEventCapture.verifySites();
+			ScheduledTickCapture.verifySites();
+			NativeScheduledTickBoundary.verifySites();
+			NeighborUpdateBoundary.verifySites();
+			BlockEntityCapture.verifySites();
+			EntityCapture.verifySites();
 			CoWorldLog.debug("[adapter] manifest loaded schema={}:{} entries={}",
 				manifest.schemaId(), manifest.schemaVersion(), manifest.entries().size());
 			CoWorldLog.debug("[adapter] accessors active sites={}", ACCESSOR_SITES.length);

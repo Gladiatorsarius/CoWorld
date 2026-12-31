@@ -65,12 +65,12 @@ public final class EntityCapture {
 	private EntityCapture() {
 	}
 
-	public static synchronized void verify() throws AdapterAccessor.Mismatch {
+	public static synchronized void verifySites() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		GoalCoverage.verifySelectors();
-		BrainCapture.verify();
-		NavigationCapture.verify();
-		SensingCapture.verify();
+		BrainCapture.verifySites();
+		NavigationCapture.verifySites();
+		SensingCapture.verifySites();
 		firstTick = AdapterAccessor.field(SITE, Entity.class, "firstTick", boolean.class);
 		mobTarget = AdapterAccessor.field(GoalCoverage.SITE, Mob.class, "target", LivingEntity.class);
 		creeperSwell = AdapterAccessor.field(SITE, Creeper.class, "swell", int.class);
@@ -424,7 +424,7 @@ public final class EntityCapture {
 
 	private static void ensureLiveVerified() {
 		if (verified) return;
-		AdapterAccessor.requireVerified(EntityCapture::verify);
+		AdapterAccessor.requireVerified(EntityCapture::verifySites);
 	}
 
 	record Overlay(int tickCount, float xRotO, float yRotO, float moveDist,

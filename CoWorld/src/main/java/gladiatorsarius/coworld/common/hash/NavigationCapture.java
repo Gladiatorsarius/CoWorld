@@ -30,7 +30,7 @@ final class NavigationCapture {
 	private NavigationCapture() {
 	}
 
-	static void verify() throws AdapterAccessor.Mismatch {
+	static void verifySites() throws AdapterAccessor.Mismatch {
 		fields = List.of(
 			field("tick", "tick", int.class),
 			field("last_stuck_check", "lastStuckCheck", int.class),

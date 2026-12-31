@@ -145,10 +145,10 @@ final class BrainCapture {
 	private BrainCapture() {
 	}
 
-	static void verify() throws AdapterAccessor.Mismatch {
+	static void verifySites() throws AdapterAccessor.Mismatch {
 		int site = EntityCapture.NAVIGATION_SITE;
-		MovementBehaviorCapture.verify();
-		TimedBehaviorCapture.verify();
+		MovementBehaviorCapture.verifySites();
+		TimedBehaviorCapture.verifySites();
 		trackEyeHeight = AdapterAccessor.field(site, EntityTracker.class, "trackEyeHeight", boolean.class);
 		targetEyeHeight = AdapterAccessor.field(site, EntityTracker.class, "targetEyeHeight", boolean.class);
 		schedule = AdapterAccessor.field(site, Brain.class, "lastScheduleUpdate", long.class);

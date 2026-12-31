@@ -38,7 +38,7 @@ class BrainCaptureTest {
 	static void bootstrapRegistries() throws AdapterAccessor.Mismatch {
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
-		BrainCapture.verify();
+		BrainCapture.verifySites();
 	}
 
 	@Test

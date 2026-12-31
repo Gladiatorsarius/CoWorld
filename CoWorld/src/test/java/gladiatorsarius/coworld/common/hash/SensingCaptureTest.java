@@ -17,8 +17,8 @@ class SensingCaptureTest {
 	private static final UUID TARGET = new UUID(0, 7);
 
 	@BeforeAll
-	static void verify() throws AdapterAccessor.Mismatch {
-		SensingCapture.verify();
+	static void verifySites() throws AdapterAccessor.Mismatch {
+		SensingCapture.verifySites();
 	}
 
 	@Test

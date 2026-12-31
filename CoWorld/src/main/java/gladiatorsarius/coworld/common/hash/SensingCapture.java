@@ -23,7 +23,7 @@ final class SensingCapture {
 	private SensingCapture() {
 	}
 
-	static void verify() throws AdapterAccessor.Mismatch {
+	static void verifySites() throws AdapterAccessor.Mismatch {
 		seen = AdapterAccessor.field(EntityCapture.NAVIGATION_SITE, Sensing.class, "seen", IntSet.class);
 		unseen = AdapterAccessor.field(EntityCapture.NAVIGATION_SITE, Sensing.class, "unseen", IntSet.class);
 	}

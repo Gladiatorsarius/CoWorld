@@ -566,7 +566,7 @@ class GoalCoverageTest {
 			[{"kind":"goal","target":"net.minecraft.world.entity.ai.goal.BegGoal","fields":[]}]
 			""");
 
-		GoalCoverage.verify(manifest);
+		GoalCoverage.verifyCoverage(manifest);
 	}
 
 	@Test
@@ -575,7 +575,7 @@ class GoalCoverageTest {
 			[{"kind":"goal","target":"net.minecraft.world.entity.ai.goal.MoveToBlockGoal","fields":[]}]
 			""");
 
-		GoalCoverage.verify(manifest);
+		GoalCoverage.verifyCoverage(manifest);
 	}
 
 	@Test
@@ -585,7 +585,7 @@ class GoalCoverageTest {
 			""");
 
 		assertEquals("goal target", assertThrows(AdapterManifestException.class,
-			() -> GoalCoverage.verify(manifest)).reason());
+			() -> GoalCoverage.verifyCoverage(manifest)).reason());
 	}
 
 	@Test
@@ -595,6 +595,6 @@ class GoalCoverageTest {
 			""");
 
 		assertEquals("goal target", assertThrows(AdapterManifestException.class,
-			() -> GoalCoverage.verify(manifest)).reason());
+			() -> GoalCoverage.verifyCoverage(manifest)).reason());
 	}
 }

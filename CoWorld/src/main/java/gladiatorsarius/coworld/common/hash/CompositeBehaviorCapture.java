@@ -32,7 +32,7 @@ final class CompositeBehaviorCapture {
 	private CompositeBehaviorCapture() {
 	}
 
-	static void verify() throws AdapterAccessor.Mismatch {
+	static void verifySites() throws AdapterAccessor.Mismatch {
 		int site = EntityCapture.NAVIGATION_SITE;
 		list = AdapterAccessor.field(site, GateBehavior.class, "behaviors", ShufflingList.class);
 		entries = AdapterAccessor.field(site, ShufflingList.class, "entries", List.class);

@@ -47,7 +47,7 @@ final class VillagerBehaviorCapture {
 
 	private VillagerBehaviorCapture() {}
 
-	static void verify() throws AdapterAccessor.Mismatch {
+	static void verifySites() throws AdapterAccessor.Mismatch {
 		var jump = JumpOnBed.class;
 		var harvest = HarvestFarmland.class;
 		var bone = UseBonemeal.class;
