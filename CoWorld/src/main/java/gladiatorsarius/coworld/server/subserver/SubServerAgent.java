@@ -97,6 +97,14 @@ public final class SubServerAgent {
 	private static final long SAVE_ON_STOP_MILLIS = 15_000;
 	/** Snapshots that may wait for one tail; a full intake refuses the extra rather than growing without a bound. */
 	private static final int SNAPSHOT_INTAKE_CAPACITY = 64;
+	/**
+	 * Frames that may wait for the link before the tick stops handing them over. The tick writes nothing itself: a
+	 * frame is a socket write, and a client that is busy for a moment must not stall this child's tick with it. One
+	 * tail of a sixty-four chunk unit is one cycle frame, so this holds a long burst of them.
+	 */
+	static final int LINK_QUEUE_FRAMES = 4096;
+	/** How long a stop waits for the frames it has already handed over, before it halts anyway. */
+	private static final long LINK_FLUSH_MILLIS = 2_000;
 
 	/** A unit this child was committed, queued for the next tail to start producing. */
 	private record Committed(TransferUnit unit, long generation) { }
@@ -232,6 +240,12 @@ public final class SubServerAgent {
 	private volatile MinecraftServer server;
 	private volatile Socket link;
 	private volatile OutputStream linkOut;
+	/** Frames the tick handed over, waiting for the writer thread to put them on the link. */
+	private final java.util.concurrent.BlockingQueue<byte[]> outbound =
+		new java.util.concurrent.ArrayBlockingQueue<>(LINK_QUEUE_FRAMES);
+	/** Whether a frame has been refused for want of room, so that is said once per session rather than per frame. */
+	private final java.util.concurrent.atomic.AtomicBoolean queueOverflowReported =
+		new java.util.concurrent.atomic.AtomicBoolean();
 
 	private SubServerAgent(CoWorldConfig config) {
 		this.config = config;
@@ -394,6 +408,7 @@ public final class SubServerAgent {
 			}
 			link = accepted;
 			linkOut = accepted.getOutputStream();
+			startWriter();
 			CoWorldLog.info("[subserver] link accepted");
 			readLink(accepted);
 		} catch (IOException exception) {
@@ -1585,18 +1600,66 @@ public final class SubServerAgent {
 	 * @return whether the frame reached the link
 	 */
 	private boolean send(byte[] frame) {
-		OutputStream out = linkOut;
-		if (out == null) {
+		if (linkOut == null) {
 			return false;
 		}
-		try {
-			synchronized (out) {
-				SubServerLink.writeFrame(out, frame);
-			}
+		// Handed to the writer thread rather than written here: this runs on the tick, and a socket write is the one
+		// thing on this path that can take as long as the peer feels like taking. A client that is loading the world it
+		// was just sent stops draining for a moment, the socket buffer fills, and the write blocked the child's tick
+		// for minutes - which left the child with no second tail, and a rejoin needs one (run 52862421131: one tail in
+		// two minutes, the world never reaching the disk).
+		if (outbound.offer(frame)) {
 			return true;
-		} catch (IOException closed) {
-			CoWorldLog.debug("[subserver] link write failed reason={}", closed.getMessage());
-			return false;
+		}
+		if (queueOverflowReported.compareAndSet(false, true)) {
+			CoWorldLog.warn("[subserver] link queue full count={}", LINK_QUEUE_FRAMES);
+		}
+		return false;
+	}
+
+	/**
+	 * Writes the frames the tick hands over, on its own thread, so the tick never waits on the peer. Frames are whole,
+	 * so they go one at a time under the stream's own lock, and the thread ends when the link does.
+	 */
+	private void startWriter() {
+		Thread thread = new Thread(() -> {
+			while (true) {
+				byte[] frame;
+				try {
+					frame = outbound.take();
+				} catch (InterruptedException interrupted) {
+					Thread.currentThread().interrupt();
+					return;
+				}
+				OutputStream out = linkOut;
+				if (out == null) return;
+				try {
+					synchronized (out) {
+						SubServerLink.writeFrame(out, frame);
+					}
+				} catch (IOException closed) {
+					CoWorldLog.debug("[subserver] link write failed reason={}", closed.getMessage());
+					return;
+				}
+			}
+		}, "coworld-subserver-link-writer");
+		thread.setDaemon(true);
+		thread.start();
+	}
+
+	/**
+	 * Lets the frames already handed over reach the link before the process goes away, bounded: a stop's own report is
+	 * one of them, and a halt that dropped it would leave the client waiting for an answer that was already made.
+	 */
+	private void flushLink() {
+		long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(LINK_FLUSH_MILLIS);
+		while (!outbound.isEmpty() && System.nanoTime() < deadline) {
+			try {
+				Thread.sleep(5);
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				return;
+			}
 		}
 	}
 
@@ -1668,6 +1731,8 @@ public final class SubServerAgent {
 		// child that halts without saving leaves none, so every rejoin after it declares nothing and the real server
 		// sends every chunk again. The save runs where a level may be written, and the stop waits for it, bounded.
 		saveForTheNextSession(current, reason);
+		// Frames the tick handed over are the stop's own report among them, so they go before the process does.
+		flushLink();
 		current.halt(false);
 		watchdog();
 	}

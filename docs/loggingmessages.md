@@ -409,6 +409,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture failed in capture or its callback` | A native capture or its result callback threw unexpectedly. |
 | `CoWorldCommon` | `[adapter]` | `native tail capture declined: {}` | A capture declined because a column's light has not settled: a section the engine has queued but not published, or a publication that moved under the read. At warn, because a column that stays queued would otherwise decline every tail silently. |
+| `CoWorldServer` | `[subserver]` | `link queue full count={}` | The tick handed over a frame the writer thread had no room for, so that frame was dropped rather than the tick stalling on the link; the count is the queue's capacity. Said once per session, because a client that cannot keep up will do it again. |
 | `CoWorldServer` | `[subserver]` | `owned chunk ticket failed: {}` | Forcing or releasing an owned chunk threw; the failure is reported to the client. |
 | `CoWorldServer` | `[subserver]` | `loopback bind failed: {}` | The child could not bind its loopback link socket. |
 | `CoWorldServer` | `[subserver]` | `link refused reason={}` | A connection failed the link handshake and was dropped; the listener keeps waiting for the real client until its accept deadline. |
