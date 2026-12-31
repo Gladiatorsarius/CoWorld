@@ -246,6 +246,79 @@ class CoWorldConfigTest {
 		return properties;
 	}
 
+	/**
+	 * configs.md states that a file absent on first startup is written with the documented defaults. That holds only
+	 * if the written file names every documented key with the value the doc documents, so this table is the doc's list
+	 * and not {@link CoWorldConfig#defaults()}: a key the code adds to the file without the doc, or a default that
+	 * drifts from the doc, fails here.
+	 */
+	private static Stream<Arguments> documentedDefaults() {
+		return Stream.of(
+			Arguments.of("offload_enabled", "true"),
+			Arguments.of("require_coworld", "false"),
+			Arguments.of("max_sub_servers", "20"),
+			Arguments.of("max_ping", "70"),
+			Arguments.of("max_ownership_radius", "8"),
+			Arguments.of("sync_speed_limit", "10000000"),
+			Arguments.of("handshake_hello_timeout_ticks", "100"),
+			Arguments.of("ping_probe_timeout_ticks", "100"),
+			Arguments.of("high_ping_ticks", "100"),
+			Arguments.of("log_level", "normal"),
+			Arguments.of("offload_level", "default"),
+			Arguments.of("vanilla_player_handover_release_distance", "12"),
+			Arguments.of("redstone_takeover_max_chunks", "64"),
+			Arguments.of("redstone_claim_radius_chunks", "8"),
+			Arguments.of("forward_player_input", "false"),
+			Arguments.of("subserver_property_carry", ""),
+			Arguments.of("handover_offer_timeout_ticks", "100"),
+			Arguments.of("disconnect_grace_ticks", "20"),
+			Arguments.of("resend_history_ticks", "200"),
+			Arguments.of("resend_history_bytes", "64000000"),
+			Arguments.of("disconnect_timeout_ticks", "600"),
+			Arguments.of("min_subserver_tps", "20"),
+			Arguments.of("subserver_tps_window_ticks", "100"),
+			Arguments.of("player_handover_prediction_ticks", "40"),
+			Arguments.of("handover_verification_ticks", "0"));
+	}
+
+	@ParameterizedTest
+	@MethodSource("documentedDefaults")
+	void writesEveryDocumentedKeyWithItsDocumentedDefault(String key, String documented) throws Exception {
+		CoWorldConfig.load(configDirectory);
+
+		assertEquals(documented, readProperties().getProperty(key));
+	}
+
+	@Test
+	void reloadsTheFileItWroteToTheDocumentedDefaults() throws Exception {
+		CoWorldConfig.load(configDirectory);
+
+		assertEquals(CoWorldConfig.defaults(), CoWorldConfig.load(configDirectory),
+			"the file the mod writes has to load back as the defaults it documented, not as a different config");
+	}
+
+	/**
+	 * {@code offload_enabled} is the master switch configs.md names: on by default, and off means the server declines
+	 * offloading rather than failing. The handshake reads the loaded value, so the load is what this proves.
+	 */
+	@Test
+	void writesTheMasterSwitchOnByDefaultAndLoadsItOff() throws Exception {
+		CoWorldConfig.load(configDirectory);
+
+		assertEquals("true", readProperties().getProperty("offload_enabled"));
+
+		Files.writeString(configFile(), "offload_enabled=false");
+
+		assertFalse(CoWorldConfig.load(configDirectory).offloadEnabled());
+	}
+
+	@Test
+	void rejectsAMasterSwitchThatIsNeitherTrueNorFalse() throws Exception {
+		Files.writeString(configFile(), "offload_enabled=off");
+
+		assertThrows(IllegalStateException.class, () -> CoWorldConfig.load(configDirectory));
+	}
+
 	@Test
 	void defaultsToTheDocumentedOffloadLevelAndWritesIt() throws Exception {
 		assertEquals(OffloadLevel.DEFAULT, CoWorldConfig.defaults().offloadLevel());
