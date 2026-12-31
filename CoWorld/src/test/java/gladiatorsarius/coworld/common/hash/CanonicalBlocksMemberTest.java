@@ -1,171 +1,190 @@
 package gladiatorsarius.coworld.common.hash;
 
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.resources.Identifier;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.LevelHeightAccessor;
 import org.junit.jupiter.api.Test;
 
-import java.util.Arrays;
-import java.util.List;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The byte comparison a per-tick chunk delta answers from, and the decode a chunk that moved still owes.
- *
- * <p>{@link CanonicalChunkDelta#between(LevelHeightAccessor, ChunkPos, byte[], byte[], Identifier,
- * CanonicalReader.Limits)} reads the two {@code blocks} members out of the encoded roots instead of decoding them,
- * because a chunk that did not move is captured to the same section bytes twice. These pin both halves of that: a
- * capture whose section member equals the other's answers no slots without a decode, and a capture the walk cannot
- * read - no member, a member that is not a list, a root that stops in the middle of a value - is handed to the decoder
- * and refused by it, never judged here.
+ * The walk over a root's {@code blocks} member, fed one shape of bytes at a time: every answer here is about a root
+ * the walk cannot read, which it declines rather than judging.
  */
 class CanonicalBlocksMemberTest {
-	/** The overworld: lowest section at -64, so a negative Y is ordinary here. */
-	private static final LevelHeightAccessor LEVEL = LevelHeightAccessor.create(-64, 384);
-	private static final ChunkPos CHUNK = new ChunkPos(-2, 3);
-	private static final Identifier DIMENSION = Identifier.parse("minecraft:overworld");
-	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
-	/** In canonical key order, which the format validates: air, andesite, stone. */
-	private static final List<BlockSectionFormat.PaletteEntry> PALETTE = List.of(
-		new BlockSectionFormat.PaletteEntry("minecraft:air", new CompoundTag()),
-		new BlockSectionFormat.PaletteEntry("minecraft:andesite", new CompoundTag()),
-		new BlockSectionFormat.PaletteEntry("minecraft:stone", new CompoundTag()));
-	private static final int ANDESITE = 1;
-	private static final int STONE = 2;
+	private static final int TAG_BYTE = 1;
+	private static final int TAG_INT = 3;
+	private static final int TAG_STRING = 8;
+	private static final int TAG_LIST = 9;
+	private static final int TAG_COMPOUND = 10;
+	private static final byte[] KEY = "blocks".getBytes(StandardCharsets.UTF_8);
 
 	@Test
-	void twoCapturesOfAChunkThatDidNotMoveAnswerNoSlots() {
-		var capture = encode(envelope(blocks(section(5, STONE))));
+	void theSameSectionListIsTheSameMember() {
+		byte[] root = root(value(TAG_LIST, listOfInts(1, 2, 3)));
 
-		assertEquals(List.of(), CanonicalChunkDelta.between(LEVEL, CHUNK, capture, capture, DIMENSION, LIMITS));
+		assertTrue(CanonicalBlocksMember.identical(root, root));
 	}
 
 	@Test
-	void aCaptureWhoseOnlyOtherFieldMovedStillAnswersNoSlots() {
-		// The sub-tick counter is level-global and advances on a chunk that did not move, so the two captures are not
-		// the same bytes even when every cell of theirs is: what is compared is the section member, not the root.
-		var before = envelope(blocks(section(5, STONE)));
-		var after = envelope(blocks(section(5, STONE)));
-		after.getCompound("extra").orElseThrow().putLong("sub_tick_count", 8L);
+	void aMemberThatIsNotAListIsDeclined() {
+		byte[] compound = compound(0);
+		byte[] root = root(value(TAG_COMPOUND, compound));
 
-		assertEquals(List.of(), CanonicalChunkDelta.between(LEVEL, CHUNK, encode(before), encode(after), DIMENSION,
-			LIMITS));
+		assertFalse(CanonicalBlocksMember.identical(root, root));
 	}
 
 	@Test
-	void aChunkThatMovedIsDecodedAndAnsweredWithBothStates() {
-		var before = encode(envelope(blocks(section(5, STONE))));
-		var after = encode(envelope(blocks(section(5, ANDESITE))));
+	void aScalarWithNoPayloadIsDeclined() {
+		byte[] root = root(new byte[]{TAG_INT});
 
-		var slots = CanonicalChunkDelta.between(LEVEL, CHUNK, before, after, DIMENSION, LIMITS);
-
-		assertEquals(1, slots.size());
-		assertEquals("minecraft:stone", slots.getFirst().before().id());
-		assertEquals("minecraft:andesite", slots.getFirst().after().id());
+		assertFalse(CanonicalBlocksMember.identical(root, root));
 	}
 
 	@Test
-	void aRootWithoutABlockMemberIsDecodedAndRefused() {
-		var root = encode(new CompoundTag());
+	void aLengthLongerThanTheRootIsDeclined() {
+		byte[] string = new byte[]{TAG_STRING, 0, 0, 0, 40, 'a'};
+		byte[] root = root(string);
 
-		assertFalse(CanonicalBlocksMember.identical(root, root), "a root the walk cannot read is not compared here");
-		assertThrows(IllegalArgumentException.class,
-			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, root, root, DIMENSION, LIMITS));
+		assertFalse(CanonicalBlocksMember.identical(root, root));
 	}
 
 	@Test
-	void aBlockMemberThatIsNotAListIsDecodedAndRefused() {
-		var root = envelope(blocks(section(5, STONE)));
-		root.putString("blocks", "minecraft:stone");
-		var capture = encode(root);
+	void aNegativeLengthIsDeclined() {
+		byte[] string = new byte[]{TAG_STRING, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
+		byte[] root = root(string);
 
-		assertFalse(CanonicalBlocksMember.identical(capture, capture), "a member that is not a list is not compared here");
-		assertThrows(IllegalArgumentException.class,
-			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, capture, capture, DIMENSION, LIMITS));
+		assertFalse(CanonicalBlocksMember.identical(root, root));
 	}
 
 	@Test
-	void aRootThatStopsInsideAValueIsDecodedAndRefused() {
-		var capture = encode(envelope(blocks(section(5, STONE))));
-		var truncated = Arrays.copyOf(capture, capture.length / 2);
+	void aCountLargerThanTheBytesThatAreLeftIsDeclined() {
+		byte[] list = new byte[]{TAG_LIST, 0, 0, 0, 100, TAG_INT, 0, 0, 0, 1};
+		byte[] root = root(list);
 
-		assertFalse(CanonicalBlocksMember.identical(truncated, truncated));
-		assertThrows(IllegalArgumentException.class,
-			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, truncated, truncated, DIMENSION, LIMITS));
+		assertFalse(CanonicalBlocksMember.identical(root, root));
 	}
 
 	@Test
-	void aRootThatIsNotACompoundIsDecodedAndRefused() {
-		// A list tag where a root has to start with a compound, followed by nothing it could hold.
-		var notARoot = new byte[] {(byte) 9, 0, 0, 0, 0};
-
-		assertFalse(CanonicalBlocksMember.identical(notARoot, notARoot));
-		assertThrows(IllegalArgumentException.class,
-			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, notARoot, notARoot, DIMENSION, LIMITS));
-	}
-
-	private static ListTag blocks(CompoundTag... sections) {
-		var list = new ListTag();
-		for (var section : sections) {
-			list.add(section);
+	void aNestingDeeperThanTheWalkAllowsIsDeclined() {
+		byte[] nested = value(TAG_LIST, listOfInts());
+		for (int depth = 0; depth < 140; depth++) {
+			nested = value(TAG_LIST, concat(intBytes(1), nested));
 		}
-		return list;
+
+		assertFalse(CanonicalBlocksMember.identical(root(nested), root(nested)));
 	}
 
-	/**
-	 * One section row whose first three cells hold the palette's three entries in order, so the row passes the format's
-	 * "every entry is held by a cell" rule whatever the first cell holds.
-	 */
-	private static CompoundTag section(int sectionIndex, int firstCell) {
-		int[] cells = new int[BlockSectionFormat.CELLS];
-		cells[0] = firstCell;
-		cells[1] = ANDESITE;
-		cells[2] = STONE;
-		return BlockSectionFormat.encode(LEVEL.getMinY() + sectionIndex * 16, PALETTE, cells);
+	@Test
+	void aKeyLongerThanTheRootIsDeclined() {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		out.write(TAG_COMPOUND);
+		out.writeBytes(intBytes(1));
+		out.writeBytes(intBytes(1000));
+		out.writeBytes(KEY);
+
+		assertFalse(CanonicalBlocksMember.identical(out.toByteArray(), out.toByteArray()));
 	}
 
-	/** The format-1 root the adapter accepts, carrying one block section list and nothing else that moves. */
-	private static CompoundTag envelope(ListTag blocks) {
-		var root = new CompoundTag();
-		root.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
-		root.putString("dimension", DIMENSION.toString());
-		root.putInt("chunk_x", CHUNK.x());
-		root.putInt("chunk_z", CHUNK.z());
-		root.put("blocks", blocks);
-		root.put("block_entities", new ListTag());
-		root.put("entities", new ListTag());
-		root.put("block_ticks", new ListTag());
-		root.put("fluid_ticks", new ListTag());
-		root.put("redstone", new CompoundTag());
-		root.put("mod_data", new CompoundTag());
-		var random = new CompoundTag();
-		random.putString("kind", RngCapture.State.LEGACY);
-		random.putLong("seed", 42L);
-		random.putByte("have_next_next_gaussian", (byte) 0);
-		random.putDouble("next_next_gaussian", 0.0);
-		random.putInt("position_state", 0);
-		root.put("random", random);
-		var extra = new CompoundTag();
-		extra.putString("chunk_status", "minecraft:full");
-		extra.putLong("inhabited_time", 0L);
-		extra.putByte("light_correct", (byte) 1);
-		extra.putLong("sub_tick_count", 7L);
-		extra.put("block_events", new ListTag());
-		extra.put("biomes", new ListTag());
-		extra.put("heightmaps", new ListTag());
-		extra.put("light", new ListTag());
-		root.put("extra", extra);
-		return root;
+	private static byte[] root(byte[] memberValue) {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		out.write(TAG_COMPOUND);
+		out.writeBytes(intBytes(1));
+		out.writeBytes(intBytes(KEY.length));
+		out.writeBytes(KEY);
+		out.writeBytes(memberValue);
+		return out.toByteArray();
 	}
 
-	private static byte[] encode(CompoundTag root) {
-		var writer = new CanonicalWriter().rootCompound();
-		CanonicalNbt.putAll(root, writer);
-		return writer.end().toByteArray();
+	private static byte[] value(int tag, byte[] payload) {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		out.write(tag);
+		out.writeBytes(payload);
+		return out.toByteArray();
+	}
+
+	private static byte[] compound(int members) {
+		return intBytes(members);
+	}
+
+	private static byte[] listOfInts(int... values) {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		out.writeBytes(intBytes(values.length));
+		for (int value : values) {
+			out.write(TAG_INT);
+			out.writeBytes(intBytes(value));
+		}
+		return out.toByteArray();
+	}
+
+	private static byte[] intBytes(int value) {
+		return new byte[]{(byte) (value >>> 24), (byte) (value >>> 16), (byte) (value >>> 8), (byte) value};
+	}
+
+	private static byte[] concat(byte[] left, byte[] right) {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		out.writeBytes(left);
+		out.writeBytes(right);
+		return out.toByteArray();
+	}
+
+	@Test
+	void aRootTooShortToHoldACompoundHeaderIsDeclined() {
+		assertFalse(CanonicalBlocksMember.identical(new byte[]{TAG_COMPOUND, 0, 0, 0}, new byte[]{TAG_COMPOUND, 0, 0, 0}));
+	}
+
+	@Test
+	void aNegativeMemberCountIsDeclined() {
+		byte[] root = concat(new byte[]{TAG_COMPOUND}, intBytes(-1));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	@Test
+	void aMemberKeyWithANegativeLengthIsDeclined() {
+		byte[] root = concat(concat(new byte[]{TAG_COMPOUND}, intBytes(1)), intBytes(-1));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	@Test
+	void aRootWithNoBlocksMemberIsDeclined() {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		out.write(TAG_COMPOUND);
+		out.writeBytes(intBytes(1));
+		out.writeBytes(intBytes(7));
+		out.writeBytes("blocked".getBytes(StandardCharsets.UTF_8));
+		out.writeBytes(value(TAG_LIST, listOfInts(1)));
+
+		assertFalse(CanonicalBlocksMember.identical(out.toByteArray(), out.toByteArray()));
+	}
+
+	@Test
+	void theBlocksMemberIsFoundAfterAnotherMember() {
+		byte[] root = withFirstMemberThenBlocks();
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	@Test
+	void anEmptyByteArrayAtTheEndOfTheRootIsRead() {
+		byte[] root = root(new byte[]{7, 0, 0, 0, 0});
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	private static byte[] withFirstMemberThenBlocks() {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		out.write(TAG_COMPOUND);
+		out.writeBytes(intBytes(2));
+		out.writeBytes(intBytes(7));
+		out.writeBytes("chunk_x".getBytes(StandardCharsets.UTF_8));
+		out.write(TAG_INT);
+		out.writeBytes(intBytes(4));
+		out.writeBytes(intBytes(KEY.length));
+		out.writeBytes(KEY);
+		out.writeBytes(value(TAG_LIST, listOfInts(1, 2)));
+		return out.toByteArray();
 	}
 }
