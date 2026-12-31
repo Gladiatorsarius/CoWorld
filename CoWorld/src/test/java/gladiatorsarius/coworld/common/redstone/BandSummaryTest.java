@@ -737,4 +737,59 @@ class BandSummaryTest {
         assertEquals(BandSummary.MAX_PROPOSED_CELLS, summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y, -2,
                 List.of("minecraft:air"), List.of(), List.of(), proposed, List.of()).proposed().size());
     }
+
+    /** A fact asks its predicate at a position of its own, and that position is a cell of the band too. */
+    @Test
+    void refusesAFactWhoseQueryPositionIsBehindTheBoundary() {
+        var facts = List.of(new BandSummary.Fact(BandSummary.Query.SIGNAL, BandSummary.Face.EAST,
+                -18, -48, -24, -20, -48, -24, BandSummary.AnswerKind.FLAG, 0));
+
+        assertThrows(IllegalArgumentException.class, () -> summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y,
+                MAX_Y, -2, List.of("minecraft:air"), facts, List.of(), List.of(), List.of()));
+    }
+
+    @Test
+    void refusesAShapeBehindTheBoundaryColumns() {
+        var shapes = List.of(new BandSummary.Shape(-20, -48, -24, "minecraft:chest", "single"));
+
+        assertThrows(IllegalArgumentException.class, () -> summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y,
+                MAX_Y, -2, List.of("minecraft:air"), List.of(), shapes, List.of(), List.of()));
+    }
+
+    @Test
+    void refusesAProposedCellBehindTheBoundaryColumns() {
+        var proposed = List.of(new BandSummary.Proposed(-20, -48, -24, "minecraft:air", null, List.of()));
+
+        assertThrows(IllegalArgumentException.class, () -> summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y,
+                MAX_Y, -2, List.of("minecraft:air"), List.of(), List.of(), proposed, List.of()));
+    }
+
+    /**
+     * A cell's height is written as a varint of its offset from the band's bottom, so a band tall enough to put a
+     * cell more than 127 blocks up is what makes that number take a second byte.
+     */
+    @Test
+    void roundTripsACellMoreThanOneVarintByteUp() {
+        var tallMinY = MIN_Y;
+        var tallMaxY = MIN_Y + 256;
+        var shapes = List.of(new BandSummary.Shape(-18, tallMinY + 200, -24, "minecraft:chest", "single"));
+        var summary = new BandSummary("test:world", -2, -2, -1, -2, -2, -2, 3, 7, "26.3", "4f9c", 1,
+                tallMinY, tallMaxY, true, List.of("minecraft:air"), new int[BandSummary.cells(tallMinY, tallMaxY)],
+                List.of(), shapes, List.of());
+
+        assertEquals(shapes, BandSummary.fromBytes(summary.toBytes()).shapes());
+    }
+
+    /** Every palette entry in every other cell is what makes a packing error anywhere in the band visible. */
+    @Test
+    void roundTripsABandWhoseCellsUseEveryPaletteEntry() {
+        var palette = List.of("minecraft:air", "minecraft:stone", "minecraft:dirt");
+        var indices = new int[BandSummary.cells(MIN_Y, MAX_Y)];
+        for (int i = 0; i < indices.length; i++) {
+            indices[i] = i % palette.size();
+        }
+        var band = band(palette, indices);
+
+        assertArrayEquals(indices, BandSummary.fromBytes(band.toBytes()).indices());
+    }
 }
