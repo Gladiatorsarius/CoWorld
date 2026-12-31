@@ -29,9 +29,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * on the scanner's thread - which is why the answer is {@link ChildChunkHashes.Presence#UNKNOWN} until it comes back.
  *
  * <p>A chunk that does exist is held with a loading-only ticket: it is loaded and stays resident, and it is not
- * simulated, so nothing about it changes while it waits to be hashed. The digest is the same canonical capture the
- * real server makes, over the partition this child adopted when it installed that chunk, so a chunk whose content the
- * child kept produces the digest the server expects.
+ * simulated, so nothing about it changes while it waits to be hashed. That is the fallback answer, for a chunk this
+ * child holds no exchanged state for. The answer a rejoin normally gets is the digest of the state the child exchanged
+ * with the real server - the snapshot it installed or the state it handed back - because a chunk that has ticked since
+ * its install no longer captures the bytes the snapshot named, and a live capture would answer a chunk the client
+ * perfectly holds with a digest the server does not recognise. The fallback capture is the same canonical capture the
+ * real server makes, over the partition this child adopted when it installed that chunk.
  *
  * <p>The capture refuses anything that is not a loaded chunk at a completed tick tail; a refusal is an empty answer,
  * and the hold then runs into its timeout in {@link ChildChunkHashes} rather than being retried forever.
@@ -70,6 +73,11 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 	private final Levels levels;
 	private final Entities entities;
 	private final SubServerChunkRandoms randoms;
+	/**
+	 * The digests of the canonical states this child exchanged with the real server for its chunks, which is what a
+	 * rejoin question is answered with. See {@link SubServerChunkDigests} for why the live chunk cannot answer it.
+	 */
+	private final SubServerChunkDigests installed;
 	private final CanonicalReader.Limits limits;
 	private final Scan scan;
 	/**
@@ -100,8 +108,8 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 	}
 
 	public ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
-			CanonicalReader.Limits limits) {
-		this(levels, entities, randoms, limits, (dimension, position, visitor) -> {
+			SubServerChunkDigests installed, CanonicalReader.Limits limits) {
+		this(levels, entities, randoms, installed, limits, (dimension, position, visitor) -> {
 			ServerLevel level = levels.level(dimension);
 			if (level == null) return null;
 			return level.getChunkSource().chunkScanner().scanChunk(position, visitor);
@@ -109,18 +117,32 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 	}
 
 	ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
-			CanonicalReader.Limits limits, Scan scan) {
-		this(levels, entities, randoms, limits, scan, System::nanoTime);
+			SubServerChunkDigests installed, CanonicalReader.Limits limits, Scan scan) {
+		this(levels, entities, randoms, installed, limits, scan, System::nanoTime);
 	}
 
 	ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
-			CanonicalReader.Limits limits, Scan scan, java.util.function.LongSupplier clock) {
+			SubServerChunkDigests installed, CanonicalReader.Limits limits, Scan scan,
+			java.util.function.LongSupplier clock) {
 		this.levels = Objects.requireNonNull(levels, "levels");
 		this.entities = Objects.requireNonNull(entities, "entities");
 		this.randoms = Objects.requireNonNull(randoms, "randoms");
+		this.installed = Objects.requireNonNull(installed, "installed");
 		this.limits = Objects.requireNonNull(limits, "limits");
 		this.scan = Objects.requireNonNull(scan, "scan");
 		this.clock = Objects.requireNonNull(clock, "clock");
+	}
+
+	/**
+	 * The digest of the state this child last exchanged with the real server for the chunk, which is the answer a
+	 * rejoin asks for. It costs nothing: no region read, no load, no capture.
+	 */
+	@Override
+	public Optional<byte[]> installed(Identifier dimension, ChunkPos position) {
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(position, "position");
+		byte[] digest = installed.digest(dimension, position);
+		return digest == null ? Optional.empty() : Optional.of(digest);
 	}
 
 	/** How many chunk questions are waiting on a scan: a key that never leaves is a chunk never asked about again. */

@@ -95,6 +95,19 @@ public final class ChildChunkHashes {
 		 */
 		Optional<byte[]> digest(Identifier dimension, ChunkPos position);
 
+		/**
+		 * The digest of the canonical state this child last exchanged with the real server for this chunk, when it kept
+		 * one: the snapshot it installed, or the state it handed back.
+		 *
+		 * <p>This is the digest a rejoin question is answered with, and it is not the same question as
+		 * {@link #digest}: a chunk that has kept ticking since its install no longer captures the bytes the snapshot
+		 * named, so hashing it live answers a chunk the client perfectly holds with a digest the server does not
+		 * recognise. Empty means no such state was kept, and the chunk is answered from its live content.
+		 */
+		default Optional<byte[]> installed(Identifier dimension, ChunkPos position) {
+			return Optional.empty();
+		}
+
 		/** The hold on this chunk ends: it was captured, it failed, it timed out, or the session ended. */
 		void release(Identifier dimension, ChunkPos position);
 	}
@@ -138,9 +151,10 @@ public final class ChildChunkHashes {
 	 * 	past {@link #MAX_HELD}, is left out of the answer rather than held
 	 */
 	/**
-	 * What the last {@link #accept} found of the chunks it was asked about: how many the child's own world holds, how
-	 * many it does not, and how many it could not answer yet. The count the method returns is the first of the three
-	 * plus nothing, so a line that only carried it could not tell "the world is empty" from "the scan is still running".
+	 * What the last {@link #accept} found of the chunks it was asked about: how many it can answer for - from the
+	 * digest of a state it exchanged, or from a chunk its own world holds - how many it does not hold, and how many it
+	 * could not answer yet. A line that carried only the method's return could not tell "the world is empty" from
+	 * "the scan is still running".
 	 */
 	public record Counts(int present, int absent, int unknown) {
 	}
@@ -157,12 +171,23 @@ public final class ChildChunkHashes {
 		Answer answer = answers.computeIfAbsent(request.dimension(), ignored -> new Answer());
 		Map<ChunkPos, Held> holding = held.computeIfAbsent(request.dimension(), ignored -> new HashMap<>());
 		int accepted = 0;
+		int present = 0;
 		int absent = 0;
 		int unknown = 0;
 		for (HashRelay.Ask ask : request.chunks()) {
 			ChunkPos position = new ChunkPos(ask.x(), ask.z());
 			if (answer.waiting.contains(position) || answer.unprobed.containsKey(position)
 				|| holding.containsKey(position)) continue;
+			// A chunk whose exchanged state this child kept the digest of is answered from that digest: no probe, no
+			// load, no capture. It is the answer the question is really asking for - the copy the real server sent -
+			// and it is the only one a chunk that ticked since its install can give.
+			Optional<byte[]> exchanged = source.installed(request.dimension(), position);
+			if (exchanged.isPresent()) {
+				answer.chunks.add(new HashRelay.Held(ask.x(), ask.z(), exchanged.get()));
+				accepted++;
+				present++;
+				continue;
+			}
 			if (holding.size() + answer.unprobed.size() >= MAX_HELD) {
 				CoWorldLog.debug("[rejoin] child hash refused chunk={},{} reason=held", ask.x(), ask.z());
 				continue;
@@ -172,6 +197,7 @@ public final class ChildChunkHashes {
 					holding.put(position, new Held(tick));
 					answer.waiting.add(position);
 					accepted++;
+					present++;
 				}
 				case UNKNOWN -> {
 					answer.unprobed.put(position, tick);
@@ -181,7 +207,7 @@ public final class ChildChunkHashes {
 				case ABSENT -> absent++;
 			}
 		}
-		lastCounts = new Counts(accepted, absent, unknown);
+		lastCounts = new Counts(present, absent, unknown);
 		return accepted;
 	}
 

@@ -182,11 +182,17 @@ public final class SubServerAgent {
 
 	/** The random partitions those baselines carry, one per installed chunk. */
 	private final SubServerChunkRandoms randoms = new SubServerChunkRandoms();
+	/**
+	 * The digest of the canonical state this child last exchanged with the real server for each chunk it holds: the
+	 * snapshot it installed, or the state it handed back. A rejoin is answered from here, because a chunk that has
+	 * ticked since its install no longer captures the bytes the snapshot named.
+	 */
+	private final SubServerChunkDigests installedDigests = new SubServerChunkDigests();
 	/** Entity groups the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerGroupInstall groups = new SubServerGroupInstall(GROUP_INTAKE_CAPACITY);
 	/** This child's own world, answering whether a chunk exists and what the digest of its content is. */
 	private final ChildChunkSource chunkSource = new ChildChunkSource(this::levelFor, this::entitiesOf, randoms,
-		CanonicalReader.SNAPSHOT_LIMITS);
+		installedDigests, CanonicalReader.SNAPSHOT_LIMITS);
 	/** The optional shadow verification's questions, answered at the tail that owns the boundary they name. */
 	private final ShadowHashAnswers shadowAnswers = new ShadowHashAnswers(this::shadowBoundary, this::shadowDigest);
 	/** What the client asked about its cached chunks, bounded and answered at a tail. */
@@ -195,6 +201,8 @@ public final class SubServerAgent {
 	private final Queue<HashRelay.Request> hashQuestions = new ConcurrentLinkedQueue<>();
 	/** Whether this session has read the partitions the world was left with, so it reads them once. */
 	private boolean chunkRandomsLoaded;
+	/** Whether this session has read the digests the world was left with, so it reads them once. */
+	private boolean chunkDigestsLoaded;
 	/** The intake waiting count this child last told its client, so one frame goes out per change. */
 	private int reportedIntakeWaiting = -1;
 	/** The tail the intake room was last reported at, so a lost first report is repeated instead of never sent. */
@@ -975,15 +983,18 @@ public final class SubServerAgent {
 			current.saveEverything(true, true, true);
 			CoWorldLog.debug("[subserver] world saved while running tick={}", tick);
 			saveChunkRandoms(current);
+			saveChunkDigests(current);
 		} catch (RuntimeException refused) {
 			CoWorldLog.warn("[subserver] world save refused reason={}", refused.getMessage());
 		}
 	}
 
 	private void answerHashQuestions(MinecraftServer current) {
-		// The partitions this world was left with are read before the first question is answered: a chunk this session
-		// did not install has no partition otherwise, and a question about it can only be answered with nothing.
+		// The partitions and the exchanged digests this world was left with are read before the first question is
+		// answered: a chunk this session did not install has neither, and a question about it can only be answered with
+		// a live capture - which is the answer a chunk that ticked since its install cannot give.
 		loadChunkRandomsOnce(current);
+		loadChunkDigestsOnce(current);
 		long tick = current.getTickCount();
 		HashRelay.Request question;
 		while ((question = hashQuestions.poll()) != null) {
@@ -1169,6 +1180,9 @@ public final class SubServerAgent {
 	private void abandon(SnapshotPackets.Snapshot snapshot) {
 		CoWorldLog.warn("[subserver] chunk abandoned after an unverified install chunk={}",
 			snapshot.x() + "," + snapshot.z());
+		// The chunk is in neither state, so it has no digest this child can answer with either.
+		installedDigests.forget(snapshot.dimension(),
+			new net.minecraft.world.level.ChunkPos(snapshot.x(), snapshot.z()));
 		releaseChunk(snapshot.dimension().toString(), snapshot.x(), snapshot.z());
 		if (!ownership.owns(snapshot.dimension(), new net.minecraft.world.level.ChunkPos(snapshot.x(),
 				snapshot.z()))) {
@@ -1266,6 +1280,12 @@ public final class SubServerAgent {
 	private void trackInstalled(SubServerSnapshotInstall.Intake.Installed installed) {
 		var snapshot = installed.snapshot();
 		var anchor = installed.anchor();
+		// The bytes this install wrote are the bytes the real server produced for the chunk, so their digest is the
+		// one a rejoin has to answer with: the chunk keeps ticking from here, and a capture taken later would no
+		// longer be the state the snapshot named.
+		installedDigests.record(snapshot.dimension(),
+			new net.minecraft.world.level.ChunkPos(snapshot.x(), snapshot.z()),
+			CanonicalChunkHasher.hash(snapshot.canonical()));
 		trackAt(levelFor(snapshot.dimension()), snapshot.dimension(), anchor.position(), anchor.completedTick(),
 			anchor.version(), anchor.generation(), anchor.selected());
 	}
@@ -1538,6 +1558,9 @@ public final class SubServerAgent {
 		try {
 			byte[] canonical = ChunkSnapshotCapture.captureAtTickTail(level, loaded, completedTick,
 				entitiesOf(level, chunk), randoms.partitions(dimension));
+			// This state is what the real server installs as its own, so its digest is what this child holds from here
+			// on: the chunk ticks until the session ends, and a later capture would not be the state that crossed.
+			installedDigests.record(dimension, chunk, CanonicalChunkHasher.hash(canonical));
 			return new SubServerHandBackStates.State(canonical, boundary.get().version());
 		} catch (PublishedLightGate.Busy busy) {
 			return null;
@@ -1774,6 +1797,7 @@ public final class SubServerAgent {
 					server.saveEverything(true, true, true);
 					CoWorldLog.info("[subserver] world saved for the next session");
 					saveChunkRandoms(server);
+					saveChunkDigests(server);
 				} catch (RuntimeException refused) {
 					CoWorldLog.warn("[subserver] world save refused reason={}", refused.getMessage());
 				} finally {
@@ -1826,6 +1850,47 @@ public final class SubServerAgent {
 			CoWorldLog.debug("[rejoin] child random partitions read stored={} adopted={}", entries.size(), adopted);
 		} catch (java.io.IOException | RuntimeException unreadable) {
 			CoWorldLog.warn("[subserver] chunk random partitions unreadable reason={}", unreadable.getMessage());
+		}
+	}
+
+	/**
+	 * Writes the digests of the canonical states this child exchanged for its chunks, beside the world it just saved.
+	 *
+	 * <p>They are the only answer a rejoin can accept: the bytes exist in the session that exchanged them, and a chunk
+	 * that has ticked since captures something else. A session that does not write them leaves the next one answering
+	 * every chunk it holds with a digest the real server does not recognise, which is every chunk replaced (run
+	 * 52943036443).
+	 */
+	private void saveChunkDigests(MinecraftServer server) {
+		try {
+			int written = SubServerChunkDigestsFile.write(server.getWorldPath(
+				net.minecraft.world.level.storage.LevelResource.ROOT), installedDigests);
+			CoWorldLog.info("[subserver] chunk digests saved count={}", written);
+		} catch (java.io.IOException | RuntimeException refused) {
+			CoWorldLog.warn("[subserver] chunk digests unwritable reason={}", refused.getMessage());
+		}
+	}
+
+	/**
+	 * Reads the digests this world was left with, once per session, before the first question about a cached chunk is
+	 * answered. A chunk this session installs or hands back records its own; every other chunk is answered from here,
+	 * which is what lets a child that only reloaded the world answer for the state the real server still holds.
+	 */
+	private void loadChunkDigestsOnce(MinecraftServer server) {
+		if (chunkDigestsLoaded) return;
+		chunkDigestsLoaded = true;
+		try {
+			var entries = SubServerChunkDigestsFile.read(server.getWorldPath(
+				net.minecraft.world.level.storage.LevelResource.ROOT));
+			int kept = 0;
+			for (var entry : entries) {
+				if (installedDigests.digest(entry.dimension(), entry.position()) != null) continue;
+				installedDigests.record(entry.dimension(), entry.position(), entry.digest());
+				kept++;
+			}
+			CoWorldLog.debug("[rejoin] child chunk digests read stored={} kept={}", entries.size(), kept);
+		} catch (java.io.IOException | RuntimeException unreadable) {
+			CoWorldLog.warn("[subserver] chunk digests unreadable reason={}", unreadable.getMessage());
 		}
 	}
 

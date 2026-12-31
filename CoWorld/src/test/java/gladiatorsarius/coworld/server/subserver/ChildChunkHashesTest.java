@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -265,6 +266,49 @@ class ChildChunkHashesTest {
 
 		assertEquals(List.of(position), forgotten);
 		assertEquals(1, answered.size());
+	}
+
+	/**
+	 * A chunk this child installed is answered from the digest of what it installed, not from what the chunk looks
+	 * like now.
+	 *
+	 * <p>The chunk keeps ticking after its install, so a capture taken later is not the state the snapshot named - a
+	 * moved mob or a scheduled tick that ran is enough - and every declared chunk came back {@code REPLACEMENT} in run
+	 * 52943036443. The world here holds nothing at all, which is the point: the answer does not come from it.
+	 */
+	@Test
+	void aChunkWhoseInstalledStateIsKeptIsAnsweredWithoutReadingIt() {
+		var position = new ChunkPos(21, 22);
+		byte[] installed = digest(9);
+		var answered = new ChildChunkHashes(new ChildChunkHashes.Source() {
+			@Override
+			public ChildChunkHashes.Presence exists(Identifier dimension, ChunkPos at) {
+				return ChildChunkHashes.Presence.ABSENT;
+			}
+
+			@Override
+			public Optional<byte[]> digest(Identifier dimension, ChunkPos at) {
+				return Optional.empty();
+			}
+
+			@Override
+			public void release(Identifier dimension, ChunkPos at) {
+				throw new AssertionError("a chunk answered from its installed digest was loaded and released");
+			}
+
+			@Override
+			public Optional<byte[]> installed(Identifier dimension, ChunkPos at) {
+				return Optional.of(installed);
+			}
+		});
+		var replies = new ArrayList<HashRelay.Reply>();
+
+		assertEquals(1, answered.accept(request(position), 0), "the chunk was not taken for answering");
+		assertEquals(0, answered.held(), "a chunk answered from its installed digest was held open");
+		assertEquals(0, answered.tick(1, replies::add));
+		assertEquals(1, replies.size(), "the answer never went out");
+		assertEquals(1, replies.getFirst().chunks().size());
+		assertArrayEquals(installed, replies.getFirst().chunks().getFirst().digest());
 	}
 
 	private static HashRelay.Request request(ChunkPos... positions) {

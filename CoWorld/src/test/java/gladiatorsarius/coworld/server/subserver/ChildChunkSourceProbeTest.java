@@ -29,7 +29,7 @@ class ChildChunkSourceProbeTest {
 	void aQuestionIsHeldUntilItsScanFinishes() {
 		var scan = new CompletableFuture<Void>();
 		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
-			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> scan);
+			new SubServerChunkRandoms(), new SubServerChunkDigests(), LIMITS, (dimension, position, visitor) -> scan);
 
 		assertEquals(ChildChunkHashes.Presence.UNKNOWN, source.exists(OVERWORLD, POSITION));
 		assertEquals(1, source.asking(), "the question was released before its scan finished");
@@ -45,7 +45,7 @@ class ChildChunkSourceProbeTest {
 		// question would be asked again on the next tick, and on every tick after it.
 		var scans = new java.util.concurrent.atomic.AtomicInteger();
 		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
-			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> {
+			new SubServerChunkRandoms(), new SubServerChunkDigests(), LIMITS, (dimension, position, visitor) -> {
 				scans.incrementAndGet();
 				return CompletableFuture.completedFuture(null);
 			});
@@ -64,7 +64,7 @@ class ChildChunkSourceProbeTest {
 		// answer for: the question is answered absent at once - the real server sends the chunk - instead of the chunk
 		// being held until its window runs out and the reply carrying nothing at all.
 		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
-			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> {
+			new SubServerChunkRandoms(), new SubServerChunkDigests(), LIMITS, (dimension, position, visitor) -> {
 				visitor.visitRootEntry(net.minecraft.nbt.CompoundTag.TYPE);
 				return CompletableFuture.completedFuture(null);
 			});
@@ -77,7 +77,7 @@ class ChildChunkSourceProbeTest {
 	@Test
 	void aChunkWithNoLevelIsAbsentAndNotHeld() {
 		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
-			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> null);
+			new SubServerChunkRandoms(), new SubServerChunkDigests(), LIMITS, (dimension, position, visitor) -> null);
 
 		assertEquals(ChildChunkHashes.Presence.ABSENT, source.exists(OVERWORLD, POSITION));
 		assertEquals(0, source.asking(), "a question about a missing level was held");
@@ -93,7 +93,8 @@ class ChildChunkSourceProbeTest {
 		var scan = new java.util.concurrent.CompletableFuture<Void>();
 		long[] now = {0L};
 		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
-			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> scan, () -> now[0]);
+			new SubServerChunkRandoms(), new SubServerChunkDigests(), LIMITS, (dimension, position, visitor) -> scan,
+			() -> now[0]);
 
 		assertEquals(ChildChunkHashes.Presence.UNKNOWN, source.exists(OVERWORLD, POSITION));
 		now[0] += ChildChunkSource.PROBE_TIMEOUT_NANOS;

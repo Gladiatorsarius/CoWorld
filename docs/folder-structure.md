@@ -203,6 +203,7 @@ server/
 │   ├── OwnedChunkTickets.java          # owned chunk set per dimension as forced tickets, no player needed
 │   ├── SubServerChunkVersions.java     # produced boundary and install anchor of every chunk this child owns
 │   ├── SubServerChunkRandoms.java      # the random partitions this child owns, one per installed baseline
+│   ├── SubServerChunkDigests.java      # the digest of the state this child exchanged for each chunk, which a rejoin is answered with
 │   ├── SubServerCycleDriver.java       # one restricted source per owned chunk and one heartbeat per tick
 │   ├── SubServerCatchUp.java           # the source's relayed results applied to the unit this child is preparing
 │   ├── SubServerDestination.java       # the child's destination role: the boundary each member was installed at, and the readiness that follows
