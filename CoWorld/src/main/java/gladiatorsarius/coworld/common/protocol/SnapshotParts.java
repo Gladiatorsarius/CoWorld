@@ -1,9 +1,7 @@
 package gladiatorsarius.coworld.common.protocol;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -98,6 +96,15 @@ public final class SnapshotParts {
 			Objects.requireNonNull(reason, "reason");
 		}
 
+		/** This side's result for what the shared assembly did. */
+		static Result of(PartAssemblies.Result result) {
+			return switch (result.outcome()) {
+				case PART -> part();
+				case COMPLETE -> complete(result.snapshot());
+				case REFUSED -> refused(result.reason());
+			};
+		}
+
 		static Result part() {
 			return new Result(Outcome.PART, null, "");
 		}
@@ -113,53 +120,31 @@ public final class SnapshotParts {
 
 	/**
 	 * The receiving side's assemblies: at most one per session, dropped on session end or after the idle timeout.
+	 *
+	 * <p>The assemblies themselves are {@link PartAssemblies}'s; this side only names a set by its session.
 	 */
 	public static final class Assembler {
 		/**
 		 * The most sessions one receiver assembles for at once. A part names its session, so without a cap a peer could
 		 * make this hold an assembly per invented session id, each up to the snapshot bound.
 		 */
-		public static final int MAX_ASSEMBLIES = 4;
+		public static final int MAX_ASSEMBLIES = PartAssemblies.MAX_ASSEMBLIES;
 
-		/** How long an incomplete set may sit before it is dropped rather than waited on. */
-		private final long idleTimeoutNanos;
-		private final java.util.function.LongSupplier nanoTime;
-		private final Map<UUID, Assembly> assemblies = new HashMap<>();
+		private final PartAssemblies.Assembler<UUID> assemblies;
 
 		public Assembler(long idleTimeoutNanos, java.util.function.LongSupplier nanoTime) {
-			if (idleTimeoutNanos < 1) throw new IllegalArgumentException("non-positive idle timeout");
-			this.idleTimeoutNanos = idleTimeoutNanos;
-			this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
+			this.assemblies = new PartAssemblies.Assembler<>(idleTimeoutNanos, nanoTime);
 		}
 
 		/** Accept one part, returning the snapshot when the set is complete. */
 		public synchronized Result accept(SnapshotPackets.SnapshotPart part) {
 			Objects.requireNonNull(part, "part");
-			long now = nanoTime.getAsLong();
-			Assembly existing = assemblies.get(part.sessionId());
-			if (existing != null && now - existing.lastPartNanos > idleTimeoutNanos) {
-				assemblies.remove(part.sessionId());
-				existing = null;
-			}
-			if (existing == null) {
-				// Every accept sweeps, so an abandoned assembly cannot occupy a slot until its own session returns.
-				assemblies.values().removeIf(assembly -> now - assembly.lastPartNanos > idleTimeoutNanos);
-				if (assemblies.size() >= MAX_ASSEMBLIES) {
-					return Result.refused("too many assemblies in flight");
-				}
-				// The declared count needs no separate check: a part refuses a count above MAX_PARTS, so the array
-				// allocated here is bounded by that same cap.
-				existing = new Assembly(part, now);
-				assemblies.put(part.sessionId(), existing);
-			}
-			Result result = existing.accept(part, now);
-			if (result.outcome() == Outcome.COMPLETE) assemblies.remove(part.sessionId());
-			return result;
+			return Result.of(assemblies.accept(part.sessionId(), part));
 		}
 
 		/** Drop this session's assembly: it disconnected, or it will receive nothing more. */
 		public synchronized boolean drop(UUID session) {
-			return assemblies.remove(Objects.requireNonNull(session, "session")) != null;
+			return assemblies.drop(Objects.requireNonNull(session, "session"));
 		}
 
 		/** Drop every assembly: the connection ended, so no part of any of them can complete. */
@@ -169,64 +154,7 @@ public final class SnapshotParts {
 
 		/** How many sessions have an assembly in flight. */
 		public synchronized int assemblyCount() {
-			return assemblies.size();
-		}
-	}
-
-	private static final class Assembly {
-		private final UUID session;
-		private final long snapshotId;
-		private final int total;
-		private final byte[][] parts;
-		private final net.minecraft.resources.Identifier dimension;
-		private final int x;
-		private final int z;
-		private final long completedTick;
-		private final long version;
-		private final long generation;
-		private int received;
-		private int bytes;
-		private long lastPartNanos;
-
-		private Assembly(SnapshotPackets.SnapshotPart first, long now) {
-			this.session = first.sessionId();
-			this.snapshotId = first.snapshotId();
-			this.total = first.total();
-			this.parts = new byte[total][];
-			this.dimension = first.dimension();
-			this.x = first.x();
-			this.z = first.z();
-			this.completedTick = first.completedTick();
-			this.version = first.version();
-			this.generation = first.generation();
-			this.lastPartNanos = now;
-		}
-
-		private Result accept(SnapshotPackets.SnapshotPart part, long now) {
-			if (part.snapshotId() != snapshotId) return Result.refused("another snapshot's part");
-			if (part.total() != total) return Result.refused("part count disagrees with the assembly");
-			if (!part.dimension().equals(dimension) || part.x() != x || part.z() != z
-				|| part.completedTick() != completedTick || part.version() != version
-				|| part.generation() != generation) {
-				return Result.refused("part boundary disagrees with the assembly");
-			}
-			if (parts[part.index()] != null) return Result.refused("duplicate part index");
-			int length = part.partLength();
-			if (bytes + length > SnapshotPackets.SNAPSHOT_LIMIT) return Result.refused("snapshot exceeds its bound");
-			parts[part.index()] = part.partBytes();
-			bytes += length;
-			received++;
-			lastPartNanos = now;
-			if (received < total) return Result.part();
-			byte[] canonical = new byte[bytes];
-			int at = 0;
-			for (byte[] stored : parts) {
-				System.arraycopy(stored, 0, canonical, at, stored.length);
-				at += stored.length;
-			}
-			// A complete set is returned and the assembly is gone: a repeated part starts a fresh set, never a reuse.
-			return Result.complete(new SnapshotPackets.Snapshot(session, dimension, x, z, completedTick, version,
-				generation, canonical));
+			return assemblies.assemblyCount();
 		}
 	}
 }

@@ -6,9 +6,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.Identifier;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.LongSupplier;
@@ -198,7 +196,8 @@ public final class SnapshotRelay {
 	 * and the parts add up to no more than the snapshot bound.
 	 */
 	public record Part(UUID sessionId, long snapshotId, int index, int total, Identifier dimension, int x, int z,
-					   long completedTick, long version, long generation, byte[] bytes) {
+					   long completedTick, long version, long generation, byte[] bytes)
+		implements PartAssemblies.Part {
 		public Part {
 			if (sessionId == null || dimension == null) throw new IllegalArgumentException("missing snapshot identity");
 			if (total < 1 || total > MAX_PARTS) throw new IllegalArgumentException("invalid part count");
@@ -221,6 +220,18 @@ public final class SnapshotRelay {
 		public int length() {
 			return bytes.length;
 		}
+
+		/** The same length, under the name the shared assembler reads it by. */
+		@Override
+		public int partLength() {
+			return length();
+		}
+
+		/** The part's own bytes, for this package's assembler: it only stores and reads them. */
+		@Override
+		public byte[] partBytes() {
+			return bytes;
+		}
 	}
 
 	/** What one part did to an assembly. */
@@ -240,6 +251,15 @@ public final class SnapshotRelay {
 			Objects.requireNonNull(reason, "reason");
 		}
 
+		/** This side's result for what the shared assembly did. */
+		static Result of(PartAssemblies.Result result) {
+			return switch (result.outcome()) {
+				case PART -> part();
+				case COMPLETE -> complete(result.snapshot());
+				case REFUSED -> refused(result.reason());
+			};
+		}
+
 		static Result part() {
 			return new Result(Outcome.PART, null, "");
 		}
@@ -257,46 +277,26 @@ public final class SnapshotRelay {
 	 * The child's assemblies: one per snapshot id, dropped when it has been idle too long or when the link ends.
 	 *
 	 * <p>A set is keyed by its snapshot id, so the parts of two snapshots that arrive at once cannot mix, and a part
-	 * that names a boundary its set does not carry is refused on its own.
+	 * that names a boundary its set does not carry is refused on its own. The assemblies themselves are
+	 * {@link PartAssemblies}'s; this side only names a set by its snapshot id.
 	 */
 	public static final class Assembler {
 		/**
 		 * The most sets one child assembles at once. A part names its own set, so without a cap a peer could make this
 		 * hold an assembly per invented id, each up to the snapshot bound.
 		 */
-		public static final int MAX_ASSEMBLIES = 4;
+		public static final int MAX_ASSEMBLIES = PartAssemblies.MAX_ASSEMBLIES;
 
-		private final long idleTimeoutNanos;
-		private final LongSupplier nanoTime;
-		private final Map<Long, Assembly> assemblies = new HashMap<>();
+		private final PartAssemblies.Assembler<Long> assemblies;
 
 		public Assembler(long idleTimeoutNanos, LongSupplier nanoTime) {
-			if (idleTimeoutNanos < 1) throw new IllegalArgumentException("non-positive idle timeout");
-			this.idleTimeoutNanos = idleTimeoutNanos;
-			this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
+			this.assemblies = new PartAssemblies.Assembler<>(idleTimeoutNanos, nanoTime);
 		}
 
 		/** Accept one part, returning the snapshot when the set is complete. */
 		public synchronized Result accept(Part part) {
 			Objects.requireNonNull(part, "part");
-			long now = nanoTime.getAsLong();
-			Assembly existing = assemblies.get(part.snapshotId());
-			if (existing != null && now - existing.lastPartNanos > idleTimeoutNanos) {
-				assemblies.remove(part.snapshotId());
-				existing = null;
-			}
-			if (existing == null) {
-				// Every accept sweeps, so an abandoned assembly cannot occupy a slot until its own set returns.
-				assemblies.values().removeIf(assembly -> now - assembly.lastPartNanos > idleTimeoutNanos);
-				if (assemblies.size() >= MAX_ASSEMBLIES) {
-					return Result.refused("too many assemblies in flight");
-				}
-				existing = new Assembly(part, now);
-				assemblies.put(part.snapshotId(), existing);
-			}
-			Result result = existing.accept(part, now);
-			if (result.outcome() == Outcome.COMPLETE) assemblies.remove(part.snapshotId());
-			return result;
+			return Result.of(assemblies.accept(part.snapshotId(), part));
 		}
 
 		/** Drop every assembly: the link ended, so no part of any of them can complete. */
@@ -306,66 +306,9 @@ public final class SnapshotRelay {
 
 		/** How many sets are in flight. */
 		public synchronized int assemblyCount() {
-			return assemblies.size();
+			return assemblies.assemblyCount();
 		}
 	}
-
-	private static final class Assembly {
-		private final UUID session;
-		private final long snapshotId;
-		private final int total;
-		private final byte[][] parts;
-		private final Identifier dimension;
-		private final int x;
-		private final int z;
-		private final long completedTick;
-		private final long version;
-		private final long generation;
-		private int received;
-		private int bytes;
-		private long lastPartNanos;
-
-		private Assembly(Part first, long now) {
-			this.session = first.sessionId();
-			this.snapshotId = first.snapshotId();
-			this.total = first.total();
-			this.parts = new byte[total][];
-			this.dimension = first.dimension();
-			this.x = first.x();
-			this.z = first.z();
-			this.completedTick = first.completedTick();
-			this.version = first.version();
-			this.generation = first.generation();
-			this.lastPartNanos = now;
-		}
-
-		private Result accept(Part part, long now) {
-			if (part.total() != total) return Result.refused("part count disagrees with the assembly");
-			if (!part.sessionId().equals(session) || !part.dimension().equals(dimension) || part.x() != x
-				|| part.z() != z || part.completedTick() != completedTick || part.version() != version
-				|| part.generation() != generation) {
-				return Result.refused("part boundary disagrees with the assembly");
-			}
-			if (parts[part.index()] != null) return Result.refused("duplicate part index");
-			int length = part.length();
-			if (bytes + length > SnapshotPackets.SNAPSHOT_LIMIT) return Result.refused("snapshot exceeds its bound");
-			parts[part.index()] = part.bytes();
-			bytes += length;
-			received++;
-			lastPartNanos = now;
-			if (received < total) return Result.part();
-			byte[] canonical = new byte[bytes];
-			int at = 0;
-			for (byte[] stored : parts) {
-				System.arraycopy(stored, 0, canonical, at, stored.length);
-				at += stored.length;
-			}
-			// A complete set is returned and the assembly is gone: a repeated part starts a fresh set, never a reuse.
-			return Result.complete(new SnapshotPackets.Snapshot(session, dimension, x, z, completedTick, version,
-				generation, canonical));
-		}
-	}
-
 	private static byte[] body(Snapshot snapshot) {
 		if (snapshot == null) throw new IllegalArgumentException("no snapshot to frame");
 		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.buffer());
@@ -447,3 +390,4 @@ public final class SnapshotRelay {
 		return new Part(session, snapshotId, index, total, dimension, x, z, completedTick, version, generation, bytes);
 	}
 }
+
