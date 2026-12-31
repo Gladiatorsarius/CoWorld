@@ -286,7 +286,9 @@ public final class ResidentChunkGeneralInstall {
 			return Outcome.FAILED;
 		}
 		if (publication == ResidentChunkLightBoundary.Publication.QUEUED) {
-			// The engine has not published the light this install queued yet. That is a wait, not a verdict.
+			// The engine has not published the light this install queued yet. That is a wait, not a verdict - unless
+			// the engine has nothing it could publish, which the first read of this chunk says in one line.
+			describeQueuedLight(level, position, lightRows);
 			return Outcome.PENDING_VERIFICATION;
 		}
 		if (publication == ResidentChunkLightBoundary.Publication.BYTES_DIFFER) {
@@ -295,6 +297,7 @@ public final class ResidentChunkGeneralInstall {
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
 			// The engine neither queued nor published a layer the snapshot carries: it was dropped rather than
 			// published, and no later tail publishes it.
+			describeQueuedLight(level, position, lightRows);
 			forgetColumn(level, position);
 			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
 				publication);
@@ -668,6 +671,30 @@ public final class ResidentChunkGeneralInstall {
 			return Outcome.REFUSED_LIGHT;
 		}
 		return Outcome.PENDING_VERIFICATION;
+	}
+
+	/** Chunks whose queued light has already been described, so one stuck chunk says its reason once, not every tail. */
+	private static final Set<Long> queuedLightDescribed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	/**
+	 * Says once per chunk why a queued light row has not published: whether the engine's storage holds a layer for each
+	 * section the snapshot carries, and whether the engine holds any light work at all. A queued row is published only
+	 * for a section the engine stores, and the update pass leaves every other row in the queue for good - which reads
+	 * exactly like a row the engine has not run yet. Run 53043409502's child deferred 1445 tails and read MISSING 42
+	 * times in one session without ever reading the publication, and the lines the install writes today cannot tell the
+	 * two apart.
+	 */
+	private static void describeQueuedLight(ServerLevel level, ChunkPos position, ListTag lightRows) {
+		if (!queuedLightDescribed.add(position.pack())) return;
+		try {
+			var engine = level.getChunkSource().getLightEngine();
+			var layers = ChunkLightRestore.stage(lightRows, engine);
+			CoWorldLog.debug("[install] light queued chunk={} {}", position.x() + "," + position.z(),
+				ResidentChunkLightBoundary.describeQueuedSections(engine, position, layers));
+		} catch (RuntimeException unreadable) {
+			CoWorldLog.debug("[install] light queued chunk={} account unavailable reason={}",
+				position.x() + "," + position.z(), unreadable);
+		}
 	}
 
 	/**

@@ -33,7 +33,8 @@ public final class ResidentChunkLightBoundary {
 		access = new Access(
 			AdapterAccessor.field(site, LightEngine.class, "storage", LayerLightSectionStorage.class),
 			AdapterAccessor.field(site, LayerLightSectionStorage.class, "visibleSectionData", DataLayerStorageMap.class),
-			AdapterAccessor.field(site, LayerLightSectionStorage.class, "queuedSections", Long2ObjectMap.class));
+			AdapterAccessor.field(site, LayerLightSectionStorage.class, "queuedSections", Long2ObjectMap.class),
+			AdapterAccessor.field(site, LayerLightSectionStorage.class, "updatingSectionData", DataLayerStorageMap.class));
 	}
 
 	/**
@@ -77,6 +78,46 @@ public final class ResidentChunkLightBoundary {
 			}
 			throw afterRollback(failure);
 		}
+	}
+
+	/**
+	 * One line naming why a queued light row has not published, for a destination whose verification keeps reading
+	 * QUEUED. A queued row is published only for a section the engine's storage holds a layer for: the update pass
+	 * publishes what it stores and leaves every other row in the queue, neither published nor removed. So a section the
+	 * engine never initialized reads QUEUED at every tail and no later tail changes it, which is indistinguishable from a
+	 * row the engine has simply not run yet. This says which of the two it is, and whether the engine holds any light
+	 * work at all: no layer for a section means the engine cannot publish that row until something tells it the section
+	 * has data; a layer for every section with no light work means the queued rows are not in the engine's queue at all.
+	 *
+	 * @return a short account, or null when the native storage cannot be read
+	 */
+	public static String describeQueuedSections(LevelLightEngine engine, ChunkPos pos,
+			List<ChunkLightRestore.Layer> layers) {
+		try {
+			var views = publication(engine);
+			var stored = new StringBuilder();
+			for (var layer : layers) {
+				if (stored.length() > 0) stored.append(',');
+				stored.append(layer.light() == LightLayer.BLOCK ? "block:" : "sky:")
+					.append(layer.sectionY()).append('=').append(stores(view(views, layer.light()),
+						SectionPos.of(pos, layer.sectionY())));
+			}
+			return "stored=" + stored + " work=" + engine.hasLightWork();
+		} catch (RuntimeException unreadable) {
+			return null;
+		}
+	}
+
+	private static View view(List<View> views, LightLayer light) {
+		for (var view : views) {
+			if (view.light() == light) return view;
+		}
+		throw new IllegalStateException("no native light storage for " + light);
+	}
+
+	private static boolean stores(View view, SectionPos section) {
+		var updating = (DataLayerStorageMap<?>) access.updating().get(view.storage());
+		return updating.getLayer(section.asLong()) != null;
 	}
 
 	/**
@@ -310,5 +351,5 @@ public final class ResidentChunkLightBoundary {
 			Long2ObjectMap<?> queued) {}
 
 	private record Access(AdapterAccessor.FieldAccessor storage, AdapterAccessor.FieldAccessor visible,
-			AdapterAccessor.FieldAccessor queued) {}
+			AdapterAccessor.FieldAccessor queued, AdapterAccessor.FieldAccessor updating) {}
 }
