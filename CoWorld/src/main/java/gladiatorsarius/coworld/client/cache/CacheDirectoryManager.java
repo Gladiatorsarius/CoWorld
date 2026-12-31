@@ -115,10 +115,11 @@ public final class CacheDirectoryManager {
 		try {
 			Files.createDirectory(directory);
 		} catch (FileAlreadyExistsException raced) {
-			// Another writer of this game directory created the name first; it must still be a directory.
-			if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
-				throw SyncFailure.unsupported("cache path is not a directory: " + directory);
-			}
+			// Another writer of this game directory created the name first; the check below decides whether the name
+			// it created is usable.
+		}
+		if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+			throw SyncFailure.unsupported("cache path is not a directory: " + directory);
 		}
 	}
 
