@@ -82,4 +82,23 @@ class ChildChunkSourceProbeTest {
 		assertEquals(ChildChunkHashes.Presence.ABSENT, source.exists(OVERWORLD, POSITION));
 		assertEquals(0, source.asking(), "a question about a missing level was held");
 	}
+
+	/**
+	 * A scan that never finishes answers absent once its window has passed. The question is what a rejoin's answer
+	 * hangs on: run 52927617638 asked twenty times about sixty-four chunks and every one came back UNKNOWN, so the
+	 * answer could never carry them and the client declared nothing.
+	 */
+	@Test
+	void aScanThatNeverFinishesIsAnsweredAbsentOnceItsWindowHasPassed() {
+		var scan = new java.util.concurrent.CompletableFuture<Void>();
+		long[] now = {0L};
+		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
+			new SubServerChunkRandoms(), LIMITS, (dimension, position, visitor) -> scan, () -> now[0]);
+
+		assertEquals(ChildChunkHashes.Presence.UNKNOWN, source.exists(OVERWORLD, POSITION));
+		now[0] += ChildChunkSource.PROBE_TIMEOUT_NANOS;
+
+		assertEquals(ChildChunkHashes.Presence.ABSENT, source.exists(OVERWORLD, POSITION));
+		assertEquals(0, source.asking(), "the question stayed held after its window passed");
+	}
 }

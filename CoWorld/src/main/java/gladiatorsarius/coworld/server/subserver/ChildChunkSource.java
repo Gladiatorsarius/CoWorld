@@ -72,6 +72,17 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 	private final SubServerChunkRandoms randoms;
 	private final CanonicalReader.Limits limits;
 	private final Scan scan;
+	/**
+	 * How long a question may wait on a scan before it is answered absent.
+	 *
+	 * <p>The scanner is the only thing that can say a chunk is there, and a scan that never completes leaves the
+	 * question open for ever: run 52927617638 asked twenty times about sixty-four chunks and every one came back
+	 * UNKNOWN, so the answer the client waits for could never carry them. A chunk this child cannot prove it holds is
+	 * answered absent, which is the safe direction - the real server sends it.
+	 */
+	static final long PROBE_TIMEOUT_NANOS = 20_000_000_000L;
+	private final java.util.function.LongSupplier clock;
+	private final Map<Key, Long> askingSince = new ConcurrentHashMap<>();
 	private final Map<Key, ChildChunkHashes.Presence> answers = new ConcurrentHashMap<>();
 	private final Set<Key> asking = ConcurrentHashMap.newKeySet();
 	private final Set<Key> holding = ConcurrentHashMap.newKeySet();
@@ -99,11 +110,17 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 
 	ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
 			CanonicalReader.Limits limits, Scan scan) {
+		this(levels, entities, randoms, limits, scan, System::nanoTime);
+	}
+
+	ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
+			CanonicalReader.Limits limits, Scan scan, java.util.function.LongSupplier clock) {
 		this.levels = Objects.requireNonNull(levels, "levels");
 		this.entities = Objects.requireNonNull(entities, "entities");
 		this.randoms = Objects.requireNonNull(randoms, "randoms");
 		this.limits = Objects.requireNonNull(limits, "limits");
 		this.scan = Objects.requireNonNull(scan, "scan");
+		this.clock = Objects.requireNonNull(clock, "clock");
 	}
 
 	/** How many chunk questions are waiting on a scan: a key that never leaves is a chunk never asked about again. */
@@ -130,7 +147,19 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		ChildChunkHashes.Presence answered = answers.get(key);
 		if (answered != null) return answerable(dimension, position, answered);
 		if (answers.size() >= MAX_ANSWERS) answers.clear();
-		if (!asking.add(key)) return ChildChunkHashes.Presence.UNKNOWN;
+		if (!asking.add(key)) {
+			Long since = askingSince.get(key);
+			if (since != null && clock.getAsLong() - since < PROBE_TIMEOUT_NANOS) {
+				return ChildChunkHashes.Presence.UNKNOWN;
+			}
+			// The scanner has not answered in the whole window, so this chunk is not proven present: it is answered
+			// absent and the question about it can be asked again later.
+			asking.remove(key);
+			askingSince.remove(key);
+			answers.put(key, ChildChunkHashes.Presence.ABSENT);
+			return ChildChunkHashes.Presence.ABSENT;
+		}
+		askingSince.put(key, clock.getAsLong());
 		java.util.concurrent.CompletableFuture<Void> scan;
 		try {
 			scan = this.scan.scan(dimension, position, new PresenceProbe(key));
@@ -153,6 +182,7 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		// for ever, with the chunk never probed again.
 		scan.whenComplete((done, failed) -> {
 			asking.remove(key);
+			askingSince.remove(key);
 			if (failed != null) {
 				CoWorldLog.debug("[rejoin] child hash unreadable chunk={},{} reason={}", position.getMinBlockX() >> 4,
 					position.getMinBlockZ() >> 4, failed.getMessage());
