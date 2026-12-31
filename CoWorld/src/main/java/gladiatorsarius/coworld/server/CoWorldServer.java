@@ -1379,6 +1379,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	 */
 	private static void receiveHandover(OwnershipLedger.Owner reporter, CustomPacketPayload payload,
 										MinecraftServer server) {
+		// A consolidation attempt rides the same link as a handover, but its attempt id is this server's own and the
+		// handover book has no offer for it, so the frame is answered here before it can be dropped as unknown.
+		var consolidations = consolidationCoordinator;
+		if (consolidations != null && payload instanceof HandoverPackets.FinalMarker marker
+				&& reporter instanceof OwnershipLedger.SubServer source && consolidations.handles(marker.attemptId())) {
+			consolidations.received(source, marker, server.getTickCount());
+			return;
+		}
 		var coordinator = handovers;
 		if (coordinator != null) coordinator.receive(reporter, payload, server.getTickCount());
 	}

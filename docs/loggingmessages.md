@@ -90,8 +90,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 
 ## Debug
 
-| Logger | Tag | Message | Purpose |
-|---|---|---|---|
 | `CoWorldClient` | `[handshake]` | `hello not sent reason={}` | The same refusal on a join with no server address, so singleplayer stays quiet. |
 | `CoWorldServer` | `[handshake]` | `hello accepted player={} radius={} schema={}:{} protocol={}` | Hello validation inputs and requested radius. |
 | `CoWorldServer` | `[handshake]` | `probe queued player={} sequence={} id={} queued_ns={}` | Keepalive probe queued for sending. |
@@ -401,8 +399,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 
 ## Warnings and errors (always shown)
 
-| Logger | Tag | Message | Purpose |
-|---|---|---|---|
 | `CoWorldClient` | `[handshake]` | `hello failed address={} error={}` | Building or sending Hello threw; the join would otherwise stay silent on both sides. |
 | `CoWorldCommon` | `[install]` | `section failed chunk={} section=block-events reason={}` | Replacing the boundary block-event queue threw for a reason other than the snapshot's own rows being refused, so the install reports `REFUSED_BLOCK_EVENTS`: terrain, metadata and schedules are the snapshot's, and whether the queue ended up the snapshot's, the old one or between them is not known here - which is why the caller keeps the chunk paused. |
 | `CoWorldServer` | `[redstone]` | `band rules incomplete coverage={} missing={}` | The dependency rule registry does not cover every family this mod set needs, so every boundary of that dimension stays server-owned. |

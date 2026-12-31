@@ -136,6 +136,63 @@ class ConsolidationCoordinatorTest {
             "the released attempt gives its reservation back");
     }
 
+    @Test
+    void aStopRequestGoesOutOnceEverySourceHasRegistered() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+
+        coordinator.requestStops(group, true, 6);
+        assertTrue(sent.stream().noneMatch(payload -> payload instanceof HandoverPackets.Stop),
+            "a source that has not registered is not asked to stop");
+
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+        coordinator.requestStops(group, true, 6);
+        var stop = assertInstanceOf(HandoverPackets.Stop.class, sent.getLast());
+        assertEquals(attemptId, stop.attemptId());
+        assertEquals(Set.of(A, B), stop.unit().chunks());
+
+        int sentSoFar = sent.size();
+        coordinator.requestStops(group, true, 7);
+        assertEquals(sentSoFar, sent.size(), "the group is asked to stop once");
+    }
+
+    @Test
+    void aSourceStopIsAnsweredHereAndAnUnknownAttemptIsNot() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+        coordinator.requestStops(group, true, 6);
+
+        assertTrue(coordinator.handles(attemptId), "the exposed attempt is this server's");
+        var marker = new HandoverPackets.FinalMarker(attemptId, new HandoverPackets.FinalState(
+            Map.of(A, 2L, B, 2L),
+            new HandoverPackets.Boundary(Map.of(A, new HandoverPackets.Frontier(3, 2),
+                B, new HandoverPackets.Frontier(3, 2))),
+            new UUID(0, 99)));
+        assertTrue(coordinator.received(ALICE, marker, 7), "the stop is this server's to record");
+        assertFalse(coordinator.received(ALICE, new HandoverPackets.FinalMarker(attemptId + 1, marker.state()), 7),
+            "an attempt this server never exposed belongs to the handover book");
+        assertFalse(coordinator.received(new SubServer(new UUID(0, 2)), marker, 7),
+            "another source cannot answer for an attempt it does not hold");
+
+        assertTrue(coordinator.expire(hold, 40), "the hold's deadline passed");
+        var abort = assertInstanceOf(HandoverPackets.Abort.class, sent.getLast());
+        assertEquals(attemptId, abort.attemptId());
+        assertTrue(abort.cancelStop(), "an aborted hold tells the source to let the attempt go");
+    }
+
     private CompletedCycles cycles() {
         return new CompletedCycles(ALICE.sessionId(), 0,
                 Map.of(new History(DIMENSION, HISTORY_ID), new Frontier(1, 2,

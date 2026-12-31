@@ -103,6 +103,10 @@ public final class ConsolidationCoordinator {
             var group = groups.get(hold);
             if (group != null) expose(group, now);
         }
+        for (var hold : live) {
+            var group = groups.get(hold);
+            if (group != null) requestStops(group, holds.holds().contains(hold), now);
+        }
         // An attempt every exposed source has let go of is finished, and nothing about it is this class's to keep.
         attempts.values().removeIf(attempt -> attempt.everExposed && attempt.exposed.isEmpty());
         endpoints.values().removeIf(endpoint -> !attempts.containsKey(endpoint.group().hold()));
@@ -134,6 +138,48 @@ public final class ConsolidationCoordinator {
             return;
         }
         released(endpoint, reporter);
+    }
+
+    /** Whether this attempt id is one this server exposed, so a frame naming it belongs to a consolidation. */
+    public boolean handles(long attemptId) {
+        return endpoints.containsKey(attemptId);
+    }
+
+    /**
+     * One source's final state at the completed tick it stopped at. The ledger records it only for the endpoint this
+     * server exposed and only for the session that sources it, and the stop is the evidence an abort resumes from.
+     *
+     * @return whether the frame was this server's to act on, so the caller knows not to hand it to the handover book
+     */
+    public boolean received(SubServer reporter, HandoverPackets.FinalMarker marker, long now) {
+        if (reporter == null || marker == null) return false;
+        var endpoint = endpoints.get(marker.attemptId());
+        if (endpoint == null || !endpoint.source().offer().source().equals(reporter)) return false;
+        if (!ledger.recordConsolidationStopped(endpoint, reporter, ledgerFinalState(marker.state()), now)) {
+            CoWorldLog.debug("[redstone] consolidation stop refused attempt={} session={}",
+                marker.attemptId(), reporter.sessionId());
+            return true;
+        }
+        CoWorldLog.debug("[redstone] consolidation stopped attempt={} session={} chunks={}",
+            marker.attemptId(), reporter.sessionId(), marker.state().boundary().chunks().size());
+        return true;
+    }
+
+    /**
+     * Ask every source to stop once, after the ledger has accepted the whole group's stop request. The ledger refuses
+     * the request until every exposed source has registered, and refuses it again once it has been taken, so this asks
+     * each tick and sends only on the one where it answers.
+     */
+    void requestStops(Group group, boolean eligible, long now) {
+        var endpointsToStop = ledger.requestConsolidationStops(group, eligible, now);
+        if (endpointsToStop.isEmpty()) return;
+        for (var endpoint : endpointsToStop.get()) {
+            var offer = endpoint.source().offer();
+            if (!(offer.source() instanceof SubServer source)) continue;
+            peers.deliver(source, new HandoverPackets.Stop(offer.id(), offer.unit()));
+            CoWorldLog.debug("[redstone] consolidation stop requested attempt={} session={} chunks={}",
+                offer.id(), source.sessionId(), offer.unit().chunks().size());
+        }
     }
 
     /**
@@ -224,6 +270,14 @@ public final class ConsolidationCoordinator {
      */
     private static long epoch(Group group) {
         return group.id().sequence();
+    }
+
+    private static FinalState ledgerFinalState(HandoverPackets.FinalState state) {
+        var chunks = new HashMap<ChunkPos, OwnershipLedger.Frontier>(state.boundary().chunks().size());
+        state.boundary().chunks().forEach((chunk, frontier) ->
+            chunks.put(chunk, new OwnershipLedger.Frontier(frontier.completedTick(), frontier.version())));
+        return new FinalState(state.lastCompletedTicksAtStop(), new OwnershipLedger.Boundary(chunks),
+            state.stateId());
     }
 
     private static HandoverPackets.FinalState wireFinalState(FinalState state) {
