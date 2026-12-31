@@ -41,7 +41,7 @@ public final class NeighborUpdateBoundary {
 	private NeighborUpdateBoundary() {
 	}
 
-	public static synchronized void verify() throws AdapterAccessor.Mismatch {
+	public static synchronized void verifySites() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		updater = AdapterAccessor.field(SITE, Level.class, "neighborUpdater", CollectingNeighborUpdater.class);
 		stack = AdapterAccessor.field(SITE, CollectingNeighborUpdater.class, "stack", ArrayDeque.class);

@@ -39,7 +39,7 @@ public final class ExtraCapture {
 	private ExtraCapture() {
 	}
 
-	public static synchronized void verify() throws AdapterAccessor.Mismatch {
+	public static synchronized void verifySites() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		subTickCount = AdapterAccessor.field(SITE, Level.class, "subTickCount", long.class);
 		verified = true;
@@ -241,6 +241,6 @@ public final class ExtraCapture {
 
 	private static void ensureLiveVerified() {
 		if (verified) return;
-		AdapterAccessor.requireVerified(ExtraCapture::verify);
+		AdapterAccessor.requireVerified(ExtraCapture::verifySites);
 	}
 }

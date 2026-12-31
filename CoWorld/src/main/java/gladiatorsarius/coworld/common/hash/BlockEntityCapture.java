@@ -35,7 +35,7 @@ public final class BlockEntityCapture {
 	private BlockEntityCapture() {
 	}
 
-	public static synchronized void verify() throws AdapterAccessor.Mismatch {
+	public static synchronized void verifySites() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		progress = AdapterAccessor.field(SITE, PistonMovingBlockEntity.class, "progress", float.class);
 		progressO = AdapterAccessor.field(SITE, PistonMovingBlockEntity.class, "progressO", float.class);
@@ -144,7 +144,7 @@ public final class BlockEntityCapture {
 
 	private static void ensureLiveVerified() {
 		if (verified) return;
-		AdapterAccessor.requireVerified(BlockEntityCapture::verify);
+		AdapterAccessor.requireVerified(BlockEntityCapture::verifySites);
 	}
 
 	record PistonState(float progress, float progressO, long lastTicked, int deathTicks) {

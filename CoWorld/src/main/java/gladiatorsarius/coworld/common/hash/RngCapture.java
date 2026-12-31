@@ -44,7 +44,7 @@ public final class RngCapture {
 	private RngCapture() {
 	}
 
-	public static synchronized void verify() throws AdapterAccessor.Mismatch {
+	public static synchronized void verifySites() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		legacySeed = AdapterAccessor.field(SITES, LegacyRandomSource.class, "seed", AtomicLong.class);
 		legacyGaussian = AdapterAccessor.field(SITES, LegacyRandomSource.class, "gaussianSource",
@@ -130,7 +130,7 @@ public final class RngCapture {
 
 	private static void ensureVerified() {
 		if (verified) return;
-		AdapterAccessor.requireVerified(RngCapture::verify);
+		AdapterAccessor.requireVerified(RngCapture::verifySites);
 	}
 
 	/** The independent vanilla position stream for random ticks and precipitation. */

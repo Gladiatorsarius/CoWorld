@@ -21,7 +21,7 @@ class NativeScheduledTickBoundaryTest {
 
 	@BeforeAll
 	static void verifyAccessorShape() throws AdapterAccessor.Mismatch {
-		NativeScheduledTickBoundary.verify();
+		NativeScheduledTickBoundary.verifySites();
 	}
 
 	@Test

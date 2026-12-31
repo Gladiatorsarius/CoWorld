@@ -322,7 +322,7 @@ final class GoalCoverage {
 	private GoalCoverage() {
 	}
 
-	static void verify(AdapterManifest manifest) throws AdapterManifestException {
+	static void verifyCoverage(AdapterManifest manifest) throws AdapterManifestException {
 		Set<String> names = new HashSet<>();
 		for (AdapterManifest.Entry entry : manifest.entries()) {
 			if (!"goal".equals(entry.kind())) continue;

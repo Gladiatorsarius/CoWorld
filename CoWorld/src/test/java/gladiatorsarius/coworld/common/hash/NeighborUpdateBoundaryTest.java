@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NeighborUpdateBoundaryTest {
 	@BeforeAll
 	static void verifyAccessorShape() throws AdapterAccessor.Mismatch {
-		NeighborUpdateBoundary.verify();
+		NeighborUpdateBoundary.verifySites();
 	}
 
 	@Test

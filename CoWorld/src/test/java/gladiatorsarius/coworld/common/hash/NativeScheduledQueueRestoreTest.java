@@ -46,7 +46,7 @@ class NativeScheduledQueueRestoreTest {
 
 	@Test
 	void acceptsResidentQueueWithExactNativeDedupMembership() throws AdapterAccessor.Mismatch {
-		ScheduledTickCapture.verify();
+		ScheduledTickCapture.verifySites();
 		var queue = new LevelChunkTicks<String>();
 		var row = tick(1, 5);
 		queue.schedule(row);
@@ -56,7 +56,7 @@ class NativeScheduledQueueRestoreTest {
 	@Test
 	@SuppressWarnings("unchecked")
 	void refusesSameSizeNativeDedupIndexWithWrongPosition() throws AdapterAccessor.Mismatch {
-		ScheduledTickCapture.verify();
+		ScheduledTickCapture.verifySites();
 		var queue = new LevelChunkTicks<String>();
 		queue.schedule(tick(1, 5));
 		var index = (Set<ScheduledTick<?>>) AdapterAccessor.field(ScheduledTickCapture.SITE, LevelChunkTicks.class,

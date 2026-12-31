@@ -30,7 +30,7 @@ final class MovementBehaviorCapture {
 	private MovementBehaviorCapture() {
 	}
 
-	static void verify() throws AdapterAccessor.Mismatch {
+	static void verifySites() throws AdapterAccessor.Mismatch {
 		int site = EntityCapture.NAVIGATION_SITE;
 		behaviors = AdapterAccessor.field(site, Brain.class, "availableBehaviorsByPriority", Map.class);
 		status = AdapterAccessor.field(site, Behavior.class, "status", Behavior.Status.class);

@@ -58,10 +58,10 @@ final class TimedBehaviorCapture {
 	private TimedBehaviorCapture() {
 	}
 
-	static void verify() throws AdapterAccessor.Mismatch {
-		CompositeBehaviorCapture.verify();
-		OneShotCapture.verify();
-		VillagerBehaviorCapture.verify();
+	static void verifySites() throws AdapterAccessor.Mismatch {
+		CompositeBehaviorCapture.verifySites();
+		OneShotCapture.verifySites();
+		VillagerBehaviorCapture.verifySites();
 		Timing standard = timing(Behavior.class);
 		timings = Map.ofEntries(Map.entry(DoNothing.class, timing(DoNothing.class)),
 			Map.entry(AnimalPanic.class, standard), Map.entry(CountDownCooldownTicks.class, standard),

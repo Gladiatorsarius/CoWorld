@@ -90,7 +90,7 @@ class EntityCaptureTest {
 
 	@Test
 	void rejectsWrongNavigationTimeoutTagBeforePreparingRestore() throws AdapterAccessor.Mismatch {
-		NavigationCapture.verify();
+		NavigationCapture.verifySites();
 		CompoundTag snapshot = navigationRuntime();
 		snapshot.putInt("timeout_timer", 133);
 
@@ -100,7 +100,7 @@ class EntityCaptureTest {
 
 	@Test
 	void decodesNavigationTimeoutWithoutChangingItsRawValue() throws AdapterAccessor.Mismatch {
-		NavigationCapture.verify();
+		NavigationCapture.verifySites();
 
 		assertEquals(133L, NavigationCapture.decode(navigationRuntime(),
 			net.minecraft.world.entity.ai.navigation.PathNavigation.class).get("timeout_timer"));
@@ -108,7 +108,7 @@ class EntityCaptureTest {
 
 	@Test
 	void decodesGroundNavigationSunAvoidance() throws AdapterAccessor.Mismatch {
-		NavigationCapture.verify();
+		NavigationCapture.verifySites();
 		CompoundTag snapshot = navigationRuntime();
 		snapshot.putBoolean("avoid_sun", true);
 		snapshot.putBoolean("can_path_to_targets_below_surface", false);
@@ -119,7 +119,7 @@ class EntityCaptureTest {
 
 	@Test
 	void decodesWallClimberFallbackTarget() throws AdapterAccessor.Mismatch {
-		NavigationCapture.verify();
+		NavigationCapture.verifySites();
 		CompoundTag snapshot = navigationRuntime();
 		snapshot.putBoolean("avoid_sun", false);
 		snapshot.putBoolean("can_path_to_targets_below_surface", false);

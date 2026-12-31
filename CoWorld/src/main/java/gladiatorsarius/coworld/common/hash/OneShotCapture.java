@@ -29,7 +29,7 @@ final class OneShotCapture {
 	private OneShotCapture() {
 	}
 
-	static void verify() throws AdapterAccessor.Mismatch {
+	static void verifySites() throws AdapterAccessor.Mismatch {
 		status = AdapterAccessor.field(EntityCapture.NAVIGATION_SITE, OneShot.class, "status", Behavior.Status.class);
 		ticksUntilNextStart = AdapterAccessor.field(EntityCapture.NAVIGATION_SITE, Ticker.class, "ticksUntilNextStart", int.class);
 	}

@@ -43,7 +43,7 @@ public final class ScheduledTickCapture {
 	private ScheduledTickCapture() {
 	}
 
-	public static synchronized void verify() throws AdapterAccessor.Mismatch {
+	public static synchronized void verifySites() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		tickQueue = AdapterAccessor.field(SITE, LevelChunkTicks.class, "tickQueue", Queue.class);
 		pendingTicks = AdapterAccessor.field(SITE, LevelChunkTicks.class, "pendingTicks", List.class);
@@ -233,6 +233,6 @@ public final class ScheduledTickCapture {
 
 	private static void ensureLiveVerified() {
 		if (verified) return;
-		AdapterAccessor.requireVerified(ScheduledTickCapture::verify);
+		AdapterAccessor.requireVerified(ScheduledTickCapture::verifySites);
 	}
 }

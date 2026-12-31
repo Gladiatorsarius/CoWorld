@@ -27,7 +27,7 @@ public final class ResidentChunkLightBoundary {
 
 	private ResidentChunkLightBoundary() {}
 
-	static synchronized void verify() throws AdapterAccessor.Mismatch {
+	static synchronized void verifySites() throws AdapterAccessor.Mismatch {
 		if (access != null) return;
 		int site = ExtraCapture.SITE;
 		access = new Access(
@@ -288,7 +288,7 @@ public final class ResidentChunkLightBoundary {
 
 	private static List<View> publication(LevelLightEngine engine) {
 		try {
-			verify();
+			verifySites();
 		} catch (AdapterAccessor.Mismatch mismatch) {
 			throw new IllegalStateException("published native light access unavailable", mismatch);
 		}
