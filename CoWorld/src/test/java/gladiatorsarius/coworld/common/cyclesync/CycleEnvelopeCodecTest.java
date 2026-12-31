@@ -551,4 +551,52 @@ class CycleEnvelopeCodecTest {
 		assertEquals(1, smallest.maxDimensionBytes());
 		assertEquals(1, smallest.maxRecordBytes());
 	}
+
+	/** A dimension's byte length is counted in the encoding it travels in, not in UTF-16 units. */
+	@Test
+	void countsATwoByteCharacterAsTwoBytes() {
+		var narrow = new CycleEnvelopeCodec(new Limits(100_000, 8, 8, 8, 8, 2, 1_000));
+		var header = header(3, Map.of(new History("a\u0080", OVERWORLD_ID),
+			frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of());
+
+		assertThrows(IllegalArgumentException.class, () -> narrow.encode(header, Map.of()));
+	}
+
+	@Test
+	void countsAThreeByteCharacterAsThreeBytes() {
+		var narrow = new CycleEnvelopeCodec(new Limits(100_000, 8, 8, 8, 8, 3, 1_000));
+		var header = header(3, Map.of(new History("a\u0800", OVERWORLD_ID),
+			frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of());
+
+		assertThrows(IllegalArgumentException.class, () -> narrow.encode(header, Map.of()));
+	}
+
+	/** A dimension that is exactly as long as its bound allows still travels. */
+	@Test
+	void acceptsADimensionExactlyAtItsByteBound() {
+		var exact = new CycleEnvelopeCodec(new Limits(100_000, 8, 8, 8, 8, "minecraft:overworld".length(), 1_000));
+		var header = header(3, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of());
+
+		assertEquals(header.frontiers(), exact.decode(exact.encode(header, Map.of())).header().frontiers());
+	}
+
+	@Test
+	void acceptsAOneByteDimension() {
+		var single = new Chunk("x", 0, 0);
+		var header = header(3, Map.of(new History("x", OVERWORLD_ID), frontier(3, 41, Map.of(single,
+			new Boundary(9, 2)))), Set.of());
+
+		assertEquals(header.frontiers(), codec.decode(codec.encode(header, Map.of())).header().frontiers());
+	}
+
+	/** The last history a limit allows still travels: the bound is refused above it, not at it. */
+	@Test
+	void acceptsTheLastHistoryItsBoundAllows() {
+		var two = new CycleEnvelopeCodec(new Limits(100_000, 2, 8, 8, 8, 64, 1_000));
+		var header = header(3, Map.of(
+			OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2))),
+			NETHER, frontier(4, 12, Map.of(C, new Boundary(1, 0)))), Set.of());
+
+		assertEquals(header.frontiers(), two.decode(two.encode(header, Map.of())).header().frontiers());
+	}
 }
