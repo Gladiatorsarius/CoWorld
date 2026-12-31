@@ -165,4 +165,34 @@ class BandTokensTest {
 			.forEach(state -> tokens.resolve(tokens.apply(state)));
 		assertEquals(BandTokens.MAX_CACHED_TOKENS, tokens.cachedTokens());
 	}
+
+	@Test
+	void aClosingBracketWithoutAnOpeningOneIsRefused() {
+		assertNull(tokens.resolve("minecraft:redstone_lamp]"));
+	}
+
+	@Test
+	void aBracketPairWithNothingInsideItIsRefused() {
+		assertNull(tokens.resolve("minecraft:redstone_lamp[]"));
+	}
+
+	@Test
+	void aPropertyWithNoValueIsRefused() {
+		assertNull(tokens.resolve("minecraft:redstone_lamp[lit=]"));
+	}
+
+	@Test
+	void aPropertyWithNoNameIsRefused() {
+		assertNull(tokens.resolve("minecraft:redstone_lamp[=true]"));
+	}
+
+	@Test
+	void aTokenThatDoesNotEndInItsBracketIsRefused() {
+		assertNull(tokens.resolve("minecraft:redstone_lamp[lit=true]x"));
+	}
+
+	@Test
+	void aTokenWithATrailingCommaIsRefused() {
+		assertNull(tokens.resolve("minecraft:redstone_lamp[lit=true,]"));
+	}
 }
