@@ -113,6 +113,18 @@ class GoalCoverageTest {
 	}
 
 	@Test
+	void theCapturedSelectorNamesEachGoalByItsClass() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector source = selector(2);
+
+		CompoundTag state = GoalCoverage.captureSelector(source);
+
+		CompoundTag goal = state.getList("goals").orElseThrow().getCompound(0).orElseThrow();
+		assertEquals(testGoal(true).getClass().getName(), goal.getString("goal_class").orElseThrow(),
+			"a captured goal is named by its class, which is how a rebuilt selector recognises it");
+	}
+
+	@Test
 	void restoresSelectorLocksAndDisabledFlags() throws AdapterAccessor.Mismatch {
 		GoalCoverage.verifySelectors();
 		GoalSelector source = selector(2);
