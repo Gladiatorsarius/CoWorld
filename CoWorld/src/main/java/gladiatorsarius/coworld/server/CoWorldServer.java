@@ -104,6 +104,7 @@ import gladiatorsarius.coworld.server.playerborder.PlayerFreeze;
 import gladiatorsarius.coworld.server.playerborder.PlayerReleaseOnLift;
 import gladiatorsarius.coworld.server.subserver.SubServerAgent;
 import gladiatorsarius.coworld.server.disconnect.OwnershipReclaimer;
+import gladiatorsarius.coworld.server.disconnect.ReclaimRetries;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
 import gladiatorsarius.coworld.server.entity.EntityTickHold;
 import gladiatorsarius.coworld.server.entity.EntityTransferCoordinator;
@@ -204,6 +205,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	private static EntityGroupInstalls entityInstalls;
 	/** How long a session whose child failed is held back from new offers, so a failing chunk cannot loop. */
 	private static final SubServerFailureCooldown childFailures = new SubServerFailureCooldown();
+	/** The sessions whose failure reclaim kept a fenced member, retried until no live attempt pins one. */
+	private static final ReclaimRetries reclaimRetries = new ReclaimRetries();
 	private static ClaimRounds claimRounds;
 	/** The mod state-domain declarations of docs/handover.md; a chunk whose mods are unknown pins. */
 	private static ModStateDomains stateDomains = ModStateDomains.empty();
@@ -523,6 +526,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handBackRequests = null;
 			if (handBacks != null) handBacks.clear();
 			leaving.clear();
+			reclaimRetries.clear();
 			handBacks = null;
 			if (tpsWindows != null) tpsWindows.clear();
 			tpsWindows = null;
@@ -688,6 +692,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (driver != null) driver.tick(server);
 			var lanes = cycleLanes;
 			if (lanes != null) lanes.tick(server.getTickCount());
+			retryFailureReclaims(server.getTickCount());
 			resendUnacknowledgedInputs(server.getTickCount());
 			revertGivenUpPredictions(server);
 			var drops = pendingDrops;
@@ -1759,15 +1764,52 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		var session = owned.session(player.getUUID());
 		if (session == null) return;
 		var gone = new OwnershipLedger.SubServer(session);
-		var coordinator = handovers;
-		if (coordinator != null) coordinator.abandon(gone, server.getTickCount());
-		var reclaimed = ledger.ledger().reclaim(gone);
+		var reclaimed = reclaimFailed(gone, server.getTickCount());
+		if (!reclaimed.kept().isEmpty()) reclaimRetries.retry(reclaimed);
 		owned.unbind(player.getUUID());
+		// The child that simulated this player is the one that failed, so nothing is left to lift a freeze on them: a
+		// player left frozen would keep standing at the last position the child relayed, and no lane owns it any more.
+		PlayerFreeze.server().unfreeze(player.getUUID(), PlayerFreeze.Reason.CHILD_GONE);
+		// The lane belongs to an owner that owns nothing now. Left in place it would keep ageing a session that can no
+		// longer publish a cycle, and its input routing would outlive the ownership it was opened for.
+		var lanes = cycleLanes;
+		if (lanes != null) lanes.disconnect(session);
+		var transfers = worldTransfers;
+		if (transfers != null) transfers.forget(session);
 		long until = childFailures.recordFailure(session, server.getTickCount());
 		CoWorldLog.debug("[disconnect] child failed session={} reason={} reclaimed={} kept={}",
 			session, failure.reason(), reclaimed.reclaimed().size(), reclaimed.kept().size());
 		CoWorldLog.debug("[disconnect] offers held back session={} failures={} until={}", session,
 			childFailures.failures(session), until);
+	}
+
+	/**
+	 * Take a failed session's chunks back. The abandon comes first, because a member a live attempt fences is never
+	 * reclaimed; a member that is still fenced after that is reported back by the ledger, and the caller decides
+	 * whether it is retried.
+	 */
+	private static OwnershipLedger.Reclaimed reclaimFailed(OwnershipLedger.SubServer gone, long tick) {
+		var coordinator = handovers;
+		if (coordinator != null) coordinator.abandon(gone, tick);
+		return ownership.ledger().reclaim(gone);
+	}
+
+	/**
+	 * Retry the reclaims whose members a live attempt still fenced. Nothing here fabricates an abort confirmation: the
+	 * fence is released by the source that still holds it, or by the attempt's own offer timeout, and only then does
+	 * the next reclaim take the member back.
+	 */
+	private static void retryFailureReclaims(long tick) {
+		if (reclaimRetries.pending() == 0) return;
+		var spine = ownership;
+		if (spine == null) {
+			reclaimRetries.clear();
+			return;
+		}
+		for (var finished : reclaimRetries.tick(gone -> reclaimFailed(gone, tick))) {
+			CoWorldLog.debug("[disconnect] reclaim retried session={} attempts={} reclaimed={} kept=0",
+				finished.session().sessionId(), finished.attempts(), finished.reclaimed().reclaimed().size());
+		}
 	}
 
 	/**
