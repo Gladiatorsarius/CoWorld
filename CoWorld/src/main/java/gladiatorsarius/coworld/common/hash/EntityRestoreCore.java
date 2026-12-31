@@ -178,10 +178,76 @@ public final class EntityRestoreCore {
 		}
 	}
 
+	/**
+	 * Makes the level's entity manager agree with the status the chunk reports, before anything is added there.
+	 *
+	 * <p>A chunk reports its full status from its holder the moment the promotion runs, while the manager that decides
+	 * whether an added entity becomes findable learns the same status from a notification the promotion only queues on
+	 * a later task, and drops it when another promotion or a demotion supersedes it. An entity added inside that window
+	 * goes into a section created from the manager's older visibility: the level holds it, the chunk is entity ticking,
+	 * and {@code level.getEntity} cannot find it. This applies the status the chunk reports now, through the manager's
+	 * own entry point for it, so an add that follows is tracked the way the chunk already says it should be.
+	 *
+	 * <p>The engine's own queued notification for the same chunk then finds nothing to change: applying a status a
+	 * section already has reports the same previous status, so no entity is tracked or untracked twice, and a
+	 * notification that carries a lower status than the chunk reports only ends ticking, never tracking.
+	 */
+	public static void reconcileVisibility(ServerLevel level, net.minecraft.world.level.ChunkPos position) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(position, "position");
+		if (!(level instanceof ChunkVisibilityReconcile manager)) return;
+		var chunk = level.getChunkSource().getChunkNow(position.x(), position.z());
+		// A column this level does not hold resident is not an install destination, and asking for it would load it.
+		if (chunk == null) return;
+		manager.coworld$reconcileChunkVisibility(position, chunk.getFullStatus());
+	}
+
+	/**
+	 * The members the level does not hold in its own lookup, as "uuid type", after they were added.
+	 *
+	 * <p>{@code level.getEntity} reads the manager's tracked set and nothing else, so an empty answer for an entity
+	 * that was just added is the one signal that the add did not land where the level looks: the entity is in the
+	 * chunk's entity section and is not findable. That is a failed install, not a member that is merely late, and it is
+	 * named with its identity so the refusal says which one.
+	 */
+	public static List<String> untracked(ServerLevel level, List<? extends Entity> added) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(added, "added");
+		var missing = new ArrayList<String>(0);
+		for (var entity : added) {
+			if (level.getEntity(entity.getUUID()) == entity) continue;
+			missing.add(entity.getUUID() + " " + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+		}
+		return List.copyOf(missing);
+	}
+
+	/**
+	 * The members an add put in the level where the level's own lookup cannot find them, named by identity.
+	 *
+	 * <p>A failure rather than a deferral: a later attempt adds the same members the same way, and the chunk that was
+	 * half-replaced has to be reclaimed instead of ticked, so the caller is told which members and how many.
+	 */
+	public static final class Untracked extends IllegalStateException {
+		private final List<String> members;
+
+		Untracked(List<String> members, int added) {
+			super("the level did not take " + members.size() + " of " + added + " entities into its lookup: " + members);
+			this.members = List.copyOf(members);
+		}
+
+		/** The members the level holds and cannot find, as "uuid type". */
+		public List<String> members() {
+			return members;
+		}
+	}
+
 	/** Adds every member whose vehicle is not part of this set, then its passengers, until nothing is left. */
 	public static void addVehiclesFirst(ServerLevel level, Map<UUID, Loaded> loaded) {
+		Objects.requireNonNull(level, "level");
+		Objects.requireNonNull(loaded, "loaded");
 		var pending = new LinkedHashMap<>(loaded);
 		var added = new HashMap<UUID, Entity>();
+		var reconciled = new HashSet<Long>();
 		while (!pending.isEmpty()) {
 			boolean progress = false;
 			for (var iterator = pending.entrySet().iterator(); iterator.hasNext(); ) {
@@ -194,6 +260,12 @@ public final class EntityRestoreCore {
 						throw new IllegalStateException("snapshot passenger refused its vehicle");
 					}
 				}
+				// Once per chunk, before its first member is added: the manager has to agree with the status the chunk
+				// already reports, or the add lands in a section it does not treat as accessible and the level holds
+				// the member where its own lookup cannot find it.
+				if (reconciled.add(member.entity().chunkPosition().pack())) {
+					reconcileVisibility(level, member.entity().chunkPosition());
+				}
 				if (!level.addFreshEntity(member.entity())) {
 					throw new IllegalStateException("level refused a snapshot entity");
 				}
@@ -202,6 +274,13 @@ public final class EntityRestoreCore {
 				progress = true;
 			}
 			if (!progress) throw new IllegalStateException("snapshot entity group has no vehicle to start from");
+		}
+		// Every member is in the level now, and a member the level cannot find is a member that is not installed: the
+		// check is what turns a silent half-install into a named failure, for both the chunk install and the group
+		// install that share this method.
+		var untracked = untracked(level, List.copyOf(added.values()));
+		if (!untracked.isEmpty()) {
+			throw new Untracked(untracked, added.size());
 		}
 	}
 }
