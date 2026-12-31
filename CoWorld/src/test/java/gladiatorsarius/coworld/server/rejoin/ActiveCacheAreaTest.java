@@ -74,4 +74,17 @@ class ActiveCacheAreaTest {
 		assertThrows(IllegalArgumentException.class,
 			() -> ActiveCacheArea.around(OVERWORLD, 0, 0, 8, 8, 8, -1));
 	}
+
+	@Test
+	void theBlockCoordinateRangeIsAcceptedAtBothEndsAndRefusedBeyondThem() {
+		double lowest = 16.0 * Integer.MIN_VALUE;
+		double highest = 16.0 * Integer.MAX_VALUE;
+
+		assertEquals(new ChunkPos(Integer.MIN_VALUE, Integer.MAX_VALUE),
+			ActiveCacheArea.around(OVERWORLD, lowest, highest, 2, 4, 4, 4).center());
+		assertThrows(IllegalArgumentException.class,
+			() -> ActiveCacheArea.around(OVERWORLD, lowest - 16.0, 0, 2, 4, 4, 4));
+		assertThrows(IllegalArgumentException.class,
+			() -> ActiveCacheArea.around(OVERWORLD, highest + 16.0, 0, 2, 4, 4, 4));
+	}
 }

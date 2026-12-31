@@ -51,7 +51,7 @@ public final class BackgroundSyncQueue {
 			Collection<ChunkPos> view, Map<Identifier, ? extends Collection<ChunkPos>> storedBackground) {
 		int centerX = chunkCoordinate(current.x());
 		int centerZ = chunkCoordinate(current.z());
-		boolean moving = previous != null && current.tick() > 0 && previous.tick() == current.tick() - 1
+		boolean moving = previous != null && previous.tick() == current.tick() - 1
 			&& previous.dimension().equals(current.dimension()) && !previous.discontinuous() && !current.discontinuous();
 		double vx = moving ? current.x() - previous.x() : 0;
 		double vz = moving ? current.z() - previous.z() : 0;
@@ -66,9 +66,12 @@ public final class BackgroundSyncQueue {
 		append(ordered, seen, current.dimension(), view, nearPlayer);
 		var currentBackground = storedBackground.get(current.dimension());
 		if (currentBackground != null) append(ordered, seen, current.dimension(), currentBackground, nearPlayer);
-		storedBackground.keySet().stream().filter(dimension -> !dimension.equals(current.dimension()))
-			.sorted(BY_DIMENSION).forEachOrdered(dimension ->
-				append(ordered, seen, dimension, storedBackground.get(dimension), BY_COORDINATES));
+		var otherDimensions = new ArrayList<>(storedBackground.keySet());
+		otherDimensions.remove(current.dimension());
+		otherDimensions.sort(BY_DIMENSION);
+		for (var dimension : otherDimensions) {
+			append(ordered, seen, dimension, storedBackground.get(dimension), BY_COORDINATES);
+		}
 		pending = ordered;
 	}
 
@@ -170,7 +173,11 @@ public final class BackgroundSyncQueue {
 		ordered.addAll(newChunks);
 	}
 
-	private static double facingPriority(ChunkPos pos, int centerX, int centerZ, double vx, double vz) {
+	/**
+	 * How much this chunk lies along the direction of travel: positive ahead, negative behind, zero beside. Only the
+	 * order of these keys decides the plan, so the key itself is pinned by its own test rather than through a plan.
+	 */
+	static double facingPriority(ChunkPos pos, int centerX, int centerZ, double vx, double vz) {
 		double dot = ((long) pos.x() - centerX) * vx + ((long) pos.z() - centerZ) * vz;
 		return dot == 0 ? 0 : -dot;
 	}
