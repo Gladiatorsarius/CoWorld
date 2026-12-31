@@ -42,6 +42,17 @@ class HandoverRelayTest {
 	}
 
 	@Test
+	void framesTheChildsIntakeRoomWithItsOwnTag() {
+		assertRelays(HandoverRelay.INTAKE_ROOM, new HandoverPackets.IntakeRoom(64, 40));
+		var frame = HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 40));
+
+		var decoded = assertInstanceOf(HandoverPackets.IntakeRoom.class, HandoverRelay.payload(frame));
+		assertEquals(64, decoded.capacity());
+		assertEquals(40, decoded.waiting());
+		assertEquals(24, decoded.room(), "the room is what the client holds its relays against");
+	}
+
+	@Test
 	void framesAStopWithItsOwnTag() {
 		assertRelays(HandoverRelay.STOP, stop());
 	}
@@ -225,6 +236,10 @@ class HandoverRelayTest {
 
 		assertArrayEquals(new byte[]{tag}, Arrays.copyOf(frame, 1));
 		assertInstanceOf(target.getClass(), HandoverRelay.payload(frame));
+		// The client's frame reader routes on this and drops every frame it does not recognise, so a tag this relay
+		// can frame but not recognise is a message the child sends and the client never reads: the child's intake
+		// room reaching a reader that does not know it leaves every snapshot held for a room that never arrives.
+		assertTrue(HandoverRelay.isHandoverFrame(frame), "a frame this relay frames must be one a reader recognises");
 	}
 
 	private static HandoverPackets.AbortApplied abortApplied() {

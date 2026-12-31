@@ -136,17 +136,22 @@ class VanillaNeighborNotificationRuleTest {
     }
 
     @Test
-    void anUnmodelledBlockNextToASignalSourceRefuses() {
+    void anUnmodelledBlockNextToASignalSourcePublishesTheEdge() {
+        // The rule cannot prove the unmodelled cell does not react, so the edge is published: that keeps the two
+        // chunks in one set, while a refusal left the boundary unresolved and an unresolved component cannot be
+        // claimed either. The modelled receiver on the other side publishes its own edge back.
         var result = check(EAST, Map.of(WEST_EDGE, RECEIVER), Map.of(EAST_EDGE, GLASS), fixtures());
 
-        assertEquals(new Detection(Status.UNSUPPORTED, List.of(), false), result);
+        assertEquals(new Detection(Status.RESOLVED,
+                List.of(update(EAST_EDGE, WEST_EDGE), update(WEST_EDGE, EAST_EDGE)), true), result);
     }
 
     @Test
-    void anUnmodelledBlockNextToAReactingNonSourceRefuses() {
+    void anUnmodelledBlockNextToAReactingNonSourcePublishesTheEdge() {
         var result = check(EAST, Map.of(WEST_EDGE, LAMP), Map.of(EAST_EDGE, GLASS), fixtures());
 
-        assertEquals(new Detection(Status.UNSUPPORTED, List.of(), false), result);
+        assertEquals(new Detection(Status.RESOLVED,
+                List.of(update(EAST_EDGE, WEST_EDGE), update(WEST_EDGE, EAST_EDGE)), true), result);
     }
 
     @Test

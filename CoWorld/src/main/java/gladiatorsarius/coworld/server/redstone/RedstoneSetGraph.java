@@ -35,8 +35,20 @@ public final class RedstoneSetGraph {
      */
     private final Map<Chunk, Component> components = new HashMap<>();
 
+    /**
+     * Whether a chunk this server does not track is nevertheless simulated by a unit of its own. An untracked
+     * neighbour that is owned elsewhere is a seam this graph cannot see, so it refuses the component beside it
+     * exactly as a tracked neighbour without a verdict does.
+     */
+    private final java.util.function.Predicate<Chunk> ownedElsewhere;
+
     public RedstoneSetGraph(BorderBandIndex index) {
+        this(index, chunk -> false);
+    }
+
+    public RedstoneSetGraph(BorderBandIndex index, java.util.function.Predicate<Chunk> ownedElsewhere) {
         this.index = Objects.requireNonNull(index);
+        this.ownedElsewhere = Objects.requireNonNull(ownedElsewhere);
         this.registryStatus = index.registryStatus();
     }
 
@@ -196,6 +208,11 @@ public final class RedstoneSetGraph {
             forgetComponent(boundary.second());
         }
         return result;
+    }
+
+    /** The revision this graph holds for one chunk, or null when it tracks none. */
+    public Revision revision(String dimension, Chunk chunk) {
+        return index.inDimension(dimension) ? versions.get(chunk) : null;
     }
 
     /** Check the graph's own dimension and exact observed stamp; a stamp alone does not prove
@@ -397,16 +414,35 @@ public final class RedstoneSetGraph {
             var chunk = pending.removeFirst();
             for (var boundary : Boundary.around(chunk)) {
                 boolean connected;
+                var neighbor = neighbor(boundary, chunk);
                 var proposed = replacements == null ? null : replacements.get(boundary);
                 if (proposed != null) {
                     connected = proposed;
                 } else {
                     var edge = edges.get(boundary);
-                    status = worst(status, edge == null ? Status.MISSING : edge.status());
-                    connected = edge != null && edge.connected();
+                    // Tracking decides before any verdict does. A neighbour this server does not track is the edge
+                    // of the tracked region and does not refuse the component, whatever edge an earlier capture
+                    // left behind: retiring a chunk stamps its boundaries MISSING, and reading that stamp as an
+                    // unproven seam kept the whole component out of arbitration for a neighbour this server is not
+                    // simulating. A unit of this server that owns the chunk is the exception - it simulates the
+                    // chunk and this server cannot read its band - so that seam refuses rather than passing as a
+                    // region edge, which would hand one seam to two authorities.
+                    if (!versions.containsKey(neighbor)) {
+                        if (ownedElsewhere.test(neighbor)) {
+                            status = worst(status, Status.MISSING);
+                        }
+                        connected = false;
+                    } else if (edge != null) {
+                        status = worst(status, edge.status());
+                        connected = edge.connected();
+                    } else {
+                        // Two tracked chunks with no verdict: an unproven seam, and an unproven seam can hide a
+                        // dependency, so it refuses the component until a capture settles it.
+                        status = worst(status, Status.MISSING);
+                        connected = false;
+                    }
                 }
                 if (connected) {
-                    var neighbor = neighbor(boundary, chunk);
                     if (members.add(neighbor)) {
                         pending.add(neighbor);
                     }

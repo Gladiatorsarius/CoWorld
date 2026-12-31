@@ -48,6 +48,9 @@ class SubServerCycleDriverTest {
 	private static final long WATERMARK = 3L;
 	private static final BlockPos SELECTED = new BlockPos(CHUNK.getMinBlockX() + 8, 0, CHUNK.getMinBlockZ() + 8);
 	private static final History HISTORY = new History(DIMENSION.toString(), HISTORY_ID);
+	/** A second unit's history, which is what makes the second chunk of this test a separate stream. */
+	private static final History OTHER_HISTORY = new History(DIMENSION.toString(),
+		new UUID(0L, 0xB0B0L));
 
 	private final FakeSource source = new FakeSource();
 	private final SubServerChunkVersions versions = new SubServerChunkVersions();
@@ -77,7 +80,11 @@ class SubServerCycleDriverTest {
 	}
 
 	private void track(ChunkPos chunk) {
-		assertTrue(driver.track(null, scope(chunk), SELECTED, boundary(TICK, VERSION), HISTORY, List.of()),
+		track(chunk, HISTORY);
+	}
+
+	private void track(ChunkPos chunk, History history) {
+		assertTrue(driver.track(null, scope(chunk), SELECTED, boundary(TICK, VERSION), history, List.of()),
 			"the baseline is accepted");
 	}
 
@@ -293,6 +300,111 @@ class SubServerCycleDriverTest {
 	}
 
 	@Test
+	void aCaptureTheSourceRefusesDropsTheChunkInsteadOfEndingTheTick() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		source.refuseNext(CHUNK, "native source changed outside the supported slot");
+
+		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(),
+			"a refused capture means no heartbeat for this tick, not a thrown tick");
+		assertEquals(0, driver.trackedCount(), "the chunk whose capture was refused is no longer tracked");
+		assertTrue(source.calls.contains("retire"), "the refused track is retired");
+		assertTrue(driver.tail(noEntities(), TICK + 2).isEmpty());
+	}
+
+	@Test
+	void aCaptureWhoseAuthorityExpiredDropsTheChunkInsteadOfEndingTheTick() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+		// The unit changed hands while this row was being produced: the track's own authority check refuses the
+		// capture. Ending the child here is what left every later link failing with "no child link".
+		source.expireNext(CHUNK, "native source authority or eligibility expired");
+
+		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(),
+			"an expired authority means no heartbeat for this tick, not a thrown tick");
+		assertEquals(0, driver.trackedCount(), "the chunk whose authority expired is no longer tracked");
+		assertTrue(source.calls.contains("retire"), "the expired track is retired");
+		assertTrue(driver.tail(noEntities(), TICK + 2).isEmpty());
+	}
+
+	@Test
+	void aTailThatDropsOneChunkDoesNotStrandTheChunkItAlreadyCaptured() {
+		// One history, two chunks, both anchored at the same tick. The first tail captures CHUNK and then loses
+		// OTHER_CHUNK, so it emits nothing and the history frontier stays where it was. The track it captured has moved
+		// on regardless, and asking it for the frontier's next tick again is the refusal that cascaded until the child
+		// published no cycle at all.
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		source.answer(OTHER_CHUNK, new ResidentChunkSourceDriver.Baseline(scope(OTHER_CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK, HISTORY);
+		track(OTHER_CHUNK, OTHER_HISTORY);
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+		source.refuseNext(OTHER_CHUNK, "native source changed outside the supported slot");
+
+		assertTrue(driver.tail(noEntities(), TICK + 1).isEmpty(), "a lost chunk stops the cycle");
+		assertEquals(1, driver.trackedCount(), "only the refused chunk is dropped");
+
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 2, VERSION));
+		assertEquals(1, driver.tail(noEntities(), TICK + 2).orElseThrow().sequence(),
+			"the chunk that captured still produces its row on the next tail");
+		assertEquals(java.util.List.of(TICK, TICK + 1, TICK + 2), source.askedBy.get(CHUNK),
+			"the second tail asks for the tick after the capture, not for the one the frontier never reached");
+	}
+
+	/**
+	 * A cycle that went out before an abandoned tick is what makes the producer's baseline matter: it holds the
+	 * frontier it emitted, and every later cycle offered from a frontier the driver moved to on a tick that produced
+	 * nothing is refused as a stale offer. The gametest saw exactly that - one cycle before the commit, then a child
+	 * that held a committed unit and published nothing for five minutes.
+	 */
+	@Test
+	void aCycleEmittedBeforeAnAbandonedTickDoesNotStrandEveryCycleAfterIt() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		source.answer(OTHER_CHUNK, new ResidentChunkSourceDriver.Baseline(scope(OTHER_CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK, HISTORY);
+		track(OTHER_CHUNK, OTHER_HISTORY);
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+		source.answer(OTHER_CHUNK, unchanged(OTHER_CHUNK, TICK + 1, VERSION));
+		assertEquals(1, driver.tail(noEntities(), TICK + 1).orElseThrow().sequence(),
+			"the first cycle goes out, so the producer holds the frontier it produced");
+
+		// The next tick loses one chunk: the other one is captured and its frontier moves, and nothing is emitted.
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 2, VERSION));
+		source.refuseNext(OTHER_CHUNK, "native source changed outside the supported slots");
+		assertTrue(driver.tail(noEntities(), TICK + 2).isEmpty(), "a lost chunk stops this tick's cycle");
+
+		// The tick after it is clean, and it has to produce the session's second cycle rather than being refused for
+		// a frontier the producer never saw emitted.
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 3, VERSION));
+		assertEquals(2, driver.tail(noEntities(), TICK + 3).orElseThrow().sequence(),
+			"the tick after an abandoned one still produces a cycle");
+	}
+
+	@Test
+	void aChunkTheLevelNoLongerHoldsIsDroppedInsteadOfStoppingTheCycle() {
+		// A view chunk the player walks away from unloads, and a chunk the level does not hold cannot be captured.
+		// Counting that as a lost row stopped every cycle of the unit the child owned, for as long as the chunk stayed
+		// unloaded - a child that owns a unit and never simulates it.
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		source.answer(OTHER_CHUNK, new ResidentChunkSourceDriver.Baseline(scope(OTHER_CHUNK),
+			boundary(TICK, VERSION), new byte[] {1}));
+		track(CHUNK, HISTORY);
+		track(OTHER_CHUNK, OTHER_HISTORY);
+		source.answer(CHUNK, unchanged(CHUNK, TICK + 1, VERSION));
+		source.unload(OTHER_CHUNK);
+
+		assertEquals(1, driver.tail(noEntities(), TICK + 1).orElseThrow().sequence(),
+			"a chunk the level no longer holds is dropped, and the rest of the unit still produces its cycle");
+		assertEquals(1, driver.trackedCount(), "only the unloaded chunk is dropped");
+	}
+
+	@Test
 	void aTrackedChunkIsNotTrackedWhenItsBaselineIsRefused() {
 		source.answer(CHUNK, unchanged(CHUNK, TICK, VERSION));
 
@@ -392,11 +504,20 @@ class SubServerCycleDriverTest {
 	/** A source the test answers by hand, so the driver's own decisions are what is measured. */
 	private static final class FakeSource implements SubServerCycleDriver.Source {
 		private final Map<ChunkPos, Deque<ResidentChunkSourceDriver.Output>> answers = new HashMap<>();
+		private final Map<ChunkPos, String> refusals = new HashMap<>();
+		private final java.util.Set<ChunkPos> unloaded = new java.util.HashSet<>();
+		private final java.util.Map<ChunkPos, java.util.List<Long>> askedBy = new java.util.HashMap<>();
+		private final java.util.Map<ChunkPos, String> expiries = new java.util.HashMap<>();
 		private final List<String> calls = new ArrayList<>();
 		private final List<Long> asked = new ArrayList<>();
 
 		void answer(ChunkPos chunk, ResidentChunkSourceDriver.Output output) {
 			answers.computeIfAbsent(chunk, key -> new ArrayDeque<>()).addLast(output);
+		}
+
+		/** The next capture for this chunk refuses the way the real track does when its preconditions fail. */
+		void refuseNext(ChunkPos chunk, String reason) {
+			refusals.put(chunk, reason);
 		}
 
 		@Override
@@ -411,6 +532,16 @@ class SubServerCycleDriverTest {
 				List<? extends Entity> entities) {
 			calls.add("tail");
 			asked.add(logical);
+			askedBy.computeIfAbsent((ChunkPos) attempt, key -> new java.util.ArrayList<>()).add(logical);
+			if (unloaded.contains((ChunkPos) attempt)) {
+				// The real track refuses a capture for a chunk the level no longer holds, and the driver tells that
+				// apart from a row it could not produce.
+				throw new ResidentChunkSourceTrack.SourceExpired("native source authority or eligibility expired");
+			}
+			var refusal = refusals.remove((ChunkPos) attempt);
+			if (refusal != null) throw new IllegalArgumentException(refusal);
+			var expired = expiries.remove((ChunkPos) attempt);
+			if (expired != null) throw new ResidentChunkSourceTrack.SourceExpired(expired);
 			var queue = answers.get((ChunkPos) attempt);
 			return queue == null || queue.isEmpty() ? Optional.empty() : Optional.of(queue.removeFirst());
 		}
@@ -419,6 +550,60 @@ class SubServerCycleDriverTest {
 		public void retire(Object attempt) {
 			calls.add("retire");
 		}
+
+		void expireNext(ChunkPos chunk, String reason) {
+			expiries.put(chunk, reason);
+		}
+
+		@Override
+		public boolean resident(ChunkPos chunk) {
+			return !unloaded.contains(chunk);
+		}
+
+		void unload(ChunkPos chunk) {
+			unloaded.add(chunk);
+		}
+	}
+
+	/**
+	 * A track's authority is the generation it was started under. A caller taking a unit over has to know whether the
+	 * track it finds is the one it would start, or it keeps a track every capture is refused from - which is how a child
+	 * came to own a unit it never simulated.
+	 */
+	@Test
+	void aTrackReportsTheGenerationItRunsAt() {
+		assertEquals(OptionalLong.empty(), driver.trackedGeneration(CHUNK),
+			"a chunk nothing tracks runs at no generation");
+
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+
+		assertEquals(OptionalLong.of(GENERATION), driver.trackedGeneration(CHUNK),
+			"a tracked chunk reports the generation its scope carries");
+	}
+
+	/**
+	 * The commit hands the unit over at a newer generation than the preparation ran at, so the child has to start its
+	 * track again there. The re-track replaces the preparation's track: two tracks for one chunk would each capture it
+	 * and the frontier would name it twice.
+	 */
+	@Test
+	void aChunkRetrackedAtANewerGenerationReplacesTheTrackItPrepared() {
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(scope(CHUNK), boundary(TICK, VERSION),
+			new byte[] {1}));
+		track(CHUNK);
+
+		var committed = new ChunkCatchUp.Scope(ATTEMPT, DIMENSION, CHUNK, GENERATION + 1);
+		source.answer(CHUNK, new ResidentChunkSourceDriver.Baseline(committed, boundary(TICK + 1, VERSION),
+			new byte[] {1}));
+		assertTrue(driver.track(null, committed, SELECTED, boundary(TICK + 1, VERSION), HISTORY, List.of()),
+			"the committed unit's baseline is accepted");
+
+		assertEquals(OptionalLong.of(GENERATION + 1), driver.trackedGeneration(CHUNK),
+			"the track runs at the generation the unit was committed at");
+		assertEquals(1, driver.trackedCount(),
+			"the re-track replaced the preparation's track instead of adding a second one");
 	}
 
 	/** The frontier a seeded track starts from, which the first projection is checked against. */

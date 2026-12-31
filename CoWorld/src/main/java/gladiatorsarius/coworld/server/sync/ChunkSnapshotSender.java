@@ -8,9 +8,11 @@ import net.minecraft.world.level.ChunkPos;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -102,6 +104,16 @@ public final class ChunkSnapshotSender {
 	private final ServerChunkBoundaries.Ticks ticks;
 	private final Hashes hashes;
 	private final Map<UUID, BackgroundSyncQueue> queues = new HashMap<>();
+	/**
+	 * When each offered chunk was last sent to a session. A unit is prepended every tick while it is being prepared, so
+	 * without this it would be sent again and again, and a destination whose intake is busy would spend its room on
+	 * the same column. It is not sent only once either: a snapshot the destination refuses is one it never installs, so
+	 * a unit's chunk is offered again after {@link #RESEND_TICKS}. Cleared once the session is preparing nothing.
+	 */
+	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, Long>> delivered = new HashMap<>();
+
+	/** How long a unit's chunk waits before it is offered again, in case the destination refused the first one. */
+	static final int RESEND_TICKS = 20;
 
 	public ChunkSnapshotSender(Boundaries boundaries, Captures captures, ServerCaptureBudget budget,
 			ServerChunkBoundaries.Ticks ticks) {
@@ -123,15 +135,62 @@ public final class ChunkSnapshotSender {
 	 * <p>The caller supplies the same ordering inputs the docs name: the two authoritative player samples, the
 	 * session's ownership and view chunks in the current dimension, and the stored background chunks per dimension.
 	 */
+	/**
+	 * Offer one chunk to this session again on its next tick, whatever the resend window says.
+	 *
+	 * <p>A unit chunk is otherwise offered again only after {@link #RESEND_TICKS}, which is right for a plan that is
+	 * merely slow and wrong for a destination whose copy has to keep up with a tick that cannot be stated as a record:
+	 * the recovery delta-sync.md names is a fresh snapshot at the tick it could not state, so the window is cleared for
+	 * that chunk and the next call prepends it. A chunk this session was never sent has nothing to clear and is in the
+	 * plan anyway.
+	 */
+	public void resend(UUID sessionId, Identifier dimension, ChunkPos chunk) {
+		Objects.requireNonNull(sessionId, "session");
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(chunk, "chunk");
+		var sent = delivered.get(sessionId);
+		if (sent != null) sent.remove(new ChunkHashComparer.ChunkKey(dimension, chunk));
+	}
+
 	public Optional<SnapshotPackets.Snapshot> next(UUID sessionId, BackgroundSyncQueue.PlayerSample previous,
 			BackgroundSyncQueue.PlayerSample current, Collection<ChunkPos> ownership, Collection<ChunkPos> view,
 			Map<Identifier, ? extends Collection<ChunkPos>> background) {
+		return next(sessionId, previous, current, ownership, view, background, List.of());
+	}
+
+	/**
+	 * The same plan, with the chunks a unit being prepared needs first.
+	 *
+	 * @param preparing the chunks of this session's active offers, which go to the front of the plan
+	 */
+	public Optional<SnapshotPackets.Snapshot> next(UUID sessionId, BackgroundSyncQueue.PlayerSample previous,
+			BackgroundSyncQueue.PlayerSample current, Collection<ChunkPos> ownership, Collection<ChunkPos> view,
+			Map<Identifier, ? extends Collection<ChunkPos>> background, Collection<ChunkPos> preparing) {
 		Objects.requireNonNull(sessionId, "session");
 		Objects.requireNonNull(current, "current sample");
 		Objects.requireNonNull(ownership, "ownership chunks");
 		Objects.requireNonNull(view, "view chunks");
 		Objects.requireNonNull(background, "background chunks");
+		Objects.requireNonNull(preparing, "preparing chunks");
 		BackgroundSyncQueue queue = queues.computeIfAbsent(sessionId, key -> new BackgroundSyncQueue());
+		// A unit being prepared does not wait for the rest of the plan: the destination can prepare nothing else, and
+		// the plan already holds hundreds of chunks the destination will refuse because it was offered none of them.
+		var sent = delivered.computeIfAbsent(sessionId, key -> new java.util.HashMap<>());
+		if (preparing.isEmpty()) {
+			sent.clear();
+		} else {
+			long now = ticks.completedTick();
+			var fresh = new java.util.ArrayList<ChunkPos>();
+			for (var position : preparing) {
+				if (position == null) continue;
+				var key = new ChunkHashComparer.ChunkKey(current.dimension(), position);
+				var last = sent.get(key);
+				if (last != null && now - last < RESEND_TICKS) continue;
+				sent.put(key, now);
+				fresh.add(position);
+			}
+			queue.prepend(current.dimension(), fresh);
+		}
 		// Plan only when nothing is pending: a replan replaces the pending order, so replanning on every call would
 		// send the first chunk again and never reach the rest of the plan.
 		Optional<BackgroundSyncQueue.Chunk> next = queue.beginNext();
@@ -180,6 +239,7 @@ public final class ChunkSnapshotSender {
 	/** Drop this session's queue and its place in the capture budget; it will receive nothing more. */
 	public void retire(UUID sessionId) {
 		queues.remove(Objects.requireNonNull(sessionId, "session"));
+		delivered.remove(sessionId);
 		budget.release(sessionId);
 	}
 

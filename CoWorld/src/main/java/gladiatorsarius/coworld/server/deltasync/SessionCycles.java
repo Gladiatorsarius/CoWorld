@@ -143,7 +143,7 @@ public final class SessionCycles {
 			return Optional.empty();
 		}
 		retired = true;
-		handovers.abandon(session);
+		handovers.abandon(session, now);
 		var reclaimed = ledger.reclaim(session);
 		cycles.retireOwnership(now);
 		CoWorldLog.debug("[disconnect] session timed out session={} reclaimed={} kept={}",

@@ -175,6 +175,11 @@ public final class LiveClaimFacts implements ClaimRounds.Facts {
     }
 
     @Override
+    public boolean admitted(UUID sessionId) {
+        return readiness.admitted(sessionId);
+    }
+
+    @Override
     public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
         var chunks = unmoddedChunks().get(unit.dimension());
         return chunks != null && chunks.contains(member.pack());

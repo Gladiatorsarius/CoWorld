@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ModStateVerdict;
 import gladiatorsarius.coworld.server.sync.ModStateClassifier.Policy;
@@ -78,8 +80,15 @@ public final class TableModStateEvidence implements ModStateEvidence {
             selected.add(new RequiredMod(revision, behaviors));
             declarations.put(revision, entry.get().behaviors());
         }
-        return new TableModStateEvidence(
-            ModStateLaunchVerdict.forLaunch(java.util.Optional.of(ModStateClassifier.classify(selected, declarations))));
+        var decision = ModStateClassifier.classify(selected, declarations);
+        if (decision instanceof ModStateClassifier.Declined) {
+            // The verdict alone says a launch is refused; this says which mod refused it and which behavior it could not
+            // ground, which is the difference between a pin that no longer matches and a file the table does not know.
+            var declined = (ModStateClassifier.Declined) decision;
+            CoWorldLog.debug("[handshake] mod-state declined mod={} behavior={}",
+                declined.revision().modId(), declined.behavior().orElse("none"));
+        }
+        return new TableModStateEvidence(ModStateLaunchVerdict.forLaunch(java.util.Optional.of(decision)));
     }
 
     @Override

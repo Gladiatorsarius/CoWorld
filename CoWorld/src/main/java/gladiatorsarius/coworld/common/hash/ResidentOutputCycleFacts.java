@@ -58,8 +58,11 @@ public final class ResidentOutputCycleFacts {
 			var delta = change.metadata();
 			result = delta.result();
 			if (!expectedScope.equals(delta.scope()) || delta.baseVersion() != prior.version()
-				|| result.version() - prior.version() != 1
-				|| !BlockEventCapture.inChunk(change.selected(), chunk.x(), chunk.z())) return Optional.empty();
+				|| result.version() - prior.version() != 1) return Optional.empty();
+			// A record is this chunk's whole change set for the tick, so every slot it names has to belong to it.
+			for (var slot : change.slots()) {
+				if (!BlockEventCapture.inChunk(slot.position(), chunk.x(), chunk.z())) return Optional.empty();
+			}
 			changed = true;
 		} else {
 			return Optional.empty();

@@ -8,6 +8,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -156,11 +157,15 @@ public final class ResidentChunkSourceTrack {
 		try {
 			Objects.requireNonNull(entities, "entities");
 			if (boundary.completedTick() == Long.MAX_VALUE || logical != boundary.completedTick() + 1) {
-				throw new IllegalArgumentException("native source missed the exact next completed tick");
+				// The numbers travel with the refusal: a track anchored at one boundary and a driver asking for another
+				// is a different fault from a tail that ran late, and the line is the only place that can tell them apart.
+				throw new IllegalArgumentException("native source missed the exact next completed tick asked=" + logical
+					+ " boundary=" + boundary.completedTick());
 			}
 			long captureTick = level.getGameTime();
 			if (childTick == Long.MAX_VALUE || captureTick != childTick + 1) {
-				throw new IllegalArgumentException("native source missed the level's exact next completed tick");
+				throw new IllegalArgumentException("native source missed the level's exact next completed tick expected="
+					+ (childTick == Long.MAX_VALUE ? -1 : childTick + 1) + " level=" + captureTick);
 			}
 			byte[] bytes = ScheduledTickClock.shifted(capture(level, target, captureTick, entities, partitions, current),
 				offset, limits);
@@ -196,24 +201,26 @@ public final class ResidentChunkSourceTrack {
 				boundary = new ChunkCatchUp.Boundary(logical, boundary.version());
 				return Optional.empty();
 			}
-			BlockSectionFormat.PaletteEntry oldEntry = entry(oldRoot, selected);
-			ResidentChunkDeltaInstall.SlotState from = slotState(oldEntry);
-			BlockSectionFormat.PaletteEntry newEntry = entry(newRoot, selected);
-			ResidentChunkDeltaInstall.SlotState to = slotState(newEntry);
-			if (from == to) throw new IllegalArgumentException("native source changed outside the supported slot");
-			BlockSectionFormat.setState(oldRoot.getList("blocks")
-					.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list")),
-				sectionY(selected.getY()),
-				BlockSectionFormat.cellIndex(selected.getX() & 15, selected.getY() & 15, selected.getZ() & 15),
-				newEntry.state(), newEntry.properties());
+			List<ResidentChunkDeltaInstall.Slot> changes = changedSlots(oldRoot, newRoot);
+			var blockList = oldRoot.getList("blocks")
+				.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
+			for (var slot : changes) {
+				var position = slot.position();
+				BlockSectionFormat.setState(blockList, sectionY(position.getY()),
+					BlockSectionFormat.cellIndex(position.getX() & 15, position.getY() & 15, position.getZ() & 15),
+					slot.to().id(), new CompoundTag());
+			}
 			CanonicalWriter writer = new CanonicalWriter().rootCompound();
 			CanonicalNbt.putAll(oldRoot, writer);
 			if (!Arrays.equals(writer.end().toByteArray(), bytes)) {
-				throw new IllegalArgumentException("native source changed outside the supported slot");
+				// The cells themselves did change, so this is not a change elsewhere in the chunk: writing every one of
+				// them did not reproduce the capture, which means the tick carries more than those writes.
+				throw new IllegalArgumentException(
+					"native source cannot express the tick's slot changes in one record");
 			}
 			ChunkCatchUp.Boundary result = new ChunkCatchUp.Boundary(logical, Math.incrementExact(boundary.version()));
 			ChunkCatchUp.Delta metadata = new ChunkCatchUp.Delta(scope, boundary.version(), result);
-			ResidentChunkDeltaInstall.Change change = new ResidentChunkDeltaInstall.Change(metadata, selected, from, to,
+			ResidentChunkDeltaInstall.Change change = new ResidentChunkDeltaInstall.Change(metadata, changes,
 				CanonicalChunkHasher.hex(CanonicalChunkHasher.hash(bytes)));
 			this.previous = bytes;
 			this.childTick = captureTick;
@@ -222,6 +229,19 @@ public final class ResidentChunkSourceTrack {
 		} catch (RuntimeException | Error failure) {
 			this.previous = null;
 			throw failure;
+		}
+	}
+
+	/**
+	 * The chunk's authority or eligibility expired between the tail and the capture - the unit changed hands while this
+	 * row was being produced. It is a refusal of this chunk's row, not a fault: the caller drops the track and the child
+	 * keeps ticking, because a throw from the produce tail ends the child and every link after it fails with "no child
+	 * link". It is its own type so a wrong-thread or broken-precondition {@link IllegalStateException} still ends the
+	 * tick loudly.
+	 */
+	public static final class SourceExpired extends IllegalStateException {
+		public SourceExpired(String message) {
+			super(message);
 		}
 	}
 
@@ -235,13 +255,65 @@ public final class ResidentChunkSourceTrack {
 			RngCapture.Partitions partitions, BooleanSupplier current) {
 		Objects.requireNonNull(current, "current");
 		if (target.getClass() != LevelChunk.class) throw new IllegalArgumentException("not a plain native level chunk");
-		if (!current.getAsBoolean()) throw new IllegalStateException("native source authority or eligibility expired");
+		if (!current.getAsBoolean()) throw new SourceExpired("native source authority or eligibility expired");
 		// The produce tail's capture leaves the published light out: the light is the destination's to publish, and
 		// reading it here would take the publication gate, which a produce tail may not wait on or fail for.
 		byte[] bytes = ChunkSnapshotCapture.captureAtTickTailWithoutPublishedLight(level, target, completed,
 			List.copyOf(entities), partitions);
-		if (!current.getAsBoolean()) throw new IllegalStateException("native source authority or eligibility expired");
+		if (!current.getAsBoolean()) throw new SourceExpired("native source authority or eligibility expired");
 		return bytes;
+	}
+
+	/**
+	 * Every cell these two captures disagree about, in canonical order, bounded by what one record carries. The caller
+	 * proves the tick by substituting all of them; a cell the source may not carry - an edge cell another owner's border
+	 * decides, an unsupported state, a block entity's slot - refuses the whole tick instead of being skipped, because a
+	 * partial change set would install a state the producer never produced.
+	 */
+	private List<ResidentChunkDeltaInstall.Slot> changedSlots(CompoundTag before, CompoundTag after) {
+		var beforeRows = before.getList("blocks")
+			.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
+		var afterRows = after.getList("blocks")
+			.orElseThrow(() -> new IllegalArgumentException("the chunk capture carries no block list"));
+		if (beforeRows.size() != afterRows.size()) {
+			throw new IllegalArgumentException("native source changed the chunk's section rows");
+		}
+		var changes = new ArrayList<ResidentChunkDeltaInstall.Slot>();
+		for (int row = 0; row < beforeRows.size(); row++) {
+			var beforeSection = BlockSectionFormat.decodeSection((CompoundTag) beforeRows.get(row));
+			var afterSection = BlockSectionFormat.decodeSection((CompoundTag) afterRows.get(row));
+			if (beforeSection.y() != afterSection.y()) {
+				throw new IllegalArgumentException("native source changed the chunk's section order");
+			}
+			for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) {
+				var oldEntry = beforeSection.entry(cell);
+				var newEntry = afterSection.entry(cell);
+				if (BlockSectionFormat.key(oldEntry.state(), oldEntry.properties())
+					.equals(BlockSectionFormat.key(newEntry.state(), newEntry.properties()))) {
+					continue;
+				}
+				// A section row carries its own block Y, so a cell's Y is that row's Y plus the cell's index inside it.
+				var position = new BlockPos((target.getPos().x() << 4) + (cell & 15),
+					beforeSection.y() + (cell >> 8), (target.getPos().z() << 4) + ((cell >> 4) & 15));
+				// An edge cell is the border band's, not this record's: the destination's own restore refuses an edge
+				// position, so a record that carried one could never be installed. The tick is refused whole instead
+				// of being split, and the chain takes its documented recovery, a fresh snapshot of the chunk.
+				if (onChunkEdge(position)) {
+					throw new IllegalArgumentException(
+						"native source changed an edge cell another owner's border decides");
+				}
+				if (target.isOutsideBuildHeight(position)) {
+					throw new IllegalArgumentException("native source changed a cell outside the chunk's height");
+				}
+				changes.add(new ResidentChunkDeltaInstall.Slot(position, slotState(oldEntry), slotState(newEntry)));
+				if (changes.size() > ResidentChangeRecord.MAX_SLOTS) {
+					throw new IllegalArgumentException(
+						"native source changed more slots in one tick than one record carries");
+				}
+			}
+		}
+		if (changes.isEmpty()) throw new IllegalArgumentException("native source changed outside the supported slots");
+		return changes;
 	}
 
 	private static BlockSectionFormat.PaletteEntry entry(CompoundTag root, BlockPos slot) {

@@ -57,10 +57,12 @@ class RedstoneSetGraphTest {
     }
 
     @Test
-    void missingOtherBordersCannotProveAConnectedPairIsComplete() {
+    void aTrackedNeighbourWithoutAVerdictCannotProveAConnectedPairIsComplete() {
         var graph = graph(Coverage.COMPLETE);
         graph.observe(A, FIRST);
         graph.observe(B, FIRST);
+        // C is tracked, so its border with B is an unproven seam rather than the edge of the tracked region.
+        graph.observe(C, FIRST);
         publish(graph, AB, FIRST, FIRST, Set.of(AB));
 
         assertEquals(new RedstoneSetGraph.Component(Status.MISSING, Set.of(A, B)), graph.component(A));
@@ -155,12 +157,48 @@ class RedstoneSetGraphTest {
         assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, SQUARE), graph.component(A));
     }
 
+    /**
+     * A retired chunk is one this server is not simulating, so the seams beside it are the edge of the tracked
+     * region and the remaining set stays whole instead of being refused: a boundary stamped MISSING by the retire
+     * is not an unproven seam, because no capture here could ever settle a chunk that is not loaded.
+     */
     @Test
-    void retiringAChunkInvalidatesPreviouslyCompleteComponents() {
+    void retiringAChunkLeavesItsNeighboursAsTheEdgeOfTheTrackedRegion() {
         var graph = square(Coverage.COMPLETE);
         graph.retire(B);
 
-        assertEquals(new RedstoneSetGraph.Component(Status.MISSING, Set.of(A, C, D)), graph.component(A));
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(A, C, D)), graph.component(A));
+    }
+
+    /**
+     * The other half of that rule: a chunk that comes back is tracked again with no verdict, so its seams are
+     * unproven until a capture settles them and the set is not offered in pieces while they are. Once both seams
+     * are captured the connected set merges again.
+     */
+    @Test
+    void aChunkThatComesBackLeavesTheSeamUnprovenUntilItIsCapturedAgain() {
+        var graph = square(Coverage.COMPLETE);
+        graph.retire(B);
+        graph.observe(B, NEW_OWNER);
+
+        assertEquals(new RedstoneSetGraph.Component(Status.MISSING, Set.of(A, C, D)), graph.component(A),
+            "a neighbour tracked again with no verdict is an unproven seam, so the set beside it is not ranked");
+
+        publish(graph, AB, FIRST, NEW_OWNER, Set.of(AB));
+        assertEquals(new RedstoneSetGraph.Component(Status.MISSING, Set.of(A, B, C, D)), graph.component(A),
+            "one captured seam is not the whole set: the other boundaries of the returning chunk are unproven too");
+
+        // Every boundary of the returning chunk has to be captured, not only the two inside the set: a border
+        // toward a chunk this server tracks again carries the retire's stamp until a capture replaces it.
+        for (var border : Boundary.around(B)) {
+            if (border.equals(AB) || border.equals(BC)) continue;
+            publish(graph, border, border.first().equals(B) ? NEW_OWNER : FIRST,
+                border.second().equals(B) ? NEW_OWNER : FIRST, Set.of(AB, BC));
+        }
+        publish(graph, BC, NEW_OWNER, FIRST, Set.of(AB, BC));
+
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, SQUARE), graph.component(A),
+            "with every seam of the returning chunk captured, the connected set is whole again");
     }
 
     @Test
@@ -300,10 +338,43 @@ class RedstoneSetGraphTest {
     }
 
     @Test
-    void previewRefusesAPairWithMissingSurroundingBorders() {
+    void anUntrackedNeighbourOwnedByAUnitStillRefusesTheComponent() {
+        // The neighbour is not tracked here, but a unit of this server simulates it, so its seam is unreadable
+        // rather than the edge of the tracked region: reading it as an edge would give one seam two authorities.
+        var graph = new RedstoneSetGraph(new BorderBandIndex(DIMENSION, -64, 320, registry(Coverage.COMPLETE,
+            bands -> List.of())), chunk -> chunk.equals(new Chunk(-2, -3)));
+        graph.observe(A, FIRST);
+        graph.observe(B, FIRST);
+        publish(graph, AB, FIRST, FIRST, Set.of(AB));
+
+        var component = graph.component(A);
+        assertEquals(Status.MISSING, component.status(),
+            "an owned neighbour this server does not track is an unreadable seam, not a region edge");
+        assertTrue(component.chunks().contains(A));
+    }
+
+    @Test
+    void aNeighbourThatStartsBeingTrackedRefusesThePairUntilItsSeamHasAVerdictThenMerges() {
         var graph = graph(Coverage.COMPLETE);
         graph.observe(A, FIRST);
         graph.observe(B, FIRST);
+        publish(graph, AB, FIRST, FIRST, Set.of(AB));
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(A, B)), graph.component(A));
+
+        // C starts ticking, so the seam it shares with B is unproven until it is captured.
+        graph.observe(C, FIRST);
+        assertEquals(new RedstoneSetGraph.Component(Status.MISSING, Set.of(A, B)), graph.component(A));
+
+        publish(graph, BC, FIRST, FIRST, Set.of(AB, BC));
+        assertEquals(new RedstoneSetGraph.Component(Status.RESOLVED, Set.of(A, B, C)), graph.component(A));
+    }
+
+    @Test
+    void previewRefusesAPairWithATrackedNeighbourThatHasNoVerdict() {
+        var graph = graph(Coverage.COMPLETE);
+        graph.observe(A, FIRST);
+        graph.observe(B, FIRST);
+        graph.observe(C, FIRST);
         publish(graph, AB, FIRST, FIRST, Set.of());
 
         var preview = graph.preview(AB, proposed(AB, FIRST, "test:link"), band(AB, B, FIRST));

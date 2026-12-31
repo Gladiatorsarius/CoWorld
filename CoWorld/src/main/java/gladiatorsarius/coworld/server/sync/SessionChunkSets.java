@@ -18,6 +18,10 @@ import java.util.UUID;
  * of the view radius. A chunk in both appears once, in the ownership set, because the ordering queue keeps the first
  * class a chunk is offered in.
  *
+ * <p>A chunk the session holds an active offer for comes first of all. The destination can prepare nothing until its
+ * snapshot arrives, so a unit that waits behind the view square waits for as long as that square takes - and the offer
+ * timeout does not care how long the queue is.
+ *
  * <p>Background chunks are not included: they are existing stored world chunks outside both squares, which needs the
  * store rather than the ledger, and the docs forbid generating terrain to fill the cache. An empty background set is a
  * smaller cache, not a wrong order.
@@ -30,11 +34,25 @@ public final class SessionChunkSets {
 		Optional<UUID> ownerSessionOf(Identifier dimension, ChunkPos position);
 	}
 
-	/** The two ordered classes this session's snapshots start from. */
-	public record Sets(List<ChunkPos> ownership, List<ChunkPos> view) {
+	/** The chunks a session is preparing under an active offer, which its snapshots have to start with. */
+	public interface Preparing {
+		/** No session is preparing anything. */
+		Preparing NONE = (dimension, session) -> List.of();
+
+		List<ChunkPos> chunks(Identifier dimension, UUID session);
+	}
+
+	/** The two ordered classes this session's snapshots start from, and the unit it is preparing ahead of both. */
+	public record Sets(List<ChunkPos> preparing, List<ChunkPos> ownership, List<ChunkPos> view) {
 		public Sets {
+			preparing = List.copyOf(preparing);
 			ownership = List.copyOf(ownership);
 			view = List.copyOf(view);
+		}
+
+		/** The sets of a session that is preparing nothing. */
+		public Sets(List<ChunkPos> ownership, List<ChunkPos> view) {
+			this(List.of(), ownership, view);
 		}
 	}
 
@@ -49,17 +67,35 @@ public final class SessionChunkSets {
 	 */
 	public static Sets around(Identifier dimension, ChunkPos center, int ownershipRadius, int viewRadius,
 			UUID session, Owners owners) {
+		return around(dimension, center, ownershipRadius, viewRadius, session, owners, Preparing.NONE);
+	}
+
+	/**
+	 * The ownership and view squares around one centre, with the chunks this session is preparing ahead of both.
+	 *
+	 * @param preparing the units this session holds an active offer for, which come first whatever the squares hold
+	 */
+	public static Sets around(Identifier dimension, ChunkPos center, int ownershipRadius, int viewRadius,
+			UUID session, Owners owners, Preparing preparing) {
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(center, "center");
 		Objects.requireNonNull(session, "session");
 		Objects.requireNonNull(owners, "owners");
+		Objects.requireNonNull(preparing, "preparing");
 		if (ownershipRadius < 0 || viewRadius < 0) throw new IllegalArgumentException("negative radius");
+		var offeredUnits = new ArrayList<ChunkPos>();
 		var ownership = new ArrayList<ChunkPos>();
 		var view = new ArrayList<ChunkPos>();
+		var offered = new java.util.HashSet<ChunkPos>();
+		for (var position : preparing.chunks(dimension, session)) {
+			if (position == null || !offered.add(position)) continue;
+			offeredUnits.add(position);
+		}
 		int reach = Math.max(ownershipRadius, viewRadius);
 		for (int dx = -reach; dx <= reach; dx++) {
 			for (int dz = -reach; dz <= reach; dz++) {
 				var position = new ChunkPos(center.x() + dx, center.z() + dz);
+				if (offered.contains(position)) continue; // A unit being prepared is offered once, first.
 				boolean inOwnership = Math.max(Math.abs(dx), Math.abs(dz)) <= ownershipRadius;
 				if (inOwnership && owners.ownerSessionOf(dimension, position).filter(session::equals).isPresent()) {
 					ownership.add(position);
@@ -68,6 +104,6 @@ public final class SessionChunkSets {
 				}
 			}
 		}
-		return new Sets(ownership, view);
+		return new Sets(offeredUnits, ownership, view);
 	}
 }

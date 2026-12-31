@@ -144,7 +144,7 @@ public final class ClaimRoundGameTest {
 	}
 
 	/** The middle of a unit's chunks, so a claimant stands well inside whatever the component turned out to be. */
-	private static ChunkPos centre(java.util.Set<Chunk> chunks) {
+	public static ChunkPos centre(java.util.Set<Chunk> chunks) {
 		int minX = Integer.MAX_VALUE;
 		int maxX = Integer.MIN_VALUE;
 		int minZ = Integer.MAX_VALUE;
@@ -159,7 +159,7 @@ public final class ClaimRoundGameTest {
 	}
 
 	/** A tracked neighbourhood with a dust line across one border, captured through the live capture path. */
-	private static Fixture fixture(GameTestHelper helper) {
+	public static Fixture fixture(GameTestHelper helper) {
 		Status last = null;
 		for (int location = 0; location < LOCATIONS; location++) {
 			var fixture = attempt(helper, 200 + location * 96);
@@ -226,11 +226,12 @@ public final class ClaimRoundGameTest {
 		if (driver.queued() > 0) {
 			throw helper.assertionException("the capture left " + driver.queued() + " bands queued");
 		}
-		return new Fixture(topology, dimension, Identifier.parse(dimension), west, east, boundary);
+		return new Fixture(topology, driver, dimension, Identifier.parse(dimension), west, east, boundary);
 	}
 
-	private record Fixture(BorderTopology topology, String dimension, Identifier dimensionId, Chunk west, Chunk east,
-					   Boundary boundary) {
+	/** The tracked neighbourhood one game test ranks against, shared with the claim-readiness test. */
+	public record Fixture(BorderTopology topology, BorderBandCaptureDriver driver, String dimension,
+						  Identifier dimensionId, Chunk west, Chunk east, Boundary boundary) {
 	}
 
 	/** A round's facts held fixed, so the game test checks the sampling and the reservation, not the sync lane. */

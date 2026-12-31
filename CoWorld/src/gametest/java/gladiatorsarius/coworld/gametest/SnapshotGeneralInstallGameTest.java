@@ -5,6 +5,8 @@ import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.ResidentChunkLightBoundary;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.hash.BlockEventCapture;
+import gladiatorsarius.coworld.common.hash.BlockSectionFormat;
+import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
@@ -33,6 +35,7 @@ import net.minecraft.world.level.levelgen.LegacyRandomSource;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -370,6 +373,78 @@ public final class SnapshotGeneralInstallGameTest {
 	}
 
 	/**
+	 * A tick's whole slot set is written, or none of it is. The read-only verifier is the one thing that can fail after
+	 * the writes, so this throws from it and reads both cells back: a set that kept its first write would leave the
+	 * chunk holding a state no producer ever produced, which is the failure the rollback exists for.
+	 */
+	@GameTest
+	public void aRefusedMultiSlotRestorePutsEverySlotBack(GameTestHelper helper) {
+		var base = helper.absolutePos(new BlockPos(2, 1, 2));
+		var position = new ChunkPos(base.getX() >> 4, base.getZ() >> 4);
+		var outcome = new AtomicReference<String>("not run");
+		var problem = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (!"not run".equals(outcome.get()) || problem.get() != null) return;
+			var level = helper.getLevel();
+			try {
+				var chunk = level.getChunk(position.x(), position.z());
+				int y = ground(level, position, 4) - 3;
+				var first = new BlockPos(position.getMinBlockX() + 4, y, position.getMinBlockZ() + 4);
+				var second = new BlockPos(position.getMinBlockX() + 6, y, position.getMinBlockZ() + 6);
+				var stone = Blocks.STONE.defaultBlockState();
+				// Both cells start as the state the caller will claim they held, so the restore's own old-state check
+				// passes and the refusal below can only come from the verifier.
+				level.setBlock(first, stone, 3);
+				level.setBlock(second, stone, 3);
+				var source = ChunkSnapshotCapture.captureAtTickTail(level, chunk, level.getGameTime(), List.of(),
+					partitions(position));
+				var root = SnapshotAdapter.decodeRoot(source, LIMITS, level.dimension().identifier(), position);
+				var blocks = root.getList("blocks").orElseThrow();
+				for (var cell : List.of(first, second)) {
+					BlockSectionFormat.setState(blocks, (cell.getY() >> 4) << 4,
+						BlockSectionFormat.cellIndex(cell.getX() & 15, cell.getY() & 15, cell.getZ() & 15),
+						"minecraft:andesite", new CompoundTag());
+				}
+				var unit = new TransferUnit(level.dimension().identifier(), Set.of(position));
+				var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(position,
+					level.getGameTime(), 1, GENERATION, root)));
+				try {
+					ResidentChunkBlockRestore.replaceAtPausedTickTail(level, chunk, Map.of(first, stone, second, stone),
+						batch, () -> {
+							throw new IllegalStateException("refused for the rollback test");
+						});
+					problem.set("the restore accepted a verifier that refused");
+					return;
+				} catch (IllegalStateException rolledBack) {
+					if (!String.valueOf(rolledBack.getMessage()).contains("rolled back")) {
+						problem.set("the restore failed without rolling back: " + rolledBack);
+						return;
+					}
+				}
+				if (chunk.getBlockState(first) != stone || chunk.getBlockState(second) != stone) {
+					problem.set("a slot kept its write: first=" + chunk.getBlockState(first) + " second="
+						+ chunk.getBlockState(second));
+					return;
+				}
+				outcome.set("both slots were put back");
+			} catch (PublishedLightGate.Busy busy) {
+				// The engine's worker held the publication while this tail read it. That is the gate's expected
+				// one-shot refusal and every other caller retries it at a later tail, so this one does too instead of
+				// calling a busy engine a failure: writing the two cells above queues light for this column, and the
+				// capture right after it races that publication.
+				return;
+			} catch (RuntimeException failed) {
+				problem.set(failed.getClass().getName() + ": " + failed.getMessage());
+			}
+		});
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue("both slots were put back".equals(outcome.get()),
+				"the restore never ran: " + outcome.get());
+		});
+	}
+
+	/**
 	 * The boundary block-event section refuses a row that names a block the registry does not hold, and the refusal
 	 * leaves the live queue as it found it: the section stages before it writes, so a rejected row never reaches the
 	 * level's own queue and the event the fixture raised is still pending afterwards, unchanged.
@@ -429,6 +504,10 @@ public final class SnapshotGeneralInstallGameTest {
 					}
 				}
 				outcome.set(present ? "ok" : "the fixture's event is not in the queue after the refusal: " + kept);
+			} catch (PublishedLightGate.Busy busy) {
+				// The engine's worker held the publication while this tail read it: the gate's expected one-shot
+				// refusal, which every caller retries at a later tail rather than reporting as a failure.
+				return;
 			} catch (RuntimeException failure) {
 				problem.set(failure.toString());
 			}

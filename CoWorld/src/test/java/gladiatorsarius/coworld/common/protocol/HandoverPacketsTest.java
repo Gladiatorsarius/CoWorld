@@ -325,6 +325,43 @@ class HandoverPacketsTest {
 		Check.accepts(() -> new HandoverPackets.AbortApplied(1L));
 	}
 
+	@Test
+	void intakeRoomRejectsAnInvalidCapacity() {
+		Check.rejects(() -> new HandoverPackets.IntakeRoom(0, 0));
+		Check.rejects(() -> new HandoverPackets.IntakeRoom(-1, 0));
+		Check.accepts(() -> new HandoverPackets.IntakeRoom(1, 0));
+	}
+
+	@Test
+	void intakeRoomRejectsAWaitingCountOutsideTheCapacity() {
+		Check.rejects(() -> new HandoverPackets.IntakeRoom(8, -1));
+		Check.rejects(() -> new HandoverPackets.IntakeRoom(8, 9));
+		Check.accepts(() -> new HandoverPackets.IntakeRoom(8, 0));
+		Check.accepts(() -> new HandoverPackets.IntakeRoom(8, 8));
+	}
+
+	@Test
+	void intakeRoomReportsTheRoomItHasLeft() {
+		// The client holds its relays on this number, so it is the difference and not either count: a room computed
+		// from the capacity alone, from the waiting count alone, or with the wrong sign all read as "some room left".
+		assertEquals(5, new HandoverPackets.IntakeRoom(8, 3).room());
+		assertEquals(8, new HandoverPackets.IntakeRoom(8, 0).room());
+		assertEquals(0, new HandoverPackets.IntakeRoom(8, 8).room());
+		assertEquals(HandoverPackets.IntakeRoom.TYPE, new HandoverPackets.IntakeRoom(8, 3).type());
+	}
+
+	@Test
+	void anIntakeRoomCarriesItsCountsThroughTheCodec() {
+		var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+		HandoverPackets.IntakeRoom.CODEC.encode(buf, new HandoverPackets.IntakeRoom(64, 7));
+		var decoded = HandoverPackets.IntakeRoom.CODEC.decode(buf);
+		buf.release();
+
+		assertEquals(64, decoded.capacity());
+		assertEquals(7, decoded.waiting());
+		assertEquals(57, decoded.room());
+	}
+
 	private static HandoverPackets.FinalState stoppedState() {
 		return new HandoverPackets.FinalState(Map.of(CHUNK, 4L), BOUNDARY, STATE);
 	}

@@ -90,12 +90,35 @@ public final class ResidentBorderBandCapture {
 				proposals));
 	}
 
+	/** Why the last capture on this thread published nothing, so a refusal can name its cause. */
+	private static final ThreadLocal<String> LAST_REFUSAL = new ThreadLocal<>();
+
+	/** The reason the last capture on this thread refused, or null when the last one published a band. */
+	public static String lastRefusal() {
+		return LAST_REFUSAL.get();
+	}
+
+	/** Records why a capture outside this class refused, so the driver's line names one reason for every path. */
+	static void noteRefusal(String reason) {
+		LAST_REFUSAL.set(reason);
+	}
+
+	private static Optional<Summary> refuse(String reason) {
+		LAST_REFUSAL.set(reason);
+		return Optional.empty();
+	}
+
 	static Optional<Summary> captureVerified(BooleanSupplier nativeMatches, BooleanSupplier callerVerified,
 			Supplier<Optional<Summary>> capture) {
-		if (!nativeMatches.getAsBoolean() || !callerVerified.getAsBoolean()) return Optional.empty();
+		if (!nativeMatches.getAsBoolean()) return refuse("tail: the level moved off the requested tail");
+		if (!callerVerified.getAsBoolean()) return refuse("tail: the caller could not verify this tail");
 		var result = capture.get();
-		return result.isPresent() && nativeMatches.getAsBoolean() && callerVerified.getAsBoolean()
-			? result : Optional.empty();
+		if (result.isEmpty()) return result;
+		if (!nativeMatches.getAsBoolean() || !callerVerified.getAsBoolean()) {
+			return refuse("tail: the level moved while the band was read");
+		}
+		LAST_REFUSAL.remove();
+		return result;
 	}
 
 	private static boolean matches(ServerLevel level, LevelChunk target, Request request) {
@@ -131,7 +154,7 @@ public final class ResidentBorderBandCapture {
 		boolean first = chunk.equals(boundary.first());
 		if ((!first && !chunk.equals(boundary.second())) || height <= 0 || (height & 15) != 0
 			|| (minY & 15) != 0 || (long) minY + height > Integer.MAX_VALUE || sections.length != height / 16) {
-			return Optional.empty();
+			return refuse("geometry: the band does not fit the level's height");
 		}
 		boolean xBand = boundary.first().x() != boundary.second().x();
 		int edge = first ? 14 : 0;
@@ -141,17 +164,17 @@ public final class ResidentBorderBandCapture {
 		var states = new HashMap<Position, String>();
 		for (int i = 0; i < sections.length; i++) {
 			var section = sections[i];
-			if (section == null) return Optional.empty();
+			if (section == null) return refuse("sections: a section of the band is missing");
 			int sectionY = minY + i * 16;
 			for (int y = 0; y < 16; y++) {
 				for (int z = minZ; z < maxZ; z++) {
 					for (int x = minX; x < maxX; x++) {
 						var state = section.getBlockState(x, y, z);
-						if (state == null) return Optional.empty();
+						if (state == null) return refuse("states: a cell of the band has no state");
 						var token = adapter.apply(state);
-						if (token == null || token.isBlank()) return Optional.empty();
+						if (token == null || token.isBlank()) return refuse("tokens: a state has no canonical token");
 						if (AIR.equals(token)) {
-							if (!state.isAir()) return Optional.empty();
+							if (!state.isAir()) return refuse("tokens: an air token stands for a non-air state");
 						} else {
 							states.put(new Position(originX + x, sectionY + y, originZ + z), token);
 						}
@@ -160,7 +183,7 @@ public final class ResidentBorderBandCapture {
 			}
 		}
 		var bandFacts = facts == null ? BandFacts.NONE : captureFacts(request, minY, minY + height, states, facts);
-		if (bandFacts == null) return Optional.empty();
+		if (bandFacts == null) return refuse("facts: the plan was refused or reached outside the band");
 		// A proposal that does not name this boundary is not this capture's layer: the band carries the moves that
 		// touch it, which is the same rule the evaluation applies.
 		var layer = new ArrayList<VanillaPistonMoveFootprint.Footprint>(proposals.size());

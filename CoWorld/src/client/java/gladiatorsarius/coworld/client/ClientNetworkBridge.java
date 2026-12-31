@@ -19,10 +19,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ServerData;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
+import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
 import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.handshake.HelloSender;
 import gladiatorsarius.coworld.client.handshake.SimulationDistanceSender;
 import gladiatorsarius.coworld.client.sync.ClientSyncBridge;
+import gladiatorsarius.coworld.client.subserver.SnapshotHold;
 import gladiatorsarius.coworld.client.subserver.SubServerHandoverRelay;
 import java.io.IOException;
 import gladiatorsarius.coworld.common.sync.ClientTransferStatus;
@@ -93,6 +95,26 @@ public final class ClientNetworkBridge {
 		new SnapshotParts.Assembler(SNAPSHOT_ASSEMBLY_IDLE_NANOS, System::nanoTime);
 
 	/**
+	 * The protocol version this session was accepted at. The world transfer is offered from {@link ProtocolVersion#V3}
+	 * on, so this is what tells a launch waiting for a world apart from one no world is coming for.
+	 */
+	private volatile int serverProtocolVersion;
+
+	/** Names one relayed set, so the child can tell one snapshot's parts from another's. */
+	private final java.util.concurrent.atomic.AtomicLong relaySnapshotIds =
+		new java.util.concurrent.atomic.AtomicLong();
+	/**
+	 * Snapshots held while the child's intake is full: bounded by chunk count, with a newer snapshot replacing an
+	 * older one for its own chunk, so nothing is dropped that was not superseded.
+	 */
+	private final SnapshotHold snapshotHold = new SnapshotHold(SNAPSHOT_HOLD_CAPACITY);
+	/** The room report the current batch is paid by, and how much of it has been spent. */
+	private long lastRoomReport = -1L;
+	private int sentSinceRoomReport;
+	/** How many chunks' worth of snapshots this client holds while the child's intake has no room. */
+	private static final int SNAPSHOT_HOLD_CAPACITY = 256;
+
+	/**
 	 * The digests this client may declare on a rejoin, for this connection only. A rejoin starts a new child whose
 	 * world this client has not seen, so nothing from the last connection can be declared until that child names the
 	 * chunk again.
@@ -124,6 +146,19 @@ public final class ClientNetworkBridge {
 			// declared, and the real server never sees it.
 			if (payload instanceof HashRelay.Reply reply) {
 				acceptChildAnswer(reply);
+				return;
+			}
+			if (payload instanceof HandoverPackets.Ready ready) {
+				// The readiness is the destination's answer that earns the source's stop, and the chain that follows it
+				// is silent until the real server acts: one line here separates a readiness that never left this
+				// client from one the coordinator refused.
+				try {
+					ClientPlayNetworking.send(payload);
+					CoWorldLog.info("[subserver] readiness forwarded attempt={}", ready.attemptId());
+				} catch (RuntimeException refused) {
+					CoWorldLog.info("[subserver] readiness not sent attempt={} reason={}", ready.attemptId(),
+						refused.getMessage());
+				}
 				return;
 			}
 			ClientPlayNetworking.send(payload);
@@ -222,6 +257,12 @@ public final class ClientNetworkBridge {
 			return;
 		}
 		CacheDeclaration cached = syncBridge.declaredCache(address);
+		// A join that declares a cache the server accepts publishes no revision, because there is nothing to transfer:
+		// the client already holds it. Saying so here is what makes that path readable, and it is the line a client
+		// game test waits for when it joins a second time.
+		if (cached != null) {
+			CoWorldLog.debug("[cache] declared revision={} entries={}", cached.worldUuid(), cached.manifest().size());
+		}
 		distanceUpdates.hello(settings.simulationDistance());
 		syncBridge.sendHello(listener, new HelloSender(CoWorldDefaults.releaseVersion(),
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings, cached));
@@ -243,6 +284,88 @@ public final class ClientNetworkBridge {
 			RejoinPackets.MAX_CHUNKS, ClientPlayNetworking::send);
 		CoWorldLog.debug("[rejoin] declared cached chunks count={} radius={} view={}", declared,
 			Math.max(area.baseOwnershipRadius(), area.viewRadius()), area.viewRadius());
+	}
+
+	/**
+	 * One snapshot goes to the child: as one link frame when it fits the link's bound, and otherwise as the parts it
+	 * is split into, which the child reassembles before its intake sees a snapshot. Nothing is truncated.
+	 */
+	private void toChildSnapshot(SnapshotPackets.Snapshot snapshot) {
+		var relay = handovers;
+		// A snapshot held for an earlier session is not this child's: it arrives with a session id the child has
+		// already replaced, is refused as another session, and spends the room the current unit's snapshot needs.
+		if (sessionId != null && !sessionId.equals(snapshot.sessionId())) {
+			CoWorldLog.debug("[subserver] snapshot dropped chunk={},{} reason={}",
+				snapshot.x(), snapshot.z(), "another session");
+			return;
+		}
+		int room = relay == null ? -1 : relay.intakeRoom();
+		// A snapshot this client holds because its child has not reported room looks exactly like one the server never
+		// sent, and the row that proves the child takes the world it is offered cannot tell them apart from the child's
+		// side alone. The room is -1 until the child reports one at its first tick tail, so the number says which.
+		CoWorldLog.debug("[subserver] snapshot for the child chunk={},{} room={}", snapshot.x(), snapshot.z(), room);
+		// Every snapshot goes into the hold first, so a relay never overtakes one already waiting and a snapshot
+		// that cannot be held is reported instead of being sent into a refusal. A child that has not reported a
+		// room yet is not assumed to have one: it reports its room at its first tick tail, before it can install
+		// anything, so waiting for that number costs one report and prevents the burst that fills the intake.
+		if (!snapshotHold.hold(snapshot)) {
+			CoWorldLog.debug("[subserver] snapshot hold full chunk={},{}", snapshot.x(), snapshot.z());
+			return;
+		}
+		if (room <= 0) {
+			return;
+		}
+		releaseHeldSnapshots(relay);
+	}
+
+	/**
+	 * Hands the child the next batch its last room report paid for.
+	 *
+	 * <p>Called when a snapshot arrives and again when a room report does: a snapshot held while the child had no room
+	 * has no arrival to wait for afterwards, so a client that only ever released on an arrival kept the unit being
+	 * prepared in its hold for as long as the plan had nothing new to send - which is exactly when the unit is the
+	 * only thing left to deliver.
+	 */
+	private void releaseHeldSnapshots(SubServerHandoverRelay relay) {
+		if (relay == null) return;
+		// The room is what the child could take when it reported, not a standing budget: sending it again on every
+		// arrival fills an intake the child has not had a tail to drain, and then the unit being prepared is refused
+		// for room along with everything else. One report pays for one batch.
+		long reports = relay.intakeRoomReports();
+		boolean freshReport = reports != lastRoomReport;
+		if (freshReport) {
+			lastRoomReport = reports;
+			sentSinceRoomReport = 0;
+		}
+		int allowance = relay.intakeRoom() - sentSinceRoomReport;
+		// A unit being prepared outranks the room it was given: the child's intake makes room for an offered chunk by
+		// dropping a view snapshot, so a unit snapshot held here for want of room is a preparation that never finishes.
+		// It goes once per report, not on every arrival, because the point is to get it there and not to flood an
+		// intake the child has not had a tail to drain.
+		if (allowance <= 0 && !(freshReport && snapshotHold.holdsPreferred())) return;
+		if (allowance < 1) allowance = 1;
+		for (var held : snapshotHold.take(allowance)) {
+			// The check above ran when the snapshot arrived; a snapshot that waited in the hold can outlive the session
+			// it arrived for, and the child refuses it as another session after the accept.
+			if (sessionId != null && !sessionId.equals(held.sessionId())) {
+				CoWorldLog.debug("[subserver] held snapshot dropped chunk={},{} reason={}",
+					held.x(), held.z(), "another session");
+				continue;
+			}
+			relaySnapshot(held);
+			sentSinceRoomReport++;
+		}
+	}
+
+	/** One snapshot down the link, framed in as many parts as its bytes need. */
+	private void relaySnapshot(SnapshotPackets.Snapshot snapshot) {
+		try {
+			for (byte[] frame : SnapshotRelay.frames(snapshot, relaySnapshotIds.incrementAndGet())) {
+				toChild(frame);
+			}
+		} catch (RuntimeException unframable) {
+			CoWorldLog.debug("[subserver] snapshot to the child failed reason={}", unframable.getMessage());
+		}
 	}
 
 	/** One frame goes to the child, or nowhere when this client runs none; a failed write is a dropped frame. */
@@ -293,6 +416,9 @@ public final class ClientNetworkBridge {
 		var lane = subServers;
 		subServers = null;
 		childLink = null;
+		// The room the handed-back child reported would otherwise keep draining this client's snapshot hold into the
+		// link that just went away, one framed and dropped snapshot at a time.
+		handovers.forgetIntakeRoom();
 		if (lane == null) return;
 		sendChildState(false);
 		lane.handBack();
@@ -302,6 +428,14 @@ public final class ClientNetworkBridge {
 	/** The loopback link to this client's child, installed by the lane that launches it. */
 	public void childLink(SubServerHandoverRelay.Link link) {
 		this.childLink = link;
+		// The link coming up is the child running, and it is the first moment the client can say so: the state sent
+		// at launch goes out before the child's process has started, so it says STOPPED and nothing ever says
+		// otherwise. The real server counts a session as a destination only when the client has attested a running
+		// child, so without this a child that came up was never attested and no round could offer it a unit.
+		sendChildState(link != null);
+		if (link == null) {
+			return;
+		}
 		// The child is the only place the cached chunks still exist after a restart, so the questions go out as soon
 		// as there is somewhere to send them - but only when it runs a copy of this world. A child on a world it
 		// generated holds terrain the real server never had, and a digest of that must never be declared.
@@ -510,12 +644,17 @@ public final class ClientNetworkBridge {
 		ClientWorldTransfer transfer = worldTransfer;
 		var status = transfer == null ? ClientTransferStatus.NONE : transfer.gateStatus();
 		boolean complete = transfer != null && transfer.complete();
-		var decision = WorldLaunchGate.decide(status, complete, worldStallTicks.get(), WORLD_TRANSFER_DEADLINE_TICKS);
+		// A session the server offers its world to is one accepted at the version that carries the world transfer.
+		// Until that manifest arrives this client has no transfer status at all, and launching now would start the
+		// child on a world the server is about to replace.
+		boolean worldExpected = serverProtocolVersion >= ProtocolVersion.V3;
+		var decision = WorldLaunchGate.decide(status, worldExpected, complete, worldStallTicks.get(),
+			WORLD_TRANSFER_DEADLINE_TICKS);
 		if (decision == WorldLaunchGate.Decision.WAIT) {
 			int stalled = worldStallTicks.incrementAndGet();
 			// Asking for more while the writer still holds parts would only queue them behind each other: the writer
 			// says when it holds as much as it should before the transfer asks the server for another answer.
-			if (!worldParts.saturated()
+			if (transfer != null && !worldParts.saturated()
 				&& WorldLaunchGate.shouldAskAgain(complete, stalled, WORLD_TRANSFER_RETRY_TICKS)) {
 				askForTheRest(transfer);
 			}
@@ -562,20 +701,40 @@ public final class ClientNetworkBridge {
 	}
 
 	private void startChild(SyncManifest manifest) {
+		// Named at info so a client that never got here, and one that got here and could not stage its world, are
+		// told apart from the log alone: the two world-bootstrap outcomes below are the only lines that follow.
+		CoWorldLog.info("[subserver] child start requested world={}", manifest.worldUuid());
 		try {
 			var lane = subServers;
 			if (lane == null) {
 				var runtime = new SubServerRuntime();
 				var host = new ClientSubServerHost(
 					plan -> new SubServerProcess(plan, SubServerLauncher.INSTANCE,
-						line -> CoWorldLog.debug("[subserver] {}", line),
-						new SubServerProcess.Limits(30_000, 5_000), ClientNetworkBridge::await),
+						// The process hands every line over already carrying the sub-server tag, so the pump must not
+						// add it again: a doubled tag is a line no reader can match by prefix, which is how the child's
+						// exit line became invisible to the hand-back test while the child had already exited.
+						line -> CoWorldLog.debug("{}", line),
+						// The child is a whole Minecraft server: loading the mod set and reaching its starting hook is
+						// tens of seconds on a cold container, and the parent is booting its own client beside it. A
+						// thirty second budget reported "did not announce its link port" for a child that was simply
+						// still starting, which is a timeout dressed up as a broken link.
+						new SubServerProcess.Limits(180_000, 5_000), ClientNetworkBridge::await),
 					SubServerTransport::connect,
-					line -> CoWorldLog.debug("[subserver] {}", line), 5_000);
+					// The host's log only ever carries lines that already start with SubServerProcess.TAG, so the tag
+					// is not added again here: doing that wrote "[subserver] [subserver] link established port=..." in
+					// game while the docs and the unit tests name these lines once, and a game test that waits for one
+					// of them by prefix never matched. The child's own output pump above still adds the tag, because
+					// the child's lines are raw server output and carry none.
+					line -> CoWorldLog.debug("{}", line), 5_000);
 				lane = new ClientSubServerLane(host, this::childLink,
 					(accepted, cacheRoot, heap) -> {
 						try {
-							return runtime.prepare(cacheRoot, accepted, heap, () -> false, serverSettings);
+							// The revision is published inside this server and world's own cache, not in the root that
+							// holds every world. Handing the root to the launcher made it verify a path that cannot
+							// exist and refuse every launch with "execution revision is not published in the cache".
+							return runtime.prepare(
+								CacheDirectoryManager.directory(cacheRoot, accepted.serverUuid(), accepted.worldUuid()),
+								accepted, heap, () -> false, serverSettings);
 						} catch (SyncFailure failure) {
 							throw new IOException(failure.getMessage(), failure);
 						}
@@ -584,6 +743,13 @@ public final class ClientNetworkBridge {
 				if (sessionId != null) {
 					host.session(sessionId);
 				}
+				// Every frame the child sends that is not a reported failure, a completed cycle or a group's install
+				// answer lands on the one frame handler below, and the handover relay is the one place that knows what to
+				// do with them: the child's intake room stays with this client, its cached-chunk answer becomes a
+				// declaration, and the rest of its messages go to the real server. Without that wire the host drops them
+				// all, so the child reports an intake room nobody reads and never receives a snapshot this client holds
+				// for it. The host keeps one handler, so there is exactly one registration: a second one replaces the
+				// first and silently drops whatever it handled.
 				host.onFailure(reason -> Minecraft.getInstance().execute(
 					() -> ClientPlayNetworking.send(new CoWorldPackets.SubServerFailed(reason))));
 				host.onGroupInstalled(frame -> {
@@ -617,7 +783,15 @@ public final class ClientNetworkBridge {
 						// per tick, and it would say nothing a reader could act on.
 						return;
 					}
+					var relay = handovers;
+					long before = relay.intakeRoomReports();
 					handovers.fromChild(frame);
+					// A room report is the child saying it can take a batch now, and the snapshots waiting for it have
+					// no arrival of their own to be released on: without this a hold that filled while the child had
+					// no room keeps the unit's snapshot until something unrelated is sent.
+					if (relay.intakeRoomReports() != before) {
+						Minecraft.getInstance().execute(() -> releaseHeldSnapshots(relay));
+					}
 				});
 				host.onCycle(frame -> {
 					CyclePackets.Cycle cycle;
@@ -633,7 +807,9 @@ public final class ClientNetworkBridge {
 					Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(cycle));
 				});
 				subServers = lane;
+				CoWorldLog.info("[subserver] child lane ready");
 			}
+			CoWorldLog.info("[subserver] child start calling the lane");
 			lane.start(manifest, modState);
 			if (lane.host().running()) {
 				sendChildState(true);
@@ -689,6 +865,20 @@ public final class ClientNetworkBridge {
 			var dimension = Identifier.tryParse(chunk.dimension());
 			if (dimension == null) continue;
 			digests.changed(dimension, new ChunkPos(chunk.x(), chunk.z()));
+		}
+	}
+
+	/**
+	 * The same results go down to this client's child when one is running. A child preparing a unit has to carry the
+	 * source's changes itself before it can attest the state a stop asks for, and the real server has no route to it:
+	 * this connection is the only one both ends can reach. A cycle too large for one link frame is dropped here, which
+	 * costs the child that heartbeat rather than sending half of it.
+	 */
+	private void relayToChild(CyclePackets.Cycle cycle) {
+		try {
+			handovers.toChildFrame(CycleRelay.frame(cycle));
+		} catch (IllegalArgumentException refused) {
+			CoWorldLog.debug("[handover] relay to the child failed reason={}", refused.getMessage());
 		}
 	}
 
@@ -750,6 +940,7 @@ public final class ClientNetworkBridge {
 				return;
 			}
 			CoWorldLog.info("[handshake] accepted");
+			serverProtocolVersion = payload.protocolVersion();
 			modState = payload.modState();
 			serverSettings = payload.settings();
 			PacketSender sender = context.responseSender();
@@ -758,11 +949,24 @@ public final class ClientNetworkBridge {
 				// a launch still pending from it must not start on the old world.
 				pendingChildLaunch = null;
 				worldStallTicks.set(0);
+				// A snapshot held for the previous session is not this child's, and relaying it after the accept is
+				// refused as another session, so the hold starts empty for the new one.
+				snapshotHold.clear();
 				var previousTransfer = worldTransfer;
 				if (previousTransfer != null) previousTransfer.clear();
 				worldTransfer = null;
 				sessionId = payload.sessionId();
 				accepted = payload;
+				// A child already running serves the session it was launched for, and a child that is never told the
+				// new one refuses every snapshot of it as another session until the unit's prepare wait expires.
+				// A session accepted with no lane has no child to tell: the child a session gets is launched when the
+				// server offers its world, so nothing is launched here and the line says which case this was.
+				var childLane = subServers;
+				if (childLane == null) {
+					CoWorldLog.info("[subserver] no child to tell the session: this session launches its own");
+				} else if (childLane.host().retellSession(payload.sessionId())) {
+					CoWorldLog.debug("[subserver] running child told the new session");
+				}
 				distanceUpdates.accept(payload.sessionId());
 				syncBridge.accept(sender, payload.sessionId());
 				// Nothing is declared here: at this point the child has not said what it still holds, and a hash this
@@ -772,7 +976,10 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(Decline.TYPE, (payload, context) ->
 			CoWorldLog.info("[handshake] declined reason={}", payload.reasonName()));
 		ClientPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE, (payload, context) ->
-			context.client().execute(() -> applyRelayed(payload, context.client())));
+			context.client().execute(() -> {
+				applyRelayed(payload, context.client());
+				relayToChild(payload);
+			}));
 		// A forwarded action is for the child, never for this client: it is relayed into the link the child reads, and
 		// the child routes it to the lane for the chunk its own ownership gave it.
 		ClientPlayNetworking.registerGlobalReceiver(
@@ -784,7 +991,7 @@ public final class ClientNetworkBridge {
 			// declarable until the child reports holding the chunk.
 			digests.received(payload.dimension(), new ChunkPos(payload.x(), payload.z()),
 				CanonicalChunkHasher.hash(payload.canonical()));
-			toChild(SnapshotRelay.frame(payload));
+			toChildSnapshot(payload);
 		});
 		ClientPlayNetworking.registerGlobalReceiver(SnapshotPackets.SnapshotPart.TYPE, (payload, context) -> {
 			// A part names the session it belongs to, and this client serves exactly one: anything else is not ours.
@@ -792,10 +999,11 @@ public final class ClientNetworkBridge {
 				CoWorldLog.debug("[subserver] snapshot part for another session refused");
 				return;
 			}
-			// The child receives one snapshot, never a part stream: a set is relayed only once it is complete.
+			// A set is relayed only once it is complete. A snapshot too large for one link frame goes out as that
+			// kind's parts, and the child reassembles them before its intake sees one snapshot.
 			SnapshotParts.Result result = snapshotAssemblies.accept(payload);
 			switch (result.outcome()) {
-				case COMPLETE -> toChild(SnapshotRelay.frame(result.snapshot()));
+				case COMPLETE -> toChildSnapshot(result.snapshot());
 				case REFUSED -> CoWorldLog.debug("[subserver] snapshot part refused reason={}", result.reason());
 				case PART -> {
 				}
@@ -806,14 +1014,28 @@ public final class ClientNetworkBridge {
 		ClientPlayNetworking.registerGlobalReceiver(
 			GroupPackets.EntityGroupState.TYPE,
 			(payload, context) -> toChild(GroupRelay.frame(payload)));
-		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Offer.TYPE,
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Offer.TYPE, (payload, context) -> {
+			// The child can install nothing until this unit is prepared, so its snapshots go out before the view
+			// square the hold is already carrying.
+			snapshotHold.prefer(payload.unit().dimension(), payload.unit().chunks());
+			handovers.toChild(payload);
+		});
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE, (payload, context) -> {
+			snapshotHold.clearPreferred();
+			handovers.toChild(payload);
+		});
+		// The destination's own step: the coordinator sends the marker to the destination, and a child destination
+		// reaches it only through this client.
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.FinalMarker.TYPE,
 			(payload, context) -> handovers.toChild(payload));
-		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Stop.TYPE,
-			(payload, context) -> handovers.toChild(payload));
-		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Commit.TYPE,
-			(payload, context) -> handovers.toChild(payload));
-		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE,
-			(payload, context) -> handovers.toChild(payload));
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Commit.TYPE, (payload, context) -> {
+			snapshotHold.clearPreferred();
+			handovers.toChild(payload);
+		});
+		ClientPlayNetworking.registerGlobalReceiver(HandoverPackets.Abort.TYPE, (payload, context) -> {
+			snapshotHold.clearPreferred();
+			handovers.toChild(payload);
+		});
 		ClientPlayNetworking.registerGlobalReceiver(SyncPackets.WorldManifest.TYPE, (payload, context) -> {
 			PacketSender sender = context.responseSender();
 			context.client().execute(() -> onWorldManifest(sender, payload));

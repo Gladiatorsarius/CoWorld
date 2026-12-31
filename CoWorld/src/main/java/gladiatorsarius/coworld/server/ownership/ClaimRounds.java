@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.ownership;
 
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.arbitration.ArbitrationRoundReservations;
 import gladiatorsarius.coworld.server.arbitration.ArbitrationRoundReservations.Round;
@@ -9,6 +11,7 @@ import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Position;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.MemberSample;
 import gladiatorsarius.coworld.server.arbitration.LedgerBackedArbitration.Sample;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Offer;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
@@ -63,6 +66,15 @@ public final class ClaimRounds {
         /** Whether this session's snapshot and ordered catch-up for the unit are verified. */
         boolean caughtUp(UUID sessionId, TransferUnit unit);
 
+        /**
+         * Whether this session's execution files are admitted. An admitted session is offered a unit before its
+         * catch-up is done, because the offer is what lets it install that unit's chunks; readiness is still
+         * required before the stop and the commit.
+         */
+        default boolean admitted(UUID sessionId) {
+            return false;
+        }
+
         /** Whether an unmodded player occupies this member, which pins the unit for routine handover. */
         boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member);
 
@@ -108,6 +120,19 @@ public final class ClaimRounds {
         }
     }
 
+    /**
+     * What the round that ran last found before it reserved anything, so a server that reserves nothing can say
+     * where it lost the round instead of only that it did. Every counter describes the same single round.
+     *
+     * <p>{@code readyCandidates} counts the sessions the round could offer to, which since offers may go to an
+     * admitted session before its catch-up finishes is "ready or admitted", not "ready" alone. {@code pending}
+     * counts the components held back because a seam of theirs was still queued for capture.
+     */
+    public record Measure(int components, int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
+                          int pending, int readyCandidates, int largest, boolean refused, int offers,
+                          int unresolvedOwned) {
+    }
+
     private final OwnershipLedger ledger;
     private final ClaimArbiter arbiter;
     private final BorderTopology topology;
@@ -122,6 +147,22 @@ public final class ClaimRounds {
     /** The seed list and dimension set of the previous round, so a repeat round over the same list rebuilds neither. */
     private List<Seed> lastSeeds;
     private Set<Identifier> lastDimensions = Set.of();
+    /** The counters of the round that ran last, reset at its start and read by the caller afterwards. */
+    private int measureComponents;
+    private int measureUnits;
+    private int measureNoGraph;
+    private int measureUnresolved;
+    /** How many of the unresolved components this round met are refused by a seam this server cannot read. */
+    private int measureUnresolvedOwned;
+    private int measureEmptyComponent;
+    private int measureNoRevision;
+    /** How many components this round held back because one of their seams was still queued for capture. */
+    private int measurePending;
+    private boolean measureRefused;
+    private int measureOffers;
+    /** The chunk count of the largest unit the round sampled, against the arbiter's set cap. */
+    private int measureLargest;
+    private final Set<UUID> measureReady = new HashSet<>();
 
     /** One dimension's seeds, with the tracked boundary list they were built from. */
     private record TrackedSeeds(java.util.List<gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary> tracked,
@@ -189,6 +230,8 @@ public final class ClaimRounds {
             awayUnitsThisRound.clear();
             awayCountTick = tick;
         }
+        // The measure is this round's, not the process's: the line it feeds says where this round lost its seeds.
+        resetMeasure();
         var round = new RoundFacts(facts);
         var samples = new ArrayList<Sample>(seeds.size());
         var byUnit = new HashMap<TransferUnit, Sample>(seeds.size());
@@ -199,23 +242,103 @@ public final class ClaimRounds {
             if (component == null || sampled.put(component, Boolean.TRUE) != null) {
                 continue;
             }
+            // One sample per component: this is the number of components the seeds fell into, which is what
+            // makes "every component was unresolved" readable off the round line instead of inferred from it.
+            measureComponents++;
             var sample = sample(tick, seed, component, round);
             if (sample != null && byUnit.putIfAbsent(sample.unit(), sample) == null) {
                 samples.add(sample);
+                measureReady.addAll(sample.caughtUpSessions());
             }
         }
+        measureUnits = samples.size();
         if (samples.isEmpty()) {
             return Optional.empty();
         }
-        return reservations(seeds).reserve(new Round(tick, completeAndJoinFree, samples))
-            .map(offers -> {
-                var won = new ArrayList<Won>(offers.size());
-                for (var offer : offers) {
-                    var sample = byUnit.get(offer.unit());
-                    if (sample != null) won.add(new Won(offer, sample));
+        var reserved = reservations(seeds).reserve(new Round(tick, completeAndJoinFree, samples));
+        if (reserved.isEmpty()) {
+            measureRefused = true;
+            return Optional.empty();
+        }
+        var won = new ArrayList<Won>(reserved.get().size());
+        for (var offer : reserved.get()) {
+            var sample = byUnit.get(offer.unit());
+            if (sample != null) won.add(new Won(offer, sample));
+        }
+        measureOffers = won.size();
+        if (won.isEmpty()) {
+            reportUnranked(samples);
+        }
+        return Optional.of(List.copyOf(won));
+    }
+
+    /** The units already reported as unranked, so one unit writes one line rather than one per round. */
+    private final Set<String> reportedUnranked = new HashSet<>();
+
+    /**
+     * Says why a unit this round sampled won no offer, once per unit for the life of the process. A round that
+     * sampled units, had a candidate in reach and still offered nothing is the state the offload chain stops in, and
+     * the round line alone cannot say which of the arbiter's conditions refused: reach, readiness, a reservation, or
+     * the ledger's ownership generation against the revision the band was captured at.
+     */
+    private void reportUnranked(List<Sample> samples) {
+        for (var sample : samples) {
+            var unit = sample.unit();
+            var candidates = sample.candidates();
+            if (candidates.isEmpty()) continue;
+            var claimant = candidates.getFirst();
+            long nearest = Long.MAX_VALUE;
+            for (var chunk : unit.chunks()) {
+                nearest = Math.min(nearest, ClaimArbiter.chunkDistance(chunk, claimant.position()));
+            }
+            var owned = new StringBuilder();
+            var revisions = new StringBuilder();
+            for (var chunk : unit.chunks()) {
+                var ownership = ledger.ownership(unit.dimension(), chunk);
+                if (owned.length() > 0) owned.append(',');
+                owned.append(ownership.owner()).append('@').append(ownership.generation());
+                var member = sample.members().get(chunk);
+                if (revisions.length() > 0) revisions.append(',');
+                revisions.append(chunk).append('@').append(member == null ? "none" : member.completedRevision());
+            }
+            if (!reportedUnranked.add(unit.dimension() + "|" + unit.chunks() + "|" + nearest + "|" + owned)) continue;
+            boolean reserved = false;
+            for (var member : ledger.view(unit, sample.tick()).members().values()) {
+                if (member.reservation().isPresent()) {
+                    reserved = true;
+                    break;
                 }
-                return List.copyOf(won);
-            });
+            }
+            CoWorldLog.debug(
+                "[ownership] claim unit unranked unit={} chunks={} nearest={} radius={} caught_up={} reserved={}"
+                    + " owned={} revisions={}", unit, unit.chunks().size(), nearest, claimant.radius(),
+                sample.caughtUpSessions().contains(claimant.sessionId()), reserved, owned, revisions);
+        }
+    }
+
+    /**
+     * The counters of the round that ran last. The caller reads this right after {@link #round}, which is what makes
+     * the counters describe one round: a later round resets them.
+     */
+    public Measure measure() {
+        return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent,
+            measureNoRevision, measurePending, measureReady.size(), measureLargest, measureRefused, measureOffers,
+            measureUnresolvedOwned);
+    }
+
+    private void resetMeasure() {
+        measureComponents = 0;
+        measureUnits = 0;
+        measureNoGraph = 0;
+        measureUnresolved = 0;
+        measureUnresolvedOwned = 0;
+        measureEmptyComponent = 0;
+        measureNoRevision = 0;
+        measurePending = 0;
+        measureRefused = false;
+        measureOffers = 0;
+        measureLargest = 0;
+        measureReady.clear();
     }
 
     /**
@@ -255,26 +378,130 @@ public final class ClaimRounds {
         }
     }
 
+    /** The boundaries whose refusal was already reported, so one broken seam writes one line, not one per round. */
+    private static final java.util.Set<String> reportedUnresolved = new java.util.HashSet<>();
+
+    /**
+     * Whether the seam that refuses this component is one this server can never read: a boundary whose neighbour
+     * it does not track and a unit of this server owns. A component refused only by seams between chunks this
+     * server tracks is a capture that has not happened yet; one refused by an owned neighbour needs that owner's
+     * band, which no capture on this server produces.
+     */
+    private boolean ownsUnreadableSeam(String key, RedstoneSetGraph.Component component) {
+        for (var chunk : component.chunks()) {
+            for (var boundary : Boundary.around(chunk)) {
+                if (topology.status(key, boundary) == Status.RESOLVED) continue;
+                if (topology.revision(key, boundary.first()) == null
+                        && topology.ownedElsewhere(key, boundary.first())) {
+                    return true;
+                }
+                if (topology.revision(key, boundary.second()) == null
+                        && topology.ownedElsewhere(key, boundary.second())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Names the seam a round could not rank on, once per boundary for the life of the process. A component that
+     * is not RESOLVED refuses every seed in it, and the round line alone says only how many there were; the
+     * boundary, its status and the size of the component it holds are what says which seam to look at.
+     */
+    private void reportUnresolvedComponent(String key, Identifier dimension, RedstoneSetGraph.Component component) {
+        if (component.chunks().isEmpty()) {
+            if (reportedUnresolved.add("empty:" + dimension)) {
+                CoWorldLog.info(
+                    "[redstone] claim component empty dimension={} status={}", dimension, component.status());
+            }
+            return;
+        }
+        for (var chunk : component.chunks()) {
+            for (var boundary : Boundary.around(chunk)) {
+                var status = topology.status(key, boundary);
+                if (status == Status.RESOLVED) continue;
+                // Only a seam that can refuse is worth naming. A boundary toward a chunk this server does not
+                // track is the region edge and refuses nothing, so reporting it points at the wrong border while
+                // the real refusal sits somewhere else in the component. A region edge a unit owns is named.
+                var firstTracked = topology.revision(key, boundary.first()) != null;
+                var secondTracked = topology.revision(key, boundary.second()) != null;
+                if (!(firstTracked && secondTracked)
+                        && !((!firstTracked && topology.ownedElsewhere(key, boundary.first()))
+                            || (!secondTracked && topology.ownedElsewhere(key, boundary.second())))) {
+                    continue;
+                }
+                if (reportedUnresolved.add(dimension + ":" + boundary)) {
+                    // Which side the verdict is missing for decides where to look: a tracked side with no summary
+                    // never had its band accepted, an untracked side was retired before its band was read.
+                    CoWorldLog.info(
+                        "[redstone] claim component unresolved dimension={} status={} boundary={} chunks={}"
+                            + " first_tracked={} first_summary={} first_owned={}"
+                            + " second_tracked={} second_summary={} second_owned={} queued={} visits={}",
+                        dimension, status, boundary, component.chunks().size(),
+                        topology.revision(key, boundary.first()) != null,
+                        topology.summary(key, boundary, boundary.first()) != null,
+                        topology.ownedElsewhere(key, boundary.first()),
+                        topology.revision(key, boundary.second()) != null,
+                        topology.summary(key, boundary, boundary.second()) != null,
+                        topology.ownedElsewhere(key, boundary.second()),
+                        topology.queuedEver(key, boundary), topology.visits(key, boundary));
+                }
+                return;
+            }
+        }
+    }
+
     /** The component a seed ranks, or null when this server has no graph for its dimension. */
     private RedstoneSetGraph.Component component(Seed seed, RoundFacts round) {
         var graph = topology.graph(round.dimensionKey(seed.dimension()));
-        return graph == null ? null : graph.component(new Chunk(seed.member().x(), seed.member().z()));
+        if (graph == null) {
+            measureNoGraph++;
+            return null;
+        }
+        return graph.component(new Chunk(seed.member().x(), seed.member().z()));
     }
 
     private Sample sample(long tick, Seed seed, RedstoneSetGraph.Component component, RoundFacts round) {
         var dimension = seed.dimension();
         var key = round.dimensionKey(dimension);
-        if (component.status() != Status.RESOLVED || component.chunks().isEmpty()) {
+        if (component.chunks().isEmpty()) {
+            // A component with no members cannot be ranked either, but it is a different fault from a seam the
+            // rules refuse: the first is the graph's membership, the second the rules' verdict, and one counter
+            // for both hid which of the two a round lost.
+            measureEmptyComponent++;
+            reportUnresolvedComponent(key, dimension, component);
+            return null;
+        }
+        if (component.status() != Status.RESOLVED) {
+            measureUnresolved++;
+            if (ownsUnreadableSeam(key, component)) {
+                measureUnresolvedOwned++;
+            }
+            reportUnresolvedComponent(key, dimension, component);
+            return null;
+        }
+        if (topology.pendingSeam(key, component.chunks())) {
+            // A boundary still queued is a join this round has not seen: the capture can still change what this
+            // component is, so a unit that touches one waits for that band instead of being ranked on a graph that
+            // is about to move. Only the components that touch a queued seam wait, so a server whose capture queue
+            // never empties still ranks the units nothing is pending on.
+            measurePending++;
             return null;
         }
         var chunks = new HashSet<ChunkPos>(component.chunks().size() * 2);
         for (var chunk : component.chunks()) {
             if (topology.revision(key, chunk) == null) {
+                measureNoRevision++;
                 return null;
             }
             chunks.add(new ChunkPos(chunk.x(), chunk.z()));
         }
         var unit = new TransferUnit(dimension, chunks);
+        // A unit larger than the arbiter's set cap is sampled and then refused by every rank, which is a round that
+        // offers nothing while its seeds, its candidates and its readiness all look healthy. The largest unit is
+        // reported against that cap in the round line.
+        measureLargest = Math.max(measureLargest, unit.chunks().size());
         var sampled = new HashMap<ChunkPos, MemberSample>(chunks.size() * 2);
         for (var position : unit.chunks()) {
             var revision = topology.revision(key, new Chunk(position.x(), position.z()));
@@ -285,7 +512,10 @@ public final class ClaimRounds {
         var candidates = round.candidates;
         var caughtUp = new HashSet<UUID>(candidates.size() * 2);
         for (var candidate : candidates) {
-            if (round.facts.caughtUp(candidate.sessionId(), unit)) {
+            // An admitted session is rankable even before its catch-up finishes: the offer is what lets it install
+            // the unit's chunks, so waiting for the catch-up first would wait for the offer's own result.
+            if (round.facts.caughtUp(candidate.sessionId(), unit)
+                    || round.facts.admitted(candidate.sessionId())) {
                 caughtUp.add(candidate.sessionId());
             }
         }

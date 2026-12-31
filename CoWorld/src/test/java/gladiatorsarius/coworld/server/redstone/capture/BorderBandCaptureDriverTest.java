@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BorderBandCaptureDriverTest {
@@ -78,6 +79,71 @@ class BorderBandCaptureDriverTest {
     }
 
     @Test
+    void aChunkWhoseBandsCannotBeReadBecauseItIsNotLoadedStopsBeingTracked() {
+        driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
+            (server, request, tokens) -> {
+                requests.add(request);
+                ResidentBorderBandCapture.noteRefusal("resident: the chunk is not loaded on this server");
+                return Optional.empty();
+            },
+            (server, dimension, chunk) -> true);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        driver.tick(null);
+
+        assertNull(topology.revision(DIMENSION, A),
+            "a chunk whose bands this server cannot read must not stay tracked, or every seam around it keeps "
+                + "no verdict and holds its whole component out of arbitration");
+    }
+
+    @Test
+    void aBoundaryWhoseSideStoppedBeingTrackedBeforeTheVisitWaitsInsteadOfDropping() {
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        // B stops being tracked between the mark and the visit, which is what a chunk unload does, and the
+        // entry stays queued because only the driver's own retire drops it.
+        topology.retire(DIMENSION, B);
+
+        driver.tick(null);
+        assertEquals(Status.MISSING, topology.status(DIMENSION, EAST),
+            "the boundary cannot resolve while one side is not tracked");
+
+        // B is tracked again without going through the driver, so nothing marks the boundary dirty a second
+        // time: the only way it is ever read is if the visit kept it waiting instead of dropping it.
+        topology.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        driver.tick(null);
+
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST),
+            "the boundary keeps its place instead of being dropped with no verdict for the life of the server");
+    }
+
+    @Test
+    void reReadsASideWhoseRevisionMovedBeforeTheAccept() {
+        var moved = new java.util.concurrent.atomic.AtomicBoolean();
+        driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(), (server, request, tokens) -> {
+            requests.add(request);
+            var summary = new Summary(request.dimension(), request.boundary(), request.chunk(), request.revision(),
+                request.rules(), MIN_Y, MIN_Y + HEIGHT, Map.of());
+            if (moved.compareAndSet(false, true)) {
+                // The chunk's revision moves while its band is being read, so this side is stale on accept.
+                topology.retire(DIMENSION, request.chunk());
+                topology.observe(DIMENSION, MIN_Y, HEIGHT, request.chunk());
+            }
+            return Optional.of(summary);
+        });
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+
+        driver.tick(null);
+        driver.tick(null);
+
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, EAST),
+            "a side whose revision moved before the accept is read again instead of leaving the seam without a "
+                + "verdict for the life of the server");
+    }
+
+    @Test
     void reportsAThrowOncePerBoundarySideAndModFrame() {
         var tracked = new BorderBandCaptureDriver.Tracked(DIMENSION, EAST);
 
@@ -113,6 +179,35 @@ class BorderBandCaptureDriverTest {
     }
 
     /** A throw whose stack starts inside this mod, so the frame and line in the key are the test's own. */
+    /**
+     * The budget is spent per side, but the queue entry is taken before the visit. A visit that runs out of budget
+     * after one side drops the entry, and nothing marks that boundary again: its component then never resolves, which
+     * is every component on a real server where the capture budget and the boundary count do not divide evenly.
+     */
+    @Test
+    void aBoundaryWhoseSecondSideTheBudgetCutKeepsItsPlace() {
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, C);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, D);
+        // One side of the first boundary is already held, so its visit spends one capture instead of two and leaves
+        // an odd budget for the boundary after it.
+        var held = new Summary(DIMENSION, EAST, A, topology.revision(DIMENSION, A), ID, MIN_Y, MIN_Y + HEIGHT, Map.of());
+        topology.accept(held);
+
+        for (int tick = 0; tick < 8 && driver.queued() > 0; tick++) {
+            driver.tick(null);
+        }
+
+        assertEquals(0, driver.queued(), "the queue drains");
+        for (var boundary : List.of(EAST, new Boundary(A, C), new Boundary(B, D), new Boundary(C, D))) {
+            for (var chunk : List.of(boundary.first(), boundary.second())) {
+                assertTrue(topology.summary(DIMENSION, boundary, chunk) != null,
+                    "both sides of " + boundary + " were read, but " + chunk + " was dropped by the budget");
+            }
+        }
+    }
+
     private static RuntimeException thrownAt(String method, int line) {
         var thrown = new IllegalStateException(method + ":" + line);
         thrown.setStackTrace(new StackTraceElement[]{

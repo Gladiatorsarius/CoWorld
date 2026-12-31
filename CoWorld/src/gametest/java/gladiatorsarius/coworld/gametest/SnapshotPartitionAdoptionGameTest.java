@@ -71,6 +71,7 @@ public final class SnapshotPartitionAdoptionGameTest {
 		var result = new AtomicReference<String>("not run");
 		var baseline = new AtomicReference<RngCapture.PartitionState>();
 		var installed = new AtomicBoolean();
+		var awaiting = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		// A destination that kept its own stream could only pass the comparison below if the two streams captured the
 		// same state, so that has to be false before the comparison means anything.
 		helper.assertTrue(!sourceState().draws().equals(destinationState()),
@@ -95,7 +96,7 @@ public final class SnapshotPartitionAdoptionGameTest {
 				if (!installed.get()) {
 					var source = sourceState();
 					baseline.set(source);
-					if (!installBaseline(level, chunk, randoms, source, held)) {
+					if (!installBaseline(level, chunk, randoms, source, held, awaiting)) {
 						if (held.exhausted()) problem.set(held.lastProblem());
 						return false;
 					}
@@ -135,6 +136,7 @@ public final class SnapshotPartitionAdoptionGameTest {
 		var result = new AtomicReference<String>("not run");
 		var baseline = new AtomicReference<RngCapture.PartitionState>();
 		var installed = new AtomicBoolean();
+		var awaiting = new AtomicReference<SubServerSnapshotInstall.Pending>();
 		var probe = TickProbe.open(VERDICT_TICKS - 20, server -> {
 			if (problem.get() != null || "ok".equals(result.get())) return true;
 			try {
@@ -153,7 +155,7 @@ public final class SnapshotPartitionAdoptionGameTest {
 				if (!installed.get()) {
 					var source = sourceState();
 					baseline.set(source);
-					if (!installBaseline(level, chunk, randoms, source, held)) {
+					if (!installBaseline(level, chunk, randoms, source, held, awaiting)) {
 						if (held.exhausted()) problem.set(held.lastProblem());
 						return false;
 					}
@@ -200,7 +202,20 @@ public final class SnapshotPartitionAdoptionGameTest {
 	 * work, in which case the next tail asks again.
 	 */
 	private static boolean installBaseline(ServerLevel level, ChunkPos chunk, SubServerChunkRandoms randoms,
-			RngCapture.PartitionState baseline, HeldChunk held) {
+			RngCapture.PartitionState baseline, HeldChunk held, AtomicReference<SubServerSnapshotInstall.Pending> awaiting) {
+		// A general install writes the chunk and returns before it can recapture it: the engine publishes the light it
+		// queued on its own worker thread, so the comparison is a later paused tail's work. The intake does the same,
+		// keeping the pending state and verifying it at the next tail, and a test that called the deferral a refusal
+		// would fail on a chunk that installed correctly.
+		if (awaiting.get() != null) {
+			var verified = SubServerSnapshotInstall.verify(level, awaiting.get());
+			if (verified.awaitsVerification()) return false;
+			awaiting.set(null);
+			if (!verified.installed()) {
+				throw new IllegalStateException("the install's verification refused: " + verified.outcome());
+			}
+			return true;
+		}
 		var partitions = new RngCapture.Partitions();
 		partitions.install(chunk, baseline);
 		LevelChunk loaded = level.getChunk(chunk.x(), chunk.z());
@@ -217,6 +232,13 @@ public final class SnapshotPartitionAdoptionGameTest {
 			new RngCapture.PartitionState(destinationState(), 0));
 		var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk)),
 			snapshot(level, chunk, bytes), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), randoms);
+		if (install.awaitsVerification()) {
+			awaiting.set(install.pending());
+			return false;
+		}
+		// A deferral with no pending state read nothing at all, so the same snapshot may be offered again at a later
+		// tail rather than being called a refusal.
+		if (install.deferredBeforeReading()) return false;
 		if (!install.installed()) throw new IllegalStateException("the install refused: " + install.outcome());
 		return true;
 	}

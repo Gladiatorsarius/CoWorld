@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.common.sync;
 
+import gladiatorsarius.coworld.common.log.CoWorldLog;
+
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashSet;
@@ -307,6 +309,8 @@ public final class SyncAttempt {
 				if (!closed.get() && guard.stillCurrent(generation)) {
 					if (cacheStatus != NO_CACHE_STATUS) {
 						cacheStatus.accept(new SyncCacheStatus(sessionId, manifest.revisionId(), cached));
+						CoWorldLog.info(
+							"[sync] cache status sent session={} cached={}", sessionId, cached);
 					}
 					if (hit != null && !detached) verified = hit;
 				}

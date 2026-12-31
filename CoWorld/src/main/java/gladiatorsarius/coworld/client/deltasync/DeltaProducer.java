@@ -82,9 +82,10 @@ public final class DeltaProducer {
 	}
 
 	/**
-	 * Adopt a frontier the caller installed without emitting a cycle: a complete snapshot baseline, or the scope an
-	 * ownership commit left this simulator with. Emits nothing and leaves the sequence where it is, so the next
-	 * cycle continues the session's stream rather than restarting it.
+	 * Adopt a frontier the caller stands on without emitting a cycle: a complete snapshot baseline, the scope an
+	 * ownership commit left this simulator with, or the frontier a tick moved to whose captures could not be emitted.
+	 * Emits nothing and leaves the sequence where it is, so the next cycle continues the session's stream rather than
+	 * restarting it, and a cycle offered from a frontier the producer never emitted is not refused as a stale offer.
 	 */
 	public void resync(Map<History, Frontier> installed) {
 		emitted = Map.copyOf(Objects.requireNonNull(installed, "installed"));

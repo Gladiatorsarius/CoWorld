@@ -45,13 +45,51 @@ class RelayedCycleApplierTest {
 	private static final class Slots implements RelayedCycleApplier.Slots {
 		private int writes;
 		private boolean refuse;
+		private int refuseAfter = -1;
 
 		@Override
 		public boolean write(Chunk chunk, BlockPos position, PlainSlotState from, PlainSlotState to) {
-			if (refuse) return false;
+			if (refuse || writes == refuseAfter) return false;
 			writes++;
 			return true;
 		}
+	}
+
+	private static byte[] payload(BlockPos... positions) {
+		var slots = new java.util.ArrayList<ResidentChangeRecord.Slot>();
+		for (var position : positions) {
+			slots.add(new ResidentChangeRecord.Slot(position, new PlainSlotState("minecraft:stone"),
+				new PlainSlotState("minecraft:andesite")));
+		}
+		return ResidentChangeRecord.encode(new ResidentChangeRecord.Payload(slots, DIGEST));
+	}
+
+	@Test
+	void aRecordWritesEverySlotItCarries() {
+		var second = POSITION.offset(1, 0, 0);
+		var applier = new RelayedCycleApplier();
+		var slots = new Slots();
+
+		var applied = applier.apply(cycle(1, 4, Map.of(CHUNK,
+			new Change(CHUNK, 0, 4, 0, payload(POSITION, second)))), slots);
+
+		assertEquals(1, applied.records());
+		assertEquals(2, slots.writes, "a record with two slots writes both of them");
+	}
+
+	@Test
+	void aRecordWhoseSecondSlotIsRefusedIsDroppedWholeAndHoldsItsVersion() {
+		var applier = new RelayedCycleApplier();
+		var slots = new Slots();
+		slots.refuseAfter = 1;
+
+		var applied = applier.apply(cycle(1, 4, Map.of(CHUNK,
+			new Change(CHUNK, 0, 4, 0, payload(POSITION, POSITION.offset(1, 0, 0))))), slots);
+
+		assertEquals(0, applied.records());
+		assertEquals(1, applied.dropped());
+		assertTrue(applier.appliedVersions().isEmpty(),
+			"a chunk that took only part of the record must not be recorded as agreeing with that version");
 	}
 
 	@Test

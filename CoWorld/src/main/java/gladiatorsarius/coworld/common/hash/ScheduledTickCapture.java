@@ -37,6 +37,7 @@ public final class ScheduledTickCapture {
 	private static FieldAccessor tickQueue;
 	private static FieldAccessor pendingTicks;
 	private static FieldAccessor ticksPerPosition;
+	private static AdapterAccessor.MethodAccessor unpackTicks;
 	private static volatile boolean verified;
 
 	private ScheduledTickCapture() {
@@ -47,6 +48,7 @@ public final class ScheduledTickCapture {
 		tickQueue = AdapterAccessor.field(SITE, LevelChunkTicks.class, "tickQueue", Queue.class);
 		pendingTicks = AdapterAccessor.field(SITE, LevelChunkTicks.class, "pendingTicks", List.class);
 		ticksPerPosition = AdapterAccessor.field(SITE, LevelChunkTicks.class, "ticksPerPosition", Set.class);
+		unpackTicks = unpackAccessor();
 		verified = true;
 	}
 
@@ -111,6 +113,40 @@ public final class ScheduledTickCapture {
 			throw new IllegalArgumentException("duplicate scheduled tick");
 		}
 		restored.schedule(tick);
+	}
+
+	/**
+	 * The bundle's own method that turns a freshly loaded chunk's packed ticks into live rows.
+	 *
+	 * <p>One declared member, named by the accessor, and the site is fail-closed: a bundle that renames it leaves this
+	 * resolver with nothing to bind and the store refuses at start rather than replacing a queue whose packed ticks
+	 * were never unpacked. The two spellings are the ones this member has carried; a third would be a new decision,
+	 * not a fallback.
+	 */
+	private static AdapterAccessor.MethodAccessor unpackAccessor() throws AdapterAccessor.Mismatch {
+		AdapterAccessor.Mismatch missing = null;
+		for (var name : List.of("unpackTicks", "unpack")) {
+			try {
+				return AdapterAccessor.method(SITE, LevelChunkTicks.class, name, void.class, long.class);
+			} catch (AdapterAccessor.Mismatch mismatch) {
+				missing = mismatch;
+			}
+		}
+		if (missing != null) throw missing;
+		throw new IllegalStateException("no unpack member on LevelChunkTicks");
+	}
+
+	/**
+	 * Unpacks the packed ticks a chunk still carries from its save, at the paused tail it is restored on.
+	 *
+	 * <p>A chunk the server has not ticked yet keeps its scheduled ticks packed, and the native dedup index only
+	 * describes live rows, so a replacement proved against that index cannot start while ticks are still packed. This
+	 * is the vanilla unpack, called at the moment vanilla would have called it, and it changes nothing the replacement
+	 * then does not overwrite.
+	 */
+	static void unpack(LevelChunkTicks<?> container, long currentTick) {
+		ensureVerified();
+		unpackTicks.invoke(container, currentTick);
 	}
 
 	static void requireNoPending(LevelChunkTicks<?> container) {

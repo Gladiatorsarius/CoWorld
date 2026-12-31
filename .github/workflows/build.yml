@@ -10,6 +10,13 @@ on:
   push:
     branches: [main, 'release-stage/**']
   workflow_dispatch:
+    inputs:
+      client_gametest_only:
+        # A client game test run stops at the first failing test. A change that only touches one client step can name
+        # it here and prove that step while another failure is still in the way; empty runs every client test.
+        description: 'Comma-separated client game test classes to run (empty = all)'
+        required: false
+        default: ''
 
 # A new push to a pull request cancels the run it supersedes. Every other event gets a group of its
 # own, so a push to main or to a release stage branch is never cancelled by another one.
@@ -91,7 +98,10 @@ jobs:
       - name: run server game tests through the selector
         # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
         # here instead of only on the machine of whoever uses it.
-        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*'
+        # 4G, not the 2G default: the redstone band capture retains enough graph state that the whole suite can fill
+        # 2G on a runner and die with OutOfMemoryError in BorderBandIndex, which makes this job a coin flip. This is a
+        # heap raise for CI, not a fix for the retention; that stays with #488.
+        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' -PgameTestHeap=4G
       - name: capture game test server log
         if: failure()
         uses: actions/upload-artifact@v7
@@ -123,6 +133,9 @@ jobs:
       # turns sound off with an error. OpenAL Soft's null backend is a device it can open.
       ALSOFT_DRIVERS: 'null'
       COWORLD_GAMETEST_SERVER: 127.0.0.1:25565
+      # One line per chain step on the client's stdout, so a run that dies without an assertion still names the step
+      # it died in. Harmless when everything passes.
+      COWORLD_GAMETEST_TRACE: '1'
     steps:
       - name: checkout repository
         uses: actions/checkout@v6
@@ -137,67 +150,129 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
-      - name: cache the headless display packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/coworld-apt
-          key: coworld-apt-${{ runner.os }}-${{ hashFiles('.github/workflows/build.yml') }}
       - name: install headless display libraries
-        env:
-          PACKAGES: xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 mesa-vulkan-drivers libopenal1
         run: |
-          set -euo pipefail
-          missing=''
-          for package in $PACKAGES; do
-            dpkg -s "$package" > /dev/null 2>&1 || missing="$missing $package"
-          done
-          if [ -z "$missing" ]; then
-            echo 'the headless display libraries are already installed'
-            exit 0
-          fi
-          # The runner image ships a current package index and the first run leaves its .debs in the
-          # cache, so this usually needs neither an update nor a download. If it fails, the plain
-          # path below runs instead.
-          mkdir -p "$HOME/.cache/coworld-apt/partial"
-          if sudo apt-get -o Dir::Cache::archives="$HOME/.cache/coworld-apt" install -y --no-install-recommends $missing; then
-            exit 0
-          fi
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $missing
-      - name: prepare the dedicated server run directory
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 \
+            mesa-vulkan-drivers libopenal1
+      - name: build the mod jar the server runs
+        # Only the jar: `build` drags the whole server game test suite in here as well, and that suite belongs to
+        # the gametest job. It also cannot run in this job as it stands, because the generated game test lists come
+        # from a dependency of `test`, which this step excludes - so the run fails on its own filter check instead of
+        # on anything about the client. `assemble` is what produces build/libs/coworld-*-alpha.jar, nothing more.
+        run: ./gradlew assemble -x test --no-configuration-cache
+      - name: install a real fabric server for the client to sync from
+        # A dev-run server has no versions/ or libraries/ to sync: loom puts the game on the Gradle classpath, so the
+        # execution revision the client receives would be empty and its child could never be launched from it. A real
+        # install has the four execution roots the sync reads, and the mod table classifies exactly the mods it finds.
         run: |
-          mkdir -p run
-          printf 'eula=true\n' > run/eula.txt
-          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\n' > run/server.properties
+          mcversion=$(sed -n 's/^minecraft_version=//p' gradle.properties)
+          loaderversion=$(sed -n 's/^loader_version=//p' gradle.properties)
+          fabricapiversion=$(sed -n 's/^fabric_api_version=//p' gradle.properties)
+          curl -sSL -o /tmp/fabric-installer.jar \
+            https://maven.fabricmc.net/net/fabricmc/fabric-installer/2.0.1/fabric-installer-2.0.1.jar
+          # The installer refuses a target directory that does not exist yet.
+          mkdir -p server
+          java -jar /tmp/fabric-installer.jar server -dir server \
+            -mcversion "$mcversion" -loader "$loaderversion" -downloadMinecraft
+          mkdir -p server/mods server/config
+          # Exactly one mod jar of our own, matched by the file-name prefix the mod table knows.
+          modjar=$(ls build/libs/coworld-*-alpha.jar | head -1)
+          test -n "$modjar" || { echo 'no mod jar was built'; exit 1; }
+          cp "$modjar" server/mods/
+          curl -sSL -o "server/mods/fabric-api-$fabricapiversion.jar" \
+            "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/$fabricapiversion/fabric-api-$fabricapiversion.jar"
+          printf 'eula=true\n' > server/eula.txt
+          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\n' > server/server.properties
+          # The chain's later links are debug lines only, and the child inherits this config through the synced
+          # revision, so the child's own install lines exist only when the real server's log level is debug.
+          # The offer timeout is the real server's budget for one uncommitted attempt, and its 100-tick (5 second)
+          # default is shorter than preparation takes here: the server sends the unit's snapshots to the client, the
+          # client relays them over a loopback link to a child that installs them at a paused tail, and the child then
+          # answers readiness. At the default the attempt aborted before that answer, so the chain never reached the
+          # stop at all. The timeout is raised for this job only; the shipped default stays 100.
+          printf 'log_level=debug\nhandover_offer_timeout_ticks=12000\n' > server/config/coworld-server.properties
+          # The launch verdict is per mod file: a jar the table does not know vetoes the launch, so mods/ holds only
+          # these two. The digests are printed beside the pin the shipped table carries, because a pin that no longer
+          # matches its jar vetoes the launch for every client, and that is invisible from the verdict alone.
+          ls -l server/mods
+          sha256sum server/mods/*.jar
+          grep -o '"sha256": "[0-9a-f]*"' src/main/resources/coworld-modstate.json
+          grep -o '"file_prefix": "[^"]*"' src/main/resources/coworld-modstate.json
       - name: start the dedicated server with CoWorld
+        # The server's own directory is its game directory, so the install is the root of every execution root the
+        # sync reads. Its first start is also what populates libraries/ and versions/ from the loader.
         run: |
-          timeout --kill-after=5s 900 ./gradlew runServer > server.log 2>&1 &
+          # The server log is the only record of why it did not come up, and the job log needs auth, so the lines that
+          # answer it are re-emitted as annotations, which are public on the commit. GitHub keeps only ten annotations
+          # per step, so one line names the failure and the other nine are the end of the log, where a crash is.
+          annotate_server_log() {
+            echo "::error::server start failed: $1"
+            tail -9 server.log | sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done
+          }
+          # The readiness marker is a message-only tag on purpose: a real install prints "[thread/LEVEL]: <message>" with
+          # no logger name, so a marker that names the logger - as a dev run prints it - can never match here.
+          # 2G was not enough headroom for the execution-file transfer: the server's tick rate decayed from 20/s to one
+          # tick every nine seconds and then stopped, which is what heap pressure looks like from outside. The
+          # transfer is the whole execution root, hundreds of megabytes, and the job has the memory to give it.
+          (cd server && exec timeout --kill-after=5s 900 java -Xmx4G -jar fabric-server-launch.jar nogui) > server.log 2>&1 &
           echo $! > server.pid
           for i in $(seq 1 240); do
-            if grep -Fq '(CoWorldServer) Server loading' server.log && grep -Fq 'Done (' server.log; then
+            if grep -Fq '[ownership] spine ready' server.log && grep -Fq 'Done (' server.log; then
               echo 'dedicated server is up with CoWorld loaded'
               exit 0
             fi
             if ! kill -0 "$(cat server.pid)" 2>/dev/null; then
               echo 'dedicated server exited before startup completed'
+              annotate_server_log 'the process exited before startup completed'
+              cat server.log
+              exit 1
+            fi
+            # A server that came up without the mod, or refused to start, is a failure now rather than after the full
+            # wait: the four minutes of silence are what made an earlier red run unreadable.
+            if grep -Fq 'Done (' server.log && ! grep -Fq '[ownership] spine ready' server.log; then
+              echo 'the dedicated server came up without CoWorld: the mod in server/mods did not load'
+              annotate_server_log 'the server came up without CoWorld'
+              cat server.log
+              exit 1
+            fi
+            if grep -Eq 'You need to agree to the EULA|Failed to load mods|Incompatible mod set|A fatal error' server.log; then
+              echo 'the dedicated server refused to start'
+              annotate_server_log 'the server refused to start'
               cat server.log
               exit 1
             fi
             sleep 1
           done
           echo 'timed out waiting for the dedicated server'
+          annotate_server_log 'the startup markers never appeared within the wait'
           cat server.log
           exit 1
+      - name: show the mod-state verdict the server decided
+        # A vetoed launch is decided at server start and only the server knows why. Notices are public on the commit, so
+        # the reason is readable without the job log, on every run, before any client test has to fail for it.
+        run: |
+          grep -hE '\[handshake\] mod-state' server.log 2>/dev/null | tail -3 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
       - name: run client game tests against it
-        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
+        # The client's own output is the only place a client game test reports itself, and the game writes no log file
+        # in a run directory this job can find, so the whole output is kept here and printed by the next step.
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache \
+            -PclientGameTestOnly="${{ github.event.inputs.client_gametest_only || '' }}" 2>&1 | tee client-gametest.log
       - name: check the accepting run opened an OpenGL window with a sound device
         run: |
-          if ! grep -Fq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/latest.log; then
+          # The whole logs directory, not latest.log: the game rotates its log at midnight, so a run that crosses
+          # midnight keeps its startup lines in the previous file and latest.log begins at 00:00:00 with none of them.
+          if ! grep -rFq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/; then
             echo 'the client did not open an OpenGL window, so this run tested the fallback backend instead'
-            grep -F 'Using graphics backend' build/run/clientGameTest/logs/latest.log || true
+            grep -rhF 'Using graphics backend' build/run/clientGameTest/logs/ || true
             exit 1
           fi
-          if grep -Fq 'Failed to open OpenAL device' build/run/clientGameTest/logs/latest.log; then
+          if grep -rFq 'Failed to open OpenAL device' build/run/clientGameTest/logs/; then
             echo 'the client could not open its audio device, so it ran with sound off'
             exit 1
           fi
@@ -214,14 +289,127 @@ jobs:
           done
           echo 'the dedicated server did not stop, so the next run cannot bind its port'
           exit 1
+      - name: show what the sync stage said
+        # The sync stage's own lines are the only record of why a client never published its revision, and they are in
+        # the server's log, which needs an artifact to read. Notices are public on the commit, so a run names the
+        # failing step by itself instead of costing a cycle. This step runs after the client tests: before them the
+        # server log holds only its startup lines, which is why an earlier version of this step showed nothing useful.
+        if: always()
+        run: |
+          grep -hE '\[sync\]' server.log 2>/dev/null | tail -9 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
+      - name: summarise the ownership stage over the whole log
+        # The claim rounds near the end of the log happen after the client has timed out and gone, so a tail of them
+        # says nothing about the session that failed. This step reads the whole file and reports what a tail cannot:
+        # how many rounds there were, the round that offered the most, the first rounds of the run, and the sync
+        # stage's own decisions. Ten notices at most, because that is the annotation budget per step.
+        if: always()
+        run: |
+          rounds=$(grep -hcE '\[ownership\] claim round' server.log 2>/dev/null || true)
+          echo "::notice::claim rounds in the whole log: ${rounds:-0}"
+          grep -hE '\[ownership\] claim round' server.log 2>/dev/null \
+            | awk '{for (i = 1; i <= NF; i++) if ($i ~ /^offers=/) {split($i, a, "="); if (a[2] + 0 > max) {max = a[2] + 0; line = $0}}} END {if (line != "") print "most offers in one round: " line}' \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
+          grep -hE '\[ownership\] claim (adopted|refused)' server.log 2>/dev/null | head -3 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
+          grep -hE '\[sync\] (admission|manifest|execution files|cache status|session heartbeat)' server.log 2>/dev/null | tail -4 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
+      - name: check a session that owned a unit got it back when it handed back
+        # The hand-back is the one place ownership leaves a session. A session that owned units and reclaimed no chunk
+        # held chunks the real server never got back, so the next session sees them as taken and the unit stops being
+        # offered. Nothing else in the run looks at this: the client tests assert what the client saw, and the claim
+        # rounds say what was offered, not what came back.
+        if: always()
+        run: |
+          lines=$(grep -hE '\[disconnect\] hand-back' server.log 2>/dev/null || true)
+          if [ -z "$lines" ]; then
+            echo '::notice::no session handed back in this run, so there is no return to check'
+            exit 0
+          fi
+          echo "$lines" | tail -3 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
+          # kept is not a leak: a member a live attempt still fences, or one already at the newest generation, is
+          # reported back to its owner on purpose. So the failure is a session that owned units, reclaimed nothing and
+          # kept nothing either - the units went nowhere.
+          leaked=$(echo "$lines" | awk '{owned = 0; reclaimed = 0; kept = 0; for (i = 1; i <= NF; i++) { if ($i ~ /^owned=/) {split($i, a, "="); owned = a[2] + 0} if ($i ~ /^reclaimed=/) {split($i, b, "="); reclaimed = b[2] + 0} if ($i ~ /^kept=/) {split($i, c, "="); kept = c[2] + 0} } if (owned > 0 && reclaimed == 0 && kept == 0) print}' | head -3)
+          if [ -n "$leaked" ]; then
+            echo 'a session handed back while it still owned units and no chunk came back with them'
+            echo "$leaked" | sed -e 's/%/%25/g' -e 's/\r//g' | while IFS= read -r line; do echo "::error::${line}"; done
+            exit 1
+          fi
+          echo 'every session that owned units reclaimed at least one chunk when it handed back'
+      - name: show where the server stopped
+        # A tick that never returns is the one failure that leaves the server log silent: no sync line, no abort, no
+        # crash. The watchdog writes the stack of the thread that is still inside the tick, innermost frame first, so
+        # the head of its last report is the useful part. Its own step, because annotations are capped per step.
+        if: always()
+        run: |
+          awk '/\[tick\] (server tick has not returned|no server tick has started)/{buffer = ""} /\[tick\]/{buffer = buffer $0 "\n"} END{printf "%s", buffer}' \
+            server.log 2>/dev/null | head -10 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
+      - name: show the client game test output
+        # Without this a red client game test says only "exit code 1": the harness reports each test on the client's
+        # stdout, which is this file, and the assertion text names the chain link that broke.
+        if: failure()
+        run: |
+          echo '--- client game test output, last 400 lines ---'
+          tail -400 client-gametest.log || true
+          echo '--- the chain trace as annotations, which are readable without the job log ---'
+          # A failed step's annotations are public on the commit, so the last steps the client reached are visible to
+          # anyone without downloading the job log. Workflow commands need % and CR escaped, and a message cannot carry
+          # a newline, so each line is its own annotation.
+          grep -hF '[coworld-chain]' client-gametest.log 2>/dev/null | tail -20 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::error::${line}"; done
+          echo '--- assertion lines as annotations ---'
+          grep -hF 'AssertionError' client-gametest.log 2>/dev/null | tail -5 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::error::${line}"; done
+          echo '--- game logs and crash reports under the run directories ---'
+          find build/run run -maxdepth 6 \( -name 'latest.log' -o -name 'crash-*.txt' \) 2>/dev/null | head -20
+          for f in $(find build/run run -maxdepth 6 \( -name 'latest.log' -o -name 'crash-*.txt' \) 2>/dev/null | head -6); do
+            echo "=== $f"
+            tail -150 "$f" || true
+          done
+      - name: show the end of the server log
+        # A server that dies mid-transfer leaves the client waiting with no CoWorld line at all: no abort, no error, no
+        # disconnect. The end of the server's own log is the only place that says whether the process was killed, ran
+        # out of memory, or simply stopped writing. Its own step, because annotations are capped per step.
+        if: always()
+        run: |
+          echo '--- the dedicated server log, last 9 lines ---'
+          tail -9 server.log 2>/dev/null \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
       - name: prepare a dedicated server that turns offloading off
         run: |
           mkdir -p run/config
+          # runServer reads its game directory as run/, and a directory with no eula.txt stops at the EULA prompt
+          # before any CoWorld line is printed, so the wait below sees only a process that exited. Every other job
+          # that starts a dev server writes this first; this leg never did, because the claim chain failed before
+          # reaching it on every head.
+          printf 'eula=true\n' > run/eula.txt
+          # A dedicated server with no server.properties of its own generates the default one, which is online-mode=true,
+          # and this client runs with dev auth: the login is then closed in the same second it opens, before the client
+          # reaches its play listener, so the client logs no handshake line and the server logs no Hello. The accepting
+          # server above writes its own file; this leg needs the same line in its own game directory.
+          printf 'online-mode=false\nserver-port=25565\nmax-tick-time=-1\nwhite-list=false\nenforce-whitelist=false\n' > run/server.properties
           # offload_enabled=false makes the server decline every Hello, and require_coworld is on in the same
           # file, so the rejection rule is live too. A CoWorld client still sends its Hello, so it gets the
           # Decline and plays normally, which is exactly what the second client run asserts.
-          printf 'offload_enabled=false\nrequire_coworld=true\n' > run/config/coworld-server.properties
+          # log_level=debug because the client never got a player on this leg and logged no handshake line at all: the
+          # server's own handshake and mod-state decisions are debug lines, and without them a red declining leg says
+          # only that the client disconnected.
+          printf 'offload_enabled=false\nrequire_coworld=true\nlog_level=debug\n' > run/config/coworld-server.properties
       - name: start the declining dedicated server with CoWorld
+        # This server always starts, so its own startup is proved on every run; what a selected run skips is the suite
+        # against it, below.
         run: |
           timeout --kill-after=5s 900 ./gradlew runServer > server-declining.log 2>&1 &
           echo $! > server.pid
@@ -241,22 +429,51 @@ jobs:
           cat server-declining.log
           exit 1
       - name: run the client game test against the declining server
+        # The declining leg is the second half of a full suite: it proves a client plays normally against a server
+        # that refuses offloading. A run that named the client tests it proves is proving one step against the
+        # accepting server, so it does not run the suite a second time.
+        if: ${{ inputs.client_gametest_only == '' }}
         env:
           COWORLD_GAMETEST_EXPECT: decline
           COWORLD_GAMETEST_DECLINE_REASON: offloading disabled
-        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest
-      - name: check the declining run opened an OpenGL window with a sound device
+        # Only the tests this leg can prove. A server that refuses offloading never offers a unit, so the chain tests
+        # (ChildBoot, Claim, HandBack, Rejoin, Sync) cannot pass against it - they need the accepting server the leg
+        # above runs - and running them here waited out a child budget for a child that could never be given work.
         run: |
-          if ! grep -Fq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/latest.log; then
+          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest \
+            -PclientGameTestOnly='HandshakeClientGameTest,CleanShutdownClientGameTest'
+      - name: check the declining run opened an OpenGL window with a sound device
+        if: ${{ inputs.client_gametest_only == '' }}
+        run: |
+          # The whole logs directory, not latest.log: the game rotates its log at midnight, so a run that crosses
+          # midnight keeps its startup lines in the previous file and latest.log begins at 00:00:00 with none of them.
+          if ! grep -rFq 'Using graphics backend OpenGL' build/run/clientGameTest/logs/; then
             echo 'the client did not open an OpenGL window, so this run tested the fallback backend instead'
-            grep -F 'Using graphics backend' build/run/clientGameTest/logs/latest.log || true
+            grep -rhF 'Using graphics backend' build/run/clientGameTest/logs/ || true
             exit 1
           fi
-          if grep -Fq 'Failed to open OpenAL device' build/run/clientGameTest/logs/latest.log; then
+          if grep -rFq 'Failed to open OpenAL device' build/run/clientGameTest/logs/; then
             echo 'the client could not open its audio device, so it ran with sound off'
             exit 1
           fi
+      - name: print the declining server's own log
+        # The declining leg is a second client run against a second server, and when it fails the client's log says
+        # only that it never got into the world. The server it could not reach wrote its own file, which nothing
+        # uploaded before, so a red declining leg named no cause at all.
+        if: failure()
+        run: |
+          if [ -f server-declining.log ]; then
+            # The lines that say what the server did with the join, not a tail: at debug this log is mostly
+            # claim rounds and redstone captures, and a plain tail pushes the handshake decision out of the window.
+            grep -E '\[handshake\]|\[mod-state\]|\[disconnect\]|lost connection|joined the game|logged in|\[ownership\] session' \
+              server-declining.log | tail -80 | sed -e 's/%/%25/g' -e 's/\r//g'
+            echo '--- the last 20 lines ---'
+            tail -20 server-declining.log | sed -e 's/%/%25/g' -e 's/\r//g'
+          else
+            echo 'the declining server wrote no log'
+          fi
       - name: check the client recorded the decline
+        if: ${{ inputs.client_gametest_only == '' }}
         run: |
           if ! grep -rFq 'declined reason=offloading disabled' build/run/clientGameTest/logs/; then
             echo 'the second client run recorded no decline, so it proved nothing'
@@ -267,15 +484,14 @@ jobs:
         if: always()
         run: |
           if [ -f server.pid ]; then kill "$(cat server.pid)" 2>/dev/null || true; fi
+          pkill -f '[f]abric-server-launch.jar' || true
           pkill -f '[n]et.minecraft.server.MinecraftServer' || true
       - name: capture dedicated server log
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: client-gametest-server-log
-          path: |
-            CoWorld/server.log
-            CoWorld/server-declining.log
+          path: CoWorld/server.log
           retention-days: 14
           if-no-files-found: ignore
       - name: capture client game test logs
@@ -283,7 +499,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: client-gametest-log
-          path: CoWorld/build/run/clientGameTest/logs/
+          # The client game test's own output, the game's log wherever the harness puts it, and any crash report.
+          path: |
+            CoWorld/client-gametest.log
+            CoWorld/server.log
+            CoWorld/server-declining.log
+            CoWorld/build/run/clientGameTest/**/*.log
+            CoWorld/build/run/clientGameTest/**/crash-*.txt
+            CoWorld/run/**/*.log
           retention-days: 14
           if-no-files-found: ignore
 

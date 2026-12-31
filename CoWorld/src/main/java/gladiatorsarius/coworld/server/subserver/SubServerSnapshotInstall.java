@@ -105,6 +105,19 @@ public final class SubServerSnapshotInstall {
 	 * completed tick, version and owner generation. The child level's own tick the install ran at is not part of it;
 	 * the difference between the two clocks is the chunk's offset, and both advance one per completed child tick.
 	 */
+	/**
+	 * The slot a chunk with nothing to write is anchored at.
+	 *
+	 * <p>Any slot will do when the bytes already match, but not literally any: the source track refuses a slot on the
+	 * chunk's edge, because a capture there is not interior to the chunk it claims, and the chunk's own minimum corner
+	 * is on two edges at once. That refused the tracking of nearly every unit chunk that installed with nothing to
+	 * write, so the anchor sits in the middle of the chunk instead.
+	 */
+	static BlockPos interiorSlot(ChunkPos position, int y) {
+		return new BlockPos(position.getMinBlockX() + 8, y, position.getMinBlockZ() + 8);
+	}
+
+	/** The slot a chunk with nothing to write is anchored at. */
 	public record Anchor(ChunkPos position, long completedTick, long version, long generation, BlockPos selected) {
 		public Anchor {
 			Objects.requireNonNull(position, "position");
@@ -174,23 +187,49 @@ public final class SubServerSnapshotInstall {
 	@FunctionalInterface
 	public interface Authority {
 		boolean authorizes(Identifier dimension, ChunkPos chunk, long generation);
+
+		/**
+		 * The generation this child holds for the chunk, or {@link Long#MIN_VALUE} when it holds none. Only for the
+		 * refusal line: an authority that says no has to say what it holds instead, or a generation mismatch and a
+		 * unit this child was never offered look the same in the log.
+		 */
+		default long held(Identifier dimension, ChunkPos chunk) {
+			return Long.MIN_VALUE;
+		}
 	}
 
 	/** Authority from this child's own committed ownership only. */
 	public static Authority ownership(SubServerOwnership ownership) {
 		Objects.requireNonNull(ownership, "ownership");
-		return (dimension, chunk, generation) ->
-			ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation;
+		return new Authority() {
+			@Override
+			public boolean authorizes(Identifier dimension, ChunkPos chunk, long generation) {
+				return ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation;
+			}
+
+			@Override
+			public long held(Identifier dimension, ChunkPos chunk) {
+				return ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE);
+			}
+		};
 	}
 
 	/** Authority from a commit, or from the offer this child is preparing a unit under before its commit. */
 	public static Authority ownedOrOffered(SubServerOwnership ownership, SubServerOffers offers) {
 		Objects.requireNonNull(ownership, "ownership");
 		Objects.requireNonNull(offers, "offers");
-		return (dimension, chunk, generation) -> {
-			if (ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation) return true;
-			var session = ownership.session();
-			return session.isPresent() && offers.authorizedAttempt(session.get(), chunk, generation).isPresent();
+		return new Authority() {
+			@Override
+			public boolean authorizes(Identifier dimension, ChunkPos chunk, long generation) {
+				if (ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation) return true;
+				var session = ownership.session();
+				return session.isPresent() && offers.authorizedAttempt(session.get(), chunk, generation).isPresent();
+			}
+
+			@Override
+			public long held(Identifier dimension, ChunkPos chunk) {
+				return ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE);
+			}
 		};
 	}
 
@@ -215,7 +254,10 @@ public final class SubServerSnapshotInstall {
 			return refuse(Outcome.REFUSED_MALFORMED, snapshot, "another dimension");
 		}
 		if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
-			return refuse(Outcome.REFUSED_NOT_OWNED, snapshot, "not authorized at this generation");
+			// Both numbers, because a child that owns the chunk at another generation and a child that was never
+			// offered the unit are the same refusal and completely different faults.
+			return refuse(Outcome.REFUSED_NOT_OWNED, snapshot, "not authorized at this generation snapshot_generation="
+				+ snapshot.generation() + " held_generation=" + authority.held(snapshot.dimension(), position));
 		}
 		if (level.isHandlingTick()) {
 			return refuse(Outcome.REFUSED_NOT_PAUSED, snapshot, "the level is handling a tick");
@@ -272,7 +314,7 @@ public final class SubServerSnapshotInstall {
 			}
 			BlockPos slot;
 			if (Arrays.equals(before, wanted)) {
-				slot = new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ());
+				slot = interiorSlot(position, level.getMinY());
 			} else {
 				var beforeRoot = SnapshotAdapter.decodeRoot(before, limits, snapshot.dimension(), position);
 				var wantedBlocks = wantedRoot.getList("blocks")
@@ -328,8 +370,7 @@ public final class SubServerSnapshotInstall {
 			.orElseThrow(() -> new IllegalArgumentException("the snapshot carries no random root")));
 		partitions.install(position, partition);
 		var pending = new Pending(snapshot, wanted, wantedRoot, entities, batch, limits, scope, boundary, partitions,
-			partition, session, randoms,
-			new BlockPos(position.getMinBlockX(), level.getMinY(), position.getMinBlockZ()));
+			partition, session, randoms, interiorSlot(position, level.getMinY()));
 		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, wantedRoot, wanted, batch,
 			limits, entities, partitions);
 		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
@@ -460,6 +501,7 @@ public final class SubServerSnapshotInstall {
 		}
 
 		private final SubServerOwnership ownership;
+		private final SubServerOffers offers;
 		private final Authority authority;
 		private final SubServerChunkVersions versions;
 		private final int capacity;
@@ -485,6 +527,7 @@ public final class SubServerSnapshotInstall {
 		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,
 				int capacity) {
 			this.ownership = Objects.requireNonNull(ownership, "ownership");
+			this.offers = Objects.requireNonNull(offers, "offers");
 			this.authority = ownedOrOffered(ownership, offers);
 			this.versions = Objects.requireNonNull(versions, "versions");
 			if (capacity < 1) throw new IllegalArgumentException("an intake needs room for one snapshot");
@@ -496,6 +539,30 @@ public final class SubServerSnapshotInstall {
 		 * already installed, and one that arrives when the queue is full are refused: a refused snapshot costs a
 		 * fresh attempt, while a queue that grows without a bound would cost the child its memory.
 		 */
+		/** Whether this session is offered the snapshot's chunk, which is what makes it part of a unit being prepared. */
+		private boolean offered(UUID session, SnapshotPackets.Snapshot snapshot) {
+			return offers.offeredGeneration(session, new ChunkPos(snapshot.x(), snapshot.z())).isPresent();
+		}
+
+		/**
+		 * Drop the oldest queued snapshot that belongs to no offer, to make room for one that does. A view snapshot
+		 * dropped here is one the client can send again; the unit's snapshot it made room for is the one the attempt
+		 * cannot proceed without.
+		 */
+		private boolean makeRoomFor(UUID session) {
+			for (var iterator = waiting.iterator(); iterator.hasNext();) {
+				var queued = iterator.next();
+				if (offered(session, queued)) continue;
+				iterator.remove();
+				deferrals.remove(new Key(queued.dimension().toString(),
+					new ChunkPos(queued.x(), queued.z())));
+				CoWorldLog.debug("[subserver] snapshot dropped chunk={} reason={}",
+					queued.x() + "," + queued.z(), "a unit being prepared needed the room");
+				return true;
+			}
+			return false;
+		}
+
 		public synchronized boolean accept(SnapshotPackets.Snapshot snapshot) {
 			if (snapshot == null) return false;
 			var session = ownership.session();
@@ -519,9 +586,15 @@ public final class SubServerSnapshotInstall {
 				boolean replacing = waiting.removeIf(queued -> sameChunk(queued, snapshot) && olderThan(queued, snapshot));
 				if (replacing) deferrals.remove(key);
 				if (waiting.size() >= capacity) {
-					CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-						snapshot.x() + "," + snapshot.z(), "the intake is full");
-					return false;
+					// A unit being prepared must not lose its turn to the view chunks queued ahead of it: the whole
+					// chain waits on that unit's snapshot, and refusing it costs the attempt its preparation. It takes
+					// the place of the oldest queued snapshot no offer covers; an intake full of offered chunks still
+					// refuses, because the unit's own snapshots are what the room is for.
+					if (!offered(session.get(), snapshot) || !makeRoomFor(session.get())) {
+						CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
+							snapshot.x() + "," + snapshot.z(), "the intake is full");
+						return false;
+					}
 				}
 				var held = pending.get(key);
 				var heldSnapshot = held == null ? null : snapshotOf(held.state());
@@ -584,8 +657,25 @@ public final class SubServerSnapshotInstall {
 			}
 			var position = new ChunkPos(snapshot.x(), snapshot.z());
 			if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-					snapshot.x() + "," + snapshot.z(), "not authorized at this generation");
+				// What this child holds instead, in all three numbers: the generation it owns the chunk at, the one its
+				// active offer records, and the one the snapshot names. A mismatch between the last two is a different
+				// fault from a chunk no offer ever covered, and the log has to tell them apart.
+				var held = authority.held(snapshot.dimension(), position);
+				var offered = offers.offeredGeneration(ownership.session().orElse(null), position);
+				if (held == Long.MIN_VALUE && offered.isEmpty()) {
+					// The plan carries the client's view square as well as the unit, and a chunk this child neither owns
+					// nor was offered is not a refusal: nothing was expected of it. Logged apart from a refusal so a
+					// reader, and the chain that stops on a refused snapshot of the unit, is not stopped by a chunk that
+					// was never this child's.
+					CoWorldLog.debug("[subserver] snapshot ignored chunk={} reason={}",
+						snapshot.x() + "," + snapshot.z(), "not offered to this child");
+					return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
+				}
+				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} snapshot_generation={}"
+						+ " owned_generation={} offered_generation={}",
+					snapshot.x() + "," + snapshot.z(), "not authorized at this generation", snapshot.generation(),
+					held == Long.MIN_VALUE ? "none" : Long.toString(held),
+					offered.isPresent() ? Long.toString(offered.getAsLong()) : "none");
 				return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 			}
 			if (superseded(snapshot, position)) {
@@ -719,6 +809,13 @@ public final class SubServerSnapshotInstall {
 				CoWorldLog.debug("[subserver] snapshot verified chunk={} tick={} version={}",
 					entry.getKey().position().x() + "," + entry.getKey().position().z(), anchor.completedTick(),
 					anchor.version());
+				// A deferred install that verifies is an install: it is anchored above and the attempt carries the
+				// Installed the direct path carries, so it says so in the same words. Without this a chunk installed
+				// through the deferral left no line a reader - or a chain waiting for the unit's install - could see,
+				// and a run that installed every snapshot looked like a run that installed none.
+				CoWorldLog.debug("[subserver] snapshot installed chunk={} tick={} version={} generation={}",
+					entry.getKey().position().x() + "," + entry.getKey().position().z(), anchor.completedTick(),
+					anchor.version(), anchor.generation());
 				settled.add(new Attempt(snapshot, new Installed(snapshot, anchor), null));
 			}
 			return settled;

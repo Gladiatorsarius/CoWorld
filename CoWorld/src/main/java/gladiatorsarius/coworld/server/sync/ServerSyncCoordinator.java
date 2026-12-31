@@ -327,8 +327,32 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 		// snapshot send look up, and a player whose files were already in place still has to be able to receive
 		// both. Closing it here would make every rejoin and every warm cache permanently ineligible.
 		session.cacheAdmitted = true;
+		// The session is still owed its manifest. The client's launch hangs off the admission it completes, so a
+		// session that ended here with no message left the client waiting for a manifest that never came: no record,
+		// no accepted revision, and no child started, while this server went on snapshotting for a unit nobody could
+		// install. The manifest it would have sent is the answer, and every entry is already held, so the client's
+		// own admission completes at once with nothing to read.
+		session.manifest = manifest;
 		CoWorldLog.info("[sync] execution files admitted from cache player={}", player.getGameProfile().name());
 		return true;
+	}
+
+	/**
+	 * Whether this session is still owed its manifest. A session whose cache was reused is owed one like any other:
+	 * the client publishes a revision only from an admission it completed, and the child's launch hangs off that
+	 * publish, so reuse shortens the transfer to nothing but never the answer.
+	 */
+	static boolean owedManifest(boolean cacheAdmitted, boolean manifestSent) {
+		return !manifestSent;
+	}
+
+	/**
+	 * Whether this session has nothing left for the tick. Only a reused cache that has already been answered is
+	 * finished here: every other session still has work after its manifest - a transfer its parts, a reused cache
+	 * that was just offered its manifest the admission the client completes on its own.
+	 */
+	static boolean finishedForThisTick(boolean cacheAdmitted, boolean manifestSent) {
+		return cacheAdmitted && !owedManifest(cacheAdmitted, manifestSent);
 	}
 
 	/** Whether a client's declared revision is exactly the one this server just built. */
@@ -344,7 +368,7 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 
 	public void tick() {
 		sessions.forEach((player, session) -> {
-			if (session.cacheAdmitted) {
+			if (finishedForThisTick(session.cacheAdmitted, session.manifestSent)) {
 				return;
 			}
 			if (session.failureReason != 0) {
@@ -364,11 +388,16 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 					return;
 				}
 				ServerPlayNetworking.send(player, manifest);
-				try {
-					session.admission.begin(manifest);
-				} catch (SyncFailure failure) {
-					abort(player, session, failure.reason());
-					return;
+				// A reused cache has nothing to transfer, so there is no admission to begin: the manifest it was
+				// answered with is the whole answer, and the client's own admission completes against the files it
+				// already holds.
+				if (!session.cacheAdmitted) {
+					try {
+						session.admission.begin(manifest);
+					} catch (SyncFailure failure) {
+						abort(player, session, failure.reason());
+						return;
+					}
 				}
 				session.manifestSent = true;
 				session.lastProgress = System.nanoTime();
@@ -620,6 +649,53 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	}
 
 	/** The session bound under this id, or null once it has closed. */
+	/**
+	 * Whether this player still has snapshot parts in flight. A second snapshot would replace the unfinished set, and
+	 * the receiver holds one assembly per session, so the plan keeps this session's place instead.
+	 */
+	public boolean snapshotBusy(ServerPlayer player) {
+		SnapshotSession session = snapshotSessions.get(player);
+		return session != null && session.parts.pending(session.sessionId);
+	}
+
+	/**
+	 * Whether this player's execution files are still being admitted.
+	 *
+	 * <p>The child is started from the revision the client published, so until admission ends there is nothing on the
+	 * client to install a chunk into: a capture taken now would sit in a queue that only the admission nobody is
+	 * waiting for could drain, which is what grew the heap until the server died.
+	 */
+	public boolean admissionPending(ServerPlayer player) {
+		return admissionPending(sessions.get(player));
+	}
+
+	/** Whether this session's execution files are still being admitted, which is what a capture waits for. */
+	boolean admissionPending(Session session) {
+		if (session == null || session.cacheAdmitted) return false;
+		var admission = session.admission;
+		return admission == null || admission.phase() != SyncAdmission.Phase.ADMITTED;
+	}
+
+	/** The admission phase this session is in, for the claim round's own line. */
+	public String phaseOf(UUID sessionId) {
+		Session session = sessionById(sessionId);
+		if (session == null) return "none";
+		// Both ways an admission finishes read as ended: the server verified a cache and sent nothing, or a transfer
+		// it sent reached ADMITTED. A session with no admission yet is still preparing one.
+		if (session.cacheAdmitted) return "ended";
+		var admission = session.admission;
+		if (admission == null) return "preparing";
+		return admission.phase() == SyncAdmission.Phase.ADMITTED ? "ended"
+			: admission.phase().name().toLowerCase(java.util.Locale.ROOT);
+	}
+
+	/** The admission a test drives to its end: nothing left to send, and the producer finished with it. */
+	void admit(Session session) {
+		session.cacheAdmitted = true;
+		session.producerDone = true;
+		session.lastProgress = System.nanoTime();
+	}
+
 	Session sessionById(UUID sessionId) {
 		return sessionsById.get(sessionId);
 	}

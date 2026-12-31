@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.redstone;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -102,6 +103,26 @@ public final class BorderTopology {
         }
     }
 
+    /** Whether a chunk this server does not track is simulated by a unit of its own, asked per dimension. */
+    private java.util.function.BiPredicate<String, Chunk> ownedElsewhere = (dimension, chunk) -> false;
+
+    /**
+     * Installs the ownership answer the chunk graph needs: a chunk a unit of this server simulates is a seam this
+     * server cannot read, so an untracked neighbour it owns must refuse the component beside it.
+     */
+    public void ownedElsewhere(java.util.function.BiPredicate<String, Chunk> oracle) {
+        this.ownedElsewhere = Objects.requireNonNull(oracle);
+    }
+
+    /**
+     * Whether a unit of this server simulates this chunk, as the graph's own seam rule asks it. Exposed so the
+     * claim round can say, in the one line it writes for a refused seam, whether the untracked side is a chunk a
+     * unit owns rather than a plain region edge.
+     */
+    public boolean ownedElsewhere(String dimension, Chunk chunk) {
+        return ownedElsewhere.test(dimension, chunk);
+    }
+
     private static final class DimensionStore {
         private final BorderBandIndex index;
         private final RedstoneSetGraph graph;
@@ -122,9 +143,10 @@ public final class BorderTopology {
         private List<Boundary> trackedBoundaries = List.of();
         private long trackedVersion = -1;
 
-        private DimensionStore(String dimension, int minY, int height, DependencyRuleRegistry registry) {
+        private DimensionStore(BorderTopology owner, String dimension, int minY, int height,
+                               DependencyRuleRegistry registry) {
             this.index = new BorderBandIndex(dimension, minY, minY + height, registry);
-            this.graph = new RedstoneSetGraph(index);
+            this.graph = new RedstoneSetGraph(index, chunk -> owner.ownedElsewhere.test(dimension, chunk));
             this.minY = minY;
             this.height = height;
         }
@@ -228,7 +250,94 @@ public final class BorderTopology {
         }
         for (var boundary : sides.boundaries()) {
             store.statuses.remove(boundary);
+            clearPending(dimension, boundary);
         }
+        var counts = pendingSeams.get(dimension);
+        if (counts != null) {
+            counts.remove(chunk);
+        }
+    }
+
+    /** How often each boundary was queued for capture and how often it was visited, per dimension. */
+    private final Map<String, Map<Boundary, int[]>> captureCounts = new HashMap<>();
+    /**
+     * The boundaries queued for capture and not visited since, per dimension. The queue itself is the capture
+     * driver's; this is the one answer the claim round needs from it, because a boundary still queued is a join the
+     * round has not seen and the unit beside it cannot be ranked yet. A boundary the driver drops without visiting -
+     * a retired chunk, a band refused for a chunk that is not resident - leaves this set in {@link #retire(Chunk)},
+     * so a seam that will never be read cannot hold its component out of the round for good.
+     */
+    private final Map<String, Set<Boundary>> pending = new HashMap<>();
+    /**
+     * How many queued seams each chunk takes part in, per dimension, so the claim round asks one integer per member
+     * instead of walking four boundaries and allocating them. It is derived state: every write below is guarded by
+     * the {@link #pending} set's own add or remove, so the two cannot disagree.
+     */
+    private final Map<String, Map<Chunk, Integer>> pendingSeams = new HashMap<>();
+
+    /** Records that a boundary was queued for capture, which is the only way its band is ever read. */
+    public void noteQueued(String dimension, Boundary boundary) {
+        counts(dimension, boundary)[0]++;
+        if (pending.computeIfAbsent(dimension, ignored -> new HashSet<>()).add(boundary)) {
+            countPending(dimension, boundary.first(), 1);
+            countPending(dimension, boundary.second(), 1);
+        }
+    }
+
+    /** Records that a boundary was visited, whether or not a side was read. */
+    public void noteVisited(String dimension, Boundary boundary) {
+        counts(dimension, boundary)[1]++;
+        clearPending(dimension, boundary);
+    }
+
+    /** Whether any seam around these chunks is queued for capture, so their unit cannot be ranked yet. */
+    public boolean pendingSeam(String dimension, Collection<Chunk> chunks) {
+        var counts = pendingSeams.get(dimension);
+        if (counts == null) {
+            return false;
+        }
+        for (var chunk : chunks) {
+            if (counts.getOrDefault(chunk, 0) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void clearPending(String dimension, Boundary boundary) {
+        var queued = pending.get(dimension);
+        if (queued == null || !queued.remove(boundary)) {
+            return;
+        }
+        countPending(dimension, boundary.first(), -1);
+        countPending(dimension, boundary.second(), -1);
+    }
+
+    private void countPending(String dimension, Chunk chunk, int delta) {
+        var counts = pendingSeams.computeIfAbsent(dimension, ignored -> new HashMap<>());
+        int now = counts.getOrDefault(chunk, 0) + delta;
+        if (now <= 0) {
+            counts.remove(chunk);
+        } else {
+            counts.put(chunk, now);
+        }
+    }
+
+    /** How many times a boundary was queued for capture. Zero means nothing ever marked it dirty. */
+    public int queuedEver(String dimension, Boundary boundary) {
+        var counts = captureCounts.getOrDefault(dimension, Map.of()).get(boundary);
+        return counts == null ? 0 : counts[0];
+    }
+
+    /** How many times a boundary was visited by the capture driver. */
+    public int visits(String dimension, Boundary boundary) {
+        var counts = captureCounts.getOrDefault(dimension, Map.of()).get(boundary);
+        return counts == null ? 0 : counts[1];
+    }
+
+    private int[] counts(String dimension, Boundary boundary) {
+        return captureCounts.computeIfAbsent(dimension, ignored -> new HashMap<>())
+            .computeIfAbsent(boundary, ignored -> new int[2]);
     }
 
     /** The dimensions this server tracks at least one chunk in, as a snapshot the caller may iterate. */
@@ -343,7 +452,7 @@ public final class BorderTopology {
         Objects.requireNonNull(dimension);
         var store = dimensions.get(dimension);
         if (store == null) {
-            store = new DimensionStore(dimension, minY, height, registry);
+            store = new DimensionStore(this, dimension, minY, height, registry);
             dimensions.put(dimension, store);
             dimensionVersion++;
             return store;

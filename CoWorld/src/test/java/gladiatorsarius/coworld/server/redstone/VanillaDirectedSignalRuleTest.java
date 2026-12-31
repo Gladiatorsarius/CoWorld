@@ -373,9 +373,10 @@ class VanillaDirectedSignalRuleTest {
     }
 
     @Test
-    void theFullRuleSetStillRefusesALeverIntoALampAcrossTheSeam() {
-        // A lever's signal is face-independent too, but this rule does not model it, so it stays unproven rather than
-        // joining the three sources above.
+    void theFullRuleSetPublishesALeverIntoALampAcrossTheSeam() {
+        // A lever's signal is face-independent too. This rule does not model it, so the edge is published instead of
+        // refused: that widens the set the unit keeps together, while a refusal left the boundary unresolved and an
+        // unresolved component cannot be claimed either.
         var tokens = new BandTokens();
         var index = new BorderBandIndex(DIMENSION, -64, 320,
                 VanillaRuleRegistry.vanilla(tokens).registry("26.3", "gametest"));
@@ -384,7 +385,7 @@ class VanillaDirectedSignalRuleTest {
                 summary(X, A, Map.of(WEST, tokens.apply(Blocks.LEVER.defaultBlockState()))),
                 summary(X, B, Map.of(EAST, tokens.apply(Blocks.REDSTONE_LAMP.defaultBlockState()))));
 
-        assertEquals(Status.UNSUPPORTED, result.status(), "a lever into a lamp must still refuse");
+        assertEquals(Status.RESOLVED, result.status(), "a lever into a lamp must resolve on a published edge");
     }
 
     @Test

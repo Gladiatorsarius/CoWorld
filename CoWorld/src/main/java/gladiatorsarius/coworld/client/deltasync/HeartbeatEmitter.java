@@ -62,6 +62,17 @@ public final class HeartbeatEmitter {
 	}
 
 	/**
+	 * Adopt the frontier the caller now stands on without emitting a cycle: a tick whose captures could not be emitted,
+	 * a chunk retired from the stream, or a track started from an install. The producer refuses a cycle offered from a
+	 * frontier other than the one it last emitted, so a driver whose frontier moved on a tick that produced nothing has
+	 * to hand it in here - otherwise the first abandoned tick of a session leaves every later cycle refused as a stale
+	 * offer, and a child that owns a unit publishes one cycle and then nothing.
+	 */
+	public void adopt(Map<History, Frontier> frontiers) {
+		producer.resync(frontiers);
+	}
+
+	/**
 	 * The exact bytes of the heartbeat last emitted, for a transport retry. Empty before the first emission, so a
 	 * retry cannot invent liveness for a session that has not completed a cycle yet.
 	 */

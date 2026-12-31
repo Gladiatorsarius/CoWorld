@@ -388,6 +388,56 @@ class HandoverCoordinatorTest {
 	}
 
 	@Test
+	void anAttemptThatEndsDropsTheRulesEvidenceForIt() {
+		var forgotten = new ArrayList<Long>();
+		var recording = new HandoverCoordinator.StopEligibility() {
+			@Override
+			public boolean stillEligible(OwnershipLedger.Offer offer) {
+				return true;
+			}
+
+			@Override
+			public void forget(long attemptId) {
+				forgotten.add(attemptId);
+			}
+		};
+		var rule = new HandoverCoordinator(ledger, recording, peers::get);
+		connect(SERVER);
+		connect(CLIENT);
+
+		var committed = rule.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		rule.receive(CLIENT, new HandoverPackets.Ready(committed.id(), boundary(4, 2)), 1L);
+		rule.receive(SERVER, new HandoverPackets.FinalMarker(committed.id(), stoppedState(4, STATE)), 2L);
+		rule.receive(CLIENT, new HandoverPackets.Installed(committed.id(), stoppedState(4, STATE)), 3L);
+
+		assertEquals(List.of(committed.id()), forgotten, "a committed attempt drops the evidence it was judged on");
+	}
+
+	@Test
+	void anExpiredAttemptDropsTheRulesEvidenceForIt() {
+		var forgotten = new ArrayList<Long>();
+		var recording = new HandoverCoordinator.StopEligibility() {
+			@Override
+			public boolean stillEligible(OwnershipLedger.Offer offer) {
+				return true;
+			}
+
+			@Override
+			public void forget(long attemptId) {
+				forgotten.add(attemptId);
+			}
+		};
+		var rule = new HandoverCoordinator(ledger, recording, peers::get);
+		connect(SERVER);
+		connect(CLIENT);
+
+		var expired = rule.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		rule.expire(TIMEOUT);
+
+		assertEquals(List.of(expired.id()), forgotten, "an expired attempt drops the evidence it was judged on");
+	}
+
+	@Test
 	void adoptRefusesAnActiveOrMissingOffer() {
 		connect(SERVER);
 		connect(CLIENT);
@@ -518,6 +568,27 @@ class HandoverCoordinatorTest {
 	}
 
 	@Test
+	void anAttemptWhoseDestinationSessionIsGoneIsAbortedAtTheSource() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		int before = received(SERVER).size();
+
+		coordinator.abandon(CLIENT, 2L);
+
+		var aborts = received(SERVER).subList(before, received(SERVER).size()).stream()
+			.filter(HandoverPackets.Abort.class::isInstance).toList();
+		assertEquals(1, aborts.size(),
+			"a destination session that is gone can never install, so the source is told to abort");
+		assertEquals(offer.id(), ((HandoverPackets.Abort) aborts.getFirst()).attemptId());
+		int sent = received(SERVER).size();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 3L);
+		assertEquals(sent, received(SERVER).size(),
+			"the coordinator holds no attempt for it any more, so a late readiness cannot earn a stop");
+	}
+
+	@Test
 	void anUnconfirmedAbortIsRetriedAndCanBeAbandoned() {
 		connect(SERVER);
 		connect(CLIENT);
@@ -530,7 +601,7 @@ class HandoverCoordinatorTest {
 		coordinator.expire(TIMEOUT + HandoverCoordinator.ABORT_RETRY_TICKS);
 
 		assertEquals(dispatched + 1, received(CLIENT).size());
-		coordinator.abandon(SERVER);
+		coordinator.abandon(SERVER, TIMEOUT);
 		assertTrue(coordinator.pendingAborts().isEmpty());
 		coordinator.expire(TIMEOUT + 2 * HandoverCoordinator.ABORT_RETRY_TICKS);
 		assertEquals(dispatched + 1, received(CLIENT).size());

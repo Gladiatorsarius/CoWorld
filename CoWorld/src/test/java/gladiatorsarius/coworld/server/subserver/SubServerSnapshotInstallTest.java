@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -9,6 +10,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -33,6 +35,60 @@ class SubServerSnapshotInstallTest {
 		public void release(TransferUnit unit) {
 		}
 	});
+
+	@Test
+	void aUnitBeingPreparedIsNeverRefusedForIntakeRoom() {
+		// The claim chain's child refused the offered unit's own snapshot with "the intake is full" because a burst of
+		// view chunks filled it first: the unit is what the whole attempt waits on, so it takes the place of the oldest
+		// queued snapshot no offer covers.
+		var offered = new ChunkPos(4, 5);
+		var session = new UUID(0L, 0xAA);
+		var intake = intake(session, Set.of(offered), 1);
+		assertTrue(intake.accept(new Snapshot(session, WORLD, 30, 30, 100, 3, 1, new byte[] {1})),
+			"a view chunk fills the single slot");
+
+		assertTrue(intake.accept(new Snapshot(session, WORLD, offered.x(), offered.z(), 100, 3, 1, new byte[] {2})),
+			"the unit's snapshot is never refused for room, whatever the view chunks queued ahead of it");
+	}
+
+	@Test
+	void anIntakeFullOfTheUnitItselfStillRefuses() {
+		// The room is for the unit, not a licence to grow without bound: when every queued snapshot belongs to an
+		// offer, a further one is refused like any other.
+		var session = new UUID(0L, 0xAA);
+		var intake = intake(session, Set.of(new ChunkPos(4, 5), new ChunkPos(4, 6)), 1);
+		assertTrue(intake.accept(new Snapshot(session, WORLD, 4, 5, 100, 3, 1, new byte[] {1})));
+
+		assertFalse(intake.accept(new Snapshot(session, WORLD, 4, 6, 100, 3, 1, new byte[] {2})),
+			"an intake full of offered chunks refuses another one");
+	}
+
+	private SubServerSnapshotInstall.Intake intake(UUID session, Set<ChunkPos> offered, int capacity) {
+		var unit = new TransferUnit(WORLD, offered);
+		var offers = new SubServerOffers();
+		// An offer names a source generation for every member it carries; a unit with one chunk missing one is not an
+		// offer this child can accept.
+		var generations = offered.stream().collect(java.util.stream.Collectors.toMap(chunk -> chunk, chunk -> 1L));
+		assertTrue(offers.offer(new HandoverPackets.Offer(7L, unit, HandoverPackets.OwnerRef.REAL_SERVER,
+			new HandoverPackets.OwnerRef(session), generations), session), "the offer is this session's");
+		assertTrue(ownership.session(session), "the child knows the session its link was accepted for");
+		return new SubServerSnapshotInstall.Intake(ownership, offers, new SubServerChunkVersions(), capacity);
+	}
+
+	@Test
+	void aChunkWithNothingToWriteIsAnchoredInsideIt() {
+		// The source track refuses a slot on the chunk's edge, and the chunk's minimum corner is on two edges at once:
+		// that is what refused the tracking of every unit chunk that installed with nothing to write.
+		for (ChunkPos position : List.of(new ChunkPos(4, 5), new ChunkPos(-1, -1), new ChunkPos(-37, 22))) {
+			BlockPos slot = SubServerSnapshotInstall.interiorSlot(position, -64);
+			assertEquals(position.x(), slot.getX() >> 4, "the anchor belongs to the chunk it anchors");
+			assertEquals(position.z(), slot.getZ() >> 4, "the anchor belongs to the chunk it anchors");
+			int x = slot.getX() & 15;
+			int z = slot.getZ() & 15;
+			assertTrue(x > 0 && x < 15 && z > 0 && z < 15,
+				"an edge slot is not interior to the chunk, and the source track refuses it: " + slot);
+		}
+	}
 
 	@Test
 	void anInstallerThatThrowsIsAFailedAttemptRatherThanTheEndOfTheTail() {

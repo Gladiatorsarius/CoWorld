@@ -44,25 +44,43 @@ class IdentityStoreTest {
 	}
 
 	@Test
-	void refusesWhenOnlyTheWorldRecordIsMissing() throws Exception {
-		store().loadOrCreate();
+	void aDeletedWorldRecordIsRepairedToTheSameIdentity() throws Exception {
+		SyncIdentity first = store().loadOrCreate();
 		Files.delete(store().worldRecord());
 
-		SyncFailure failure = assertThrows(SyncFailure.class, () -> store().loadOrCreate());
-		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+		SyncIdentity second = store().loadOrCreate();
+
+		// docs/sync.md, "Storage and identity": a record that is missing while its marker remains is repaired to that
+		// same identity rather than reidentified, because a second identity would make the same world look like
+		// another one to every client that cached it.
+		assertEquals(first, second, "a deleted world record was reidentified instead of repaired");
 	}
 
 	@Test
-	void refusesToRegenerateADeletedRecord() throws Exception {
+	void aDeletedInstallRecordIsRepairedAndNeverReidentified() throws Exception {
 		SyncIdentity first = store().loadOrCreate();
 		Files.delete(store().installRecord());
 
-		SyncFailure failure = assertThrows(SyncFailure.class, () -> store().loadOrCreate());
-		assertEquals(gladiatorsarius.coworld.common.protocol.SyncPackets.REJECT_UNSUPPORTED, failure.reason());
-		assertFalse(Files.exists(store().installRecord(), LinkOption.NOFOLLOW_LINKS),
-			"the refused load recreated the deleted install record");
+		SyncIdentity second = store().loadOrCreate();
+
+		assertEquals(first, second, "a deleted install record minted a second identity");
+		assertTrue(Files.exists(store().installRecord(), LinkOption.NOFOLLOW_LINKS),
+			"the repair did not write the record back");
 		assertEquals(first.worldId().toString(), Files.readString(store().worldRecord()).trim(),
-			"the refused load moved the world identity");
+			"the load moved the world identity");
+	}
+
+	@Test
+	void aMarkerThatCarriesNoIdentityStillFailsClosed() throws IOException {
+		Files.createDirectories(temp.resolve("install"));
+		Files.writeString(temp.resolve("install").resolve("initialized-server-id"), "initialized");
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> store().loadOrCreate());
+
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason(),
+			"a marker that does not name an identity can repair nothing and must refuse");
+		assertFalse(Files.exists(store().installRecord(), LinkOption.NOFOLLOW_LINKS),
+			"the refused load wrote a record nothing named");
 	}
 
 	@Test

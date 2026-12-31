@@ -39,13 +39,48 @@ Preparation before the commit is authorized by the offer, not by ownership: `Sub
    already names both, so a sender that captures at the boundary would send a state the marker cannot describe. Only then does the real server commit the new owner generation and authorize the destination to begin with logical tick M+1. The source cannot resume or publish late results under its old generation after that commit.
 5. Preparation does the large state transfer while the source is still running. Only the final catch-up and commit sit on the paused path. Logical ticks are contiguous, but network delay can cause a short wall-clock pause; there is no zero-latency promise.
 
-The client tells its child which session the real server accepted as soon as the link is up, because a sub-to-sub handover sends the same commit to both children and the source would otherwise claim the unit it just lost; a child that has not been told its session refuses every commit. A child takes its ownership from those messages and from nothing else: it remembers the unit a stop named, owns that unit only from the commit that names it, at the generation that commit carries, and drops it when a commit names the real server or the attempt aborts. It loads a stopped unit's chunks only at its commit, because the final state travels as state and a chunk held loaded without ownership is a ticket nobody asked for. The source's [outside-input bookkeeping](delta-sync.md#inputs-from-outside) must match the exact state being installed. A decoded input snapshot still names the source target, session and generation. An [exact-frontier candidate](delta-sync.md#inputs-from-outside) checks equality against a caller-certified source observation. Neither that pairing nor decoding claims installation or authorizes acknowledgement, retirement or replay. Pending inputs may be rebound only after the caller verifies the matching installed state and the coordinator commits the authenticated destination generation.
+The client tells its child which session the real server accepted as soon as the link is up, because a sub-to-sub handover sends the same commit to both children and the source would otherwise claim the unit it just lost; a child that has not been told its session refuses every commit. A child takes its ownership from those messages and from nothing else: it remembers the unit a stop named - and, where it prepared that unit as the destination and no stop reaches it, the unit its own offer named - owns that unit only from the commit that names it, at the generation that commit carries, and drops it when a commit names the real server or the attempt aborts. It loads a stopped unit's chunks only at its commit, because the final state travels as state and a chunk held loaded without ownership is a ticket nobody asked for. The source's [outside-input bookkeeping](delta-sync.md#inputs-from-outside) must match the exact state being installed. A decoded input snapshot still names the source target, session and generation. An [exact-frontier candidate](delta-sync.md#inputs-from-outside) checks equality against a caller-certified source observation. Neither that pairing nor decoding claims installation or authorizes acknowledgement, retirement or replay. Pending inputs may be rebound only after the caller verifies the matching installed state and the coordinator commits the authenticated destination generation.
 
-The offer timeout starts when the real server creates the attempt and sends its first offer, before snapshot preparation or destination readiness. Retransmission and repeated readiness/stop messages do not reset it or select a second M; messages identify the same attempt. The offer timeout is counted in real-server ticks, independently of snapshot tick N and stop tick M. Before commitment, `handover_offer_timeout_ticks` (default 100 ticks, 5 seconds at 20 TPS) aborts a stalled attempt. The old owner retains ownership and, if already stopped, resumes from its final state. The real server serializes abort versus commit so both cannot succeed. Late messages for an aborted transfer are ignored. A later attempt starts from current state. After commitment, failure follows the new owner's [disconnect/recovery rules](disconnect.md), not an obsolete offer.
+The child reports its intake room at a tick tail: a change at once, and an unchanged number on a slow beat. The client holds every snapshot until it hears a room, so a first report that is lost on the way up may not leave it waiting for a number that never changes.
+
+The child's intake gives a preparing unit the same precedence from its own side: a snapshot of a chunk this child is being offered is never refused for room, and takes the place of the oldest queued snapshot that belongs to no offer, because the whole attempt waits on that unit's snapshot while a view chunk can simply be sent again. The client's hold admits a preparing unit first. It relays snapshots down the loopback link and holds them while the child reports no room, and a unit that waited behind the view square in that hold lost its turn to snapshots the child refuses, so the hold takes the unit's chunks before anything else and lets a view chunk through only when the unit has nothing waiting. The view square is not dropped: a child that is preparing nothing still receives it.
+
+A destination is offered only as many units as it can be snapshotted for. The snapshot plan starts with the chunks of a session's active offers (`SessionChunkSets`), so an offer turns into a prepare within a tick or two instead of waiting behind the view square; and the claim round starts at most four units per destination, handing a reservation it will not start straight back to the ledger rather than letting it hold the chunk until it times out. An offer created and never started is the worst of both: it reserves a chunk nobody can claim and it prepares nothing.
+
+The offer timeout starts when the real server creates the attempt and sends its first offer, before snapshot preparation or destination readiness. Retransmission and repeated readiness/stop messages do not reset it or select a second M; messages identify the same attempt. The offer timeout is counted in real-server ticks, independently of snapshot tick N and stop tick M. Before commitment, `handover_offer_timeout_ticks` (default 100 ticks, 5 seconds at 20 TPS) aborts a stalled attempt. The old owner retains ownership and, if already stopped, resumes from its final state. The real server serializes abort versus commit so both cannot succeed. Late messages for an aborted transfer are ignored. A destination session the real server establishes is gone aborts its attempts at once rather than waiting for the timeout: it can never install the state it prepared, the attempt's reservation fences the unit until the abort, and a marker relayed to a session that no longer exists is a stop the chain would wait on forever. The abort still goes to the source, which confirms it, and the unit is offered again. A later attempt starts from current state. After commitment, failure follows the new owner's [disconnect/recovery rules](disconnect.md), not an obsolete offer.
 
 ## Role collapse
 
-Source and destination name simulation roles, not necessarily remote machines. When the real server is source, its local simulation supplies the snapshot/final marker and stops at M; the remote destination still confirms installation before commitment. When it is destination, it installs the source state locally and records readiness/final installation itself before committing and starting M+1. Between two sub-servers, it relays both sides. Local calls replace self-addressed packets, not readiness, stop, generation checks or the serialized commit/abort decision. A chunk already owned by the intended destination needs no ownership transfer.
+Source and destination name simulation roles, not necessarily remote machines. When the real server is source, its local simulation supplies the snapshot/final marker and stops at M - the in-process source takes the stop the coordinator sends, names the tick its own simulation had completed and the frontier one tick past it, and answers with the final marker exactly as a sub-server source does; the remote destination still confirms installation before commitment. When it is destination, it installs the source state locally and records readiness/final installation itself before committing and starting M+1. Between two sub-servers, it relays both sides. Local calls replace self-addressed packets, not readiness, stop, generation checks or the serialized commit/abort decision. A chunk already owned by the intended destination needs no ownership transfer.
+
+## The child's destination role
+
+The offer authorizes preparation and `SubServerOffers` answers exactly that; what it cannot answer is whether the
+state is here. `SubServerDestination` holds the offer the child was made and records the boundary each member of the
+unit was installed at, and readiness goes out once every member has one: at most once per attempt, naming every
+member or not sent at all, and attesting nothing for a member outside the unit, a member of another dimension, a
+member at a generation the offer did not name, or a boundary that would move a member back. The commit and the abort
+end it, so an aborted attempt - which is what the offer timeout produces - attests nothing afterwards, and a member
+installed late cannot revive it.
+
+The boundary readiness names is the one the install anchored the chunk to, which is the state this child actually
+holds from the source. The ledger accepts it when it is at or after the frontier the chunk's committed state carries,
+which is the boundary the last commit installed - for a chunk the real server has always owned, the zero frontier -
+and not the tick the source has reached, so a fresh install anchor is enough for readiness. What catch-up is needed
+for is the installation that follows the stop: the destination attests the source's state through the stop tick M, and
+a destination that only holds a snapshot at N does not have it. When the source is the real server it produces those deltas itself: it captures each unit chunk at every completed
+tick, from the bytes the snapshot that carried the unit to the destination held, and sends one cycle per tick down the
+client's link to the child, which applies it as its own preparation before it answers installation. A tick that
+changed more than one slot in a chunk cannot travel as a cycle record, and the relay stops there rather than send half
+of it: the destination then needs a fresh snapshot at that tick, the same recovery [delta sync](delta-sync.md) states
+for a version it can no longer replay.
+
+The installation that follows the stop is the same role's second answer. The client relays the final marker down the
+link the way it relays the offer and the stop, and the child attests the installation once it holds every member of the
+unit at or after the frontier that marker names - all of it or none of it, since the coordinator commits on this answer
+and a commit it takes is a simulation this child would then run from a state it does not have. What it holds is what
+`SubServerCatchUp` has applied for it, not what a snapshot once anchored it to, so the attestation is only as good as
+the results the child has followed. The bookkeeping the marker carries is the source's and is not echoed.
 
 ## Messages
 
@@ -95,9 +130,22 @@ An attempt may also be reserved by another real-server producer, such as an arbi
 reserves several units in one batch. It enters the same coordinator through the same offer payload and
 follows the same phases; the producer keeps its batch and its ID budget.
 
+The round's evidence for an attempt is kept for exactly as long as the attempt: it is dropped when the
+attempt commits, aborts or expires, and when a win is declined instead of offered. Readiness arrives
+some ticks after the offer, and the rounds in between rank and decline far more wins than any fixed
+window would hold, so a window that dropped a live attempt's evidence would make its stop
+unanswerable and stall the destination forever.
+
 Readiness does not always lead to a stop at once. When the eligibility recheck still refuses, the
 attempt stays ready and the recheck is repeated on later ticks until the offer timeout, because the
-prepared destination state is the expensive part and a transient occupant can pass. An abort the old
+prepared destination state is the expensive part and a transient occupant can pass. The recheck names
+the clause that refused - a forgotten win, no live facts, a destination that is no longer a candidate,
+a dimension the topology no longer holds, an occupied member still pinned, or one member that no longer
+rechecks - because a stop that is never requested is otherwise a silent stall for the whole chain. A member
+rechecks while the unit is still the same resolved component and that member's band is not behind the sample:
+the source keeps ticking the unit until the stop, so a redstone change inside a member - and the capture that
+follows it - moves that member's revision a tick or two after every round, and demanding the exact sampled
+revision there refused every retry and let the attempt expire without ever asking the source to stop. An abort the old
 owner has not confirmed is re-sent every 20 real-server ticks, and its reservation stays fenced until
 that confirmation or until the caller establishes the session is gone. The integration must report a
 torn-down session so its retries stop; reclaiming a vanished source is [disconnect

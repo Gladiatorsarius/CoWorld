@@ -90,7 +90,11 @@ public final class ResidentChunkSnapshotInstall {
 			// source has it, so the native blocks are replaced wholesale and the whole root is compared again.
 			before.put("blocks", incomingBlocks);
 			if (!Arrays.equals(encode(before), wantedBytes)) {
-				throw new IllegalArgumentException("resident snapshot differs outside the selected slot");
+				// Which sections still differ, because "outside the selected slot" alone says nothing about the field a
+				// destination has to be able to reproduce: a snapshot that refuses every install of one unit leaves the
+				// chain waiting for a readiness that cannot come, and the name of the field is the whole diagnosis.
+				throw new IllegalArgumentException("resident snapshot differs outside the selected slot: "
+					+ differingKeys(before, input));
 			}
 			var unit = new TransferUnit(dimension, Set.of(pos));
 			var envelope = new SnapshotEnvelopeBatch.Envelope(pos, tick, sourceBoundary.version(), sourceGeneration, input);
@@ -106,6 +110,18 @@ public final class ResidentChunkSnapshotInstall {
 		if (!session.noteInstalled(scope, sourceBoundary)) {
 			throw new IllegalStateException("resident snapshot session changed during install; keep the destination paused");
 		}
+	}
+
+	/** Every top-level section these two captures disagree about, in name order. */
+	private static String differingKeys(CompoundTag resident, CompoundTag incoming) {
+		var keys = new java.util.TreeSet<String>();
+		for (String key : resident.keySet()) {
+			if (!java.util.Objects.equals(resident.get(key), incoming.get(key))) keys.add(key);
+		}
+		for (String key : incoming.keySet()) {
+			if (!resident.contains(key)) keys.add(key);
+		}
+		return keys.isEmpty() ? "none" : String.join(",", keys);
 	}
 
 	private static byte[] encode(CompoundTag root) {
