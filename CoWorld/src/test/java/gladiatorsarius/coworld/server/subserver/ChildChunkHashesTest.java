@@ -227,6 +227,46 @@ class ChildChunkHashesTest {
 		assertTrue(released.isEmpty(), "a chunk that was never loaded is never released");
 	}
 
+	/**
+	 * A question the child's source never resolves is given up on by wall time, not only by tick count. The child's
+	 * server restarts for the rejoin, so the tick count starts again at one while the question was asked at tick 5000:
+	 * a bound measured in ticks alone never arrives, the answer is never sent, and the client declares nothing - which
+	 * is run 52900845482, where four questions of sixty-four chunks stayed at `unknown=64` with no give-up line.
+	 */
+	@Test
+	void aChunkTheSourceNeverResolvesIsGivenUpByWallTimeAfterTheTickCountRestarts() {
+		var forgotten = new ArrayList<ChunkPos>();
+		var unanswered = new ChildChunkHashes(new ChildChunkHashes.Source() {
+			@Override
+			public ChildChunkHashes.Presence exists(Identifier dimension, ChunkPos position) {
+				return ChildChunkHashes.Presence.UNKNOWN;
+			}
+
+			@Override
+			public Optional<byte[]> digest(Identifier dimension, ChunkPos position) {
+				return Optional.empty();
+			}
+
+			@Override
+			public void release(Identifier dimension, ChunkPos position) {
+			}
+
+			@Override
+			public void forget(Identifier dimension, ChunkPos position) {
+				forgotten.add(position);
+			}
+		});
+		var answered = new ArrayList<HashRelay.Reply>();
+		var position = new ChunkPos(3, -7);
+
+		unanswered.accept(request(position), 5000);
+		long later = System.nanoTime() + ChildChunkHashes.UNPROBED_TIMEOUT_NANOS;
+		unanswered.tick(1, answered::add, Long.MAX_VALUE, () -> later);
+
+		assertEquals(List.of(position), forgotten);
+		assertEquals(1, answered.size());
+	}
+
 	private static HashRelay.Request request(ChunkPos... positions) {
 		var asks = new ArrayList<HashRelay.Ask>(positions.length);
 		for (var position : positions) asks.add(new HashRelay.Ask(position.x(), position.z()));

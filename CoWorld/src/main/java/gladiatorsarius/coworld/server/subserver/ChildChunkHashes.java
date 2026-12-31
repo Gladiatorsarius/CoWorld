@@ -45,6 +45,16 @@ public final class ChildChunkHashes {
 	/** How long a loaded chunk may wait for its capture before it is released and left out of the answer. */
 	public static final int HOLD_TIMEOUT_TICKS = 400;
 	/**
+	 * How long a chunk may stay unprobed before the answer gives up on it, in wall time rather than ticks.
+	 *
+	 * <p>The tick bound alone does not survive the child's own restart: a question the session before it asked is aged
+	 * against a tick count that starts again at zero, so it never reaches the bound and the answer it belongs to is
+	 * never sent. Run 52900845482 is that: four questions of sixty-four chunks stayed at `unknown=64` for the whole
+	 * session with no give-up line, the client was never answered, and it declared nothing. Wall time is the same
+	 * clock before and after a restart.
+	 */
+	public static final long UNPROBED_TIMEOUT_NANOS = 20_000_000_000L;
+	/**
 	 * How much of one child tick a rejoin answer may spend capturing. A capture is a whole chunk written canonically,
 	 * so two of them can cost more than the tick has; this is the ceiling the answer is held to, and it is a constant
 	 * rather than a setting because a child that spends its tick here stops simulating its own chunks.
@@ -71,6 +81,13 @@ public final class ChildChunkHashes {
 		 * that has not been answered yet is not the same as a chunk that is not there.
 		 */
 		Presence exists(Identifier dimension, ChunkPos position);
+
+		/**
+		 * Stop holding this chunk's question open. Called when an answer gives up on a chunk it never got an answer
+		 * for: the chunk is left out of the answer, and a later question about it has to be able to ask again.
+		 */
+		default void forget(Identifier dimension, ChunkPos position) {
+		}
 
 		/**
 		 * The canonical digest of this chunk's content, loading and holding it for this call if it has to. Empty when
@@ -102,6 +119,8 @@ public final class ChildChunkHashes {
 		private final List<ChunkPos> waiting = new ArrayList<>();
 		/** Asked for, but the child does not know yet whether the chunk exists, and the tick it was asked at. */
 		private final Map<ChunkPos, Long> unprobed = new LinkedHashMap<>();
+		/** When each unprobed chunk was asked for, in wall time, so a restarted tick count cannot keep it forever. */
+		private final Map<ChunkPos, Long> askedAtNanos = new LinkedHashMap<>();
 	}
 
 	private final Source source;
@@ -156,6 +175,7 @@ public final class ChildChunkHashes {
 				}
 				case UNKNOWN -> {
 					answer.unprobed.put(position, tick);
+					answer.askedAtNanos.put(position, System.nanoTime());
 					unknown++;
 				}
 				case ABSENT -> absent++;
@@ -203,8 +223,15 @@ public final class ChildChunkHashes {
 			// answer is in, so it holds nothing while it waits.
 			for (var asked : new ArrayList<>(answer.unprobed.entrySet())) {
 				ChunkPos position = asked.getKey();
-				if (tick - asked.getValue() >= HOLD_TIMEOUT_TICKS) {
+				long askedNanos = answer.askedAtNanos.getOrDefault(position, clock.getAsLong());
+				if (tick - asked.getValue() >= HOLD_TIMEOUT_TICKS
+					|| clock.getAsLong() - askedNanos >= UNPROBED_TIMEOUT_NANOS) {
 					answer.unprobed.remove(position);
+					answer.askedAtNanos.remove(position);
+					// The chunk is given up on and left out of the answer, which is what an absent chunk is: the real
+					// server sends it. The source is told to forget it, or the next question about it would sit on the
+					// same unfinished probe and the answer would never complete.
+					source.forget(dimension, position);
 					CoWorldLog.debug("[rejoin] child hash gave up chunk={},{} reason=unprobed", position.x(),
 						position.z());
 					continue;
@@ -212,10 +239,14 @@ public final class ChildChunkHashes {
 				switch (source.exists(dimension, position)) {
 					case PRESENT -> {
 						answer.unprobed.remove(position);
+						answer.askedAtNanos.remove(position);
 						holding.put(position, new Held(tick));
 						answer.waiting.add(position);
 					}
-					case ABSENT -> answer.unprobed.remove(position);
+					case ABSENT -> {
+						answer.unprobed.remove(position);
+						answer.askedAtNanos.remove(position);
+					}
 					case UNKNOWN -> {
 					}
 				}
