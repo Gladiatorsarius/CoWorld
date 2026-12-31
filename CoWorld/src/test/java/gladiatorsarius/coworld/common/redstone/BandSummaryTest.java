@@ -604,4 +604,137 @@ class BandSummaryTest {
 
         assertEquals(proposed, BandSummary.fromBytes(summary.toBytes()).proposed());
     }
+
+    /** The layer of a cell is its index over the cells of one layer, added to the band's own bottom. */
+    @Test
+    void placesTheSecondLayerOneAboveTheFirst() {
+        var band = band(List.of("minecraft:air"), empty());
+
+        assertEquals(MIN_Y + 1, band.cellPosition(32)[1]);
+    }
+
+    /** A band's bottom layer is a cell of the band, and the cell just above its top is not. */
+    @Test
+    void keepsPositionsToTheBuildHeightOfTheBand() {
+        var atBottom = List.of(factAtHeight(MIN_Y));
+        assertEquals(1, summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y, -2, List.of("minecraft:air"),
+                atBottom, List.of(), List.of(), List.of()).facts().size());
+
+        assertThrows(IllegalArgumentException.class, () -> summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y,
+                -2, List.of("minecraft:air"), List.of(factAtHeight(MAX_Y)), List.of(), List.of(), List.of()));
+    }
+
+    private static BandSummary.Fact factAtHeight(int y) {
+        return new BandSummary.Fact(BandSummary.Query.SIGNAL, BandSummary.Face.EAST,
+                -18, y, -24, -17, y, -24, BandSummary.AnswerKind.FLAG, 0);
+    }
+
+    /** A shape at the band's own bottom is a shape of the band; the reader must hand it back, not refuse it. */
+    @Test
+    void roundTripsAShapeOnTheBottomLayer() {
+        var shapes = List.of(new BandSummary.Shape(-18, MIN_Y, -24, "minecraft:chest", "single"));
+        var summary = new BandSummary("test:world", -2, -2, -1, -2, -2, -2, 3, 7, "26.3", "4f9c", 1,
+                MIN_Y, MAX_Y, true, List.of("minecraft:air"), empty(), List.of(), shapes, List.of());
+
+        assertEquals(shapes, BandSummary.fromBytes(summary.toBytes()).shapes());
+    }
+
+    @Test
+    void refusesAFactWhoseAnswerIsUnknown() {
+        assertThrows(IllegalArgumentException.class, () -> BandSummary.fromBytes(payload(out -> {
+            out.writeInt(1);
+            out.writeByte(BandSummary.Query.SIGNAL.ordinal());
+            out.writeByte(BandSummary.Face.EAST.ordinal());
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(0);
+            out.writeByte(BandSummary.AnswerKind.values().length);
+            out.writeInt(0);
+        })));
+    }
+
+    /** A proposal row is one block step, so three steps at once is not a row however the steps are signed. */
+    @Test
+    void refusesAProposalMoveThatStepsInEveryDirection() {
+        var proposal = new BandSummary.Proposal(-18, -48, -24, -17, -48, -24,
+                List.of(new BandSummary.Move(-18, -48, -24, -17, -47, -23)), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    @Test
+    void refusesAProposalWhoseBaseIsOutsideTheBuildHeight() {
+        var proposal = new BandSummary.Proposal(-18, MIN_Y - 1, -24, -17, MIN_Y - 1, -24, List.of(), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    @Test
+    void refusesAProposalWhoseMoveStartsOutsideTheBuildHeight() {
+        var proposal = new BandSummary.Proposal(-18, -48, -24, -17, -48, -24,
+                List.of(new BandSummary.Move(-18, MAX_Y, -24, -18, MAX_Y - 1, -24)), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    @Test
+    void refusesAProposalWhoseMoveEndsOutsideTheBuildHeight() {
+        var proposal = new BandSummary.Proposal(-18, -48, -24, -17, -48, -24,
+                List.of(new BandSummary.Move(-18, MAX_Y - 1, -24, -18, MAX_Y, -24)), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    @Test
+    void refusesAProposalWhoseMoveIsNotOneStep() {
+        var proposal = new BandSummary.Proposal(-18, -48, -24, -17, -48, -24,
+                List.of(new BandSummary.Move(-18, -48, -24, -18, -46, -24)), List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    @Test
+    void refusesAProposalDestroyedCellOutsideTheBuildHeight() {
+        var proposal = new BandSummary.Proposal(-18, -48, -24, -17, -48, -24, List.of(),
+                List.of(new BandSummary.Cell(-17, MAX_Y, -24)));
+
+        assertThrows(IllegalArgumentException.class, () -> withProposals(List.of(proposal)));
+    }
+
+    /** Every count a summary carries is refused one past its bound, so the bound itself has to be accepted. */
+    @Test
+    void acceptsEveryFactASummaryMayCarry() {
+        var facts = new ArrayList<BandSummary.Fact>(BandSummary.MAX_FACTS);
+        for (int i = 0; i < BandSummary.MAX_FACTS; i++) {
+            facts.add(factAtHeight(MIN_Y));
+        }
+
+        assertEquals(BandSummary.MAX_FACTS, summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y, -2,
+                List.of("minecraft:air"), facts, List.of(), List.of(), List.of()).facts().size());
+    }
+
+    @Test
+    void acceptsEveryShapeASummaryMayCarry() {
+        var shapes = new ArrayList<BandSummary.Shape>(BandSummary.MAX_SHAPES);
+        for (int i = 0; i < BandSummary.MAX_SHAPES; i++) {
+            shapes.add(new BandSummary.Shape(-18, MIN_Y, -24, "minecraft:chest", "single"));
+        }
+
+        assertEquals(BandSummary.MAX_SHAPES, summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y, -2,
+                List.of("minecraft:air"), List.of(), shapes, List.of(), List.of()).shapes().size());
+    }
+
+    @Test
+    void acceptsEveryProposedCellASummaryMayCarry() {
+        var proposed = new ArrayList<BandSummary.Proposed>(BandSummary.MAX_PROPOSED_CELLS);
+        for (int i = 0; i < BandSummary.MAX_PROPOSED_CELLS; i++) {
+            proposed.add(new BandSummary.Proposed(-18, MIN_Y, -24, "minecraft:air", null, List.of()));
+        }
+
+        assertEquals(BandSummary.MAX_PROPOSED_CELLS, summary("test:world", "26.3", "4f9c", 3, 7, MIN_Y, MAX_Y, -2,
+                List.of("minecraft:air"), List.of(), List.of(), proposed, List.of()).proposed().size());
+    }
 }
