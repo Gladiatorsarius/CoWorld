@@ -765,6 +765,20 @@ public final class ClientNetworkBridge {
 				// A hand-back state the child sends back for the real server: the snapshot travels up as the payload the
 				// real server's gate reads, and every other handover step the child sends goes up as itself.
 				host.onFrame(frame -> {
+					if (SnapshotRelay.isStatePartFrame(frame)) {
+						// A hand-back state too large for one link frame arrives as the parts the real server's gate
+						// assembles, and each one goes up as that same part payload.
+						SnapshotPackets.SnapshotPart part;
+						try {
+							part = SnapshotRelay.statePartPayload(frame);
+						} catch (RuntimeException undecodable) {
+							CoWorldLog.debug("[handover] child hand-back state dropped reason={}",
+								undecodable.getMessage());
+							return;
+						}
+						Minecraft.getInstance().execute(() -> ClientPlayNetworking.send(part));
+						return;
+					}
 					if (SnapshotRelay.isSnapshotFrame(frame)) {
 						SnapshotPackets.Snapshot snapshot;
 						try {

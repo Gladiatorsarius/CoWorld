@@ -108,8 +108,10 @@ captured at the tail that froze the stop. A member is not sent twice at the same
 preparation capture that refuses - a busy light gate, a queued neighbour update, a chunk briefly
 unloaded - keeps the unit queued for the next tail rather than costing the attempt. The state at the
 stop is captured once: a refusal there is not retried, because the stop has already been answered and
-no later tail asks again. A state too large for one link frame is refused rather than split, because
-the part framing the other direction uses does not exist upwards yet.
+no later tail asks again. A state too large for one link frame travels as the parts of the payload the
+real server's gate reassembles, each naming the same boundary, the same generation and the state's own
+id: the gate refuses a repeated index, a missing one and a total past its own bound, so nothing is
+truncated.
 
 Every payload names its attempt, and none asks a receiver to infer M, a generation or a version from
 arrival time. A unit travels as its dimension and its members sorted by chunk X and then Z; a boundary

@@ -103,8 +103,60 @@ class SnapshotRelayTest {
 	}
 
 	@Test
+	void aPacketPartSurvivesTheLinkAndComesBackAsThePayloadTheGateReads() {
+		var part = new SnapshotPackets.SnapshotPart(new UUID(0L, 0xAA), 7L, 1, 3, WORLD, 4, -5, 40L, 3L, 1L,
+			new byte[] {9, 8, 7});
+
+		var frame = SnapshotRelay.statePartFrame(part);
+
+		assertTrue(SnapshotRelay.isStatePartFrame(frame));
+		assertFalse(SnapshotRelay.isPartFrame(frame), "a state part is not a downward snapshot part");
+		var decoded = SnapshotRelay.statePartPayload(frame);
+		assertEquals(part.sessionId(), decoded.sessionId());
+		assertEquals(7L, decoded.snapshotId());
+		assertEquals(1, decoded.index());
+		assertEquals(3, decoded.total());
+		assertEquals(part.dimension(), decoded.dimension());
+		assertEquals(4, decoded.x());
+		assertEquals(-5, decoded.z());
+		assertEquals(40L, decoded.completedTick());
+		assertEquals(3L, decoded.version());
+		assertEquals(1L, decoded.generation());
+		assertArrayEquals(new byte[] {9, 8, 7}, decoded.part());
+	}
+
+	@Test
+	void anotherKindOfFrameIsNotAStatePartAndTrailingBytesAreRefused() {
+		assertFalse(SnapshotRelay.isStatePartFrame(new byte[] {SnapshotRelay.SNAPSHOT, 0}));
+		assertFalse(SnapshotRelay.isStatePartFrame(new byte[] {SnapshotRelay.SNAPSHOT_PART, 0}));
+		assertFalse(SnapshotRelay.isStatePartFrame(null));
+		assertFalse(SnapshotRelay.isStatePartFrame(new byte[] {SnapshotRelay.STATE_PART}));
+		assertThrows(IllegalArgumentException.class, () -> SnapshotRelay.statePartPayload(new byte[] {0x40, 0}));
+		byte[] frame = SnapshotRelay.statePartFrame(part());
+		byte[] padded = java.util.Arrays.copyOf(frame, frame.length + 1);
+
+		assertTrue(SnapshotRelay.isStatePartFrame(padded));
+		assertThrows(IllegalArgumentException.class, () -> SnapshotRelay.statePartPayload(padded));
+	}
+
+	@Test
+	void aTwoByteStatePartFrameIsAFrame() {
+		assertTrue(SnapshotRelay.isStatePartFrame(new byte[] {SnapshotRelay.STATE_PART, 0}));
+	}
+
+	@Test
+	void noStatePartIsNoFrame() {
+		assertThrows(NullPointerException.class, () -> SnapshotRelay.statePartFrame(null));
+	}
+
+	@Test
 	void noSnapshotIsNoFrame() {
 		assertThrows(IllegalArgumentException.class, () -> SnapshotRelay.frame(null));
+	}
+
+	private static SnapshotPackets.SnapshotPart part() {
+		return new SnapshotPackets.SnapshotPart(new UUID(0L, 0xAA), 7L, 0, 1, WORLD, 4, -5, 40L, 3L, 1L,
+			new byte[] {9, 8, 7});
 	}
 
 	private static Snapshot snapshot(byte[] bytes) {

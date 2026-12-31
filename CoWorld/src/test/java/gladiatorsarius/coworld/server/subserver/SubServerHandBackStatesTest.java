@@ -1,7 +1,9 @@
 package gladiatorsarius.coworld.server.subserver;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -12,7 +14,10 @@ import java.util.Set;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
+import gladiatorsarius.coworld.common.protocol.SnapshotParts;
 import gladiatorsarius.coworld.common.protocol.SnapshotRelay;
+import gladiatorsarius.coworld.common.protocol.SubServerLink;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import net.minecraft.resources.Identifier;
@@ -99,6 +104,64 @@ class SubServerHandBackStatesTest {
 		assertEquals(59L, stop.completedTick(), "captured at the stop tick");
 		assertEquals(GENERATION, stop.generation(), "at the generation the offer recorded");
 		assertEquals(0, states.prepare(60L), "and nothing is prepared for the unit again");
+	}
+
+	@Test
+	void aStateTooLargeForOneFrameTravelsAsPartsThatReassemble() {
+		byte[] state = new byte[SubServerLink.MAX_FRAME_BYTES + 4096];
+		for (int index = 0; index < state.length; index++) state[index] = (byte) (index * 31);
+		var parts = new ArrayList<byte[]>();
+		var big = new SubServerHandBackStates(() -> SESSION,
+			(dimension, chunk, completedTick) -> new SubServerHandBackStates.State(state, VERSION),
+			frame -> {
+				parts.add(frame);
+				return true;
+			});
+		assertTrue(big.offered(offer(HandoverPackets.OwnerRef.REAL_SERVER)));
+
+		assertEquals(1, big.prepare(55L), "a state the link cannot hold still goes out");
+
+		assertTrue(parts.size() > 1, "a state too large for one frame travels as parts");
+		var assembler = new SnapshotParts.Assembler(60_000_000_000L, System::nanoTime);
+		SnapshotPackets.Snapshot completed = null;
+		for (var frame : parts) {
+			assertTrue(SnapshotRelay.isStatePartFrame(frame), "every frame of a split state is a state part");
+			var part = SnapshotRelay.statePartPayload(frame);
+			assertEquals(parts.size(), part.total(), "every part names the whole set");
+			assertEquals(55L, part.completedTick(), "every part names the boundary the state was captured at");
+			assertEquals(VERSION, part.version());
+			assertEquals(GENERATION, part.generation(), "every part names the generation the offer recorded");
+			var result = assembler.accept(part);
+			if (result.outcome() == SnapshotParts.Outcome.COMPLETE) completed = result.snapshot();
+		}
+
+		assertNotNull(completed, "the parts reassemble into the state that was captured");
+		assertEquals(55L, completed.completedTick());
+		assertEquals(VERSION, completed.version());
+		assertEquals(GENERATION, completed.generation());
+		assertArrayEquals(state, completed.canonical(), "no part of the state is lost or reordered");
+	}
+
+	@Test
+	void aPartStreamThatStopsHalfwayLeavesTheMemberUnsent() {
+		byte[] state = new byte[SubServerLink.MAX_FRAME_BYTES + 4096];
+		var sent = new ArrayList<byte[]>();
+		var parts = new int[] {0};
+		var big = new SubServerHandBackStates(() -> SESSION,
+			(dimension, chunk, completedTick) -> new SubServerHandBackStates.State(state, VERSION),
+			frame -> {
+				// The third part never reaches the link, so the set the real server holds stays incomplete.
+				if (++parts[0] == 3) return false;
+				sent.add(frame);
+				return true;
+			});
+		assertTrue(big.offered(offer(HandoverPackets.OwnerRef.REAL_SERVER)));
+
+		assertEquals(0, big.prepare(55L), "a set that stopped halfway is not a member sent");
+		assertEquals(2, sent.size());
+
+		assertEquals(1, big.prepare(56L), "the next tail asks again and the whole state goes out");
+		assertTrue(sent.size() > 2);
 	}
 
 	@Test

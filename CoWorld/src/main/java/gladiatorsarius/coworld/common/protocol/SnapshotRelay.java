@@ -23,6 +23,11 @@ import java.util.function.LongSupplier;
  * {@link #SNAPSHOT_PART} frames instead, and the child reassembles them with {@link Assembler} before its intake
  * sees one snapshot. Nothing is truncated, the link's frame bound stays the same for every frame, and no existing
  * frame changes shape.
+ *
+ * <p>The link carries a hand-back state the other way too, and a state can be larger than one frame: one that does not
+ * fit travels as the {@link #STATE_PART} frames of the part payload the real server's gate assembles. That part is the
+ * packet's own, sized to the packet's part bound rather than to the link's, so it has a tag of its own instead of
+ * sharing {@link #SNAPSHOT_PART}: the two frames carry different encodings of a differently sized part.
  */
 public final class SnapshotRelay {
 	/** Frame tag for one chunk snapshot. Distinct from every handover tag and from the cycle tag. */
@@ -34,6 +39,13 @@ public final class SnapshotRelay {
 	public static final byte SNAPSHOT_PART = 0x44;
 	/** Parts one snapshot may arrive in, so a total cannot ask the child for unbounded state. */
 	public static final int MAX_PARTS = SnapshotPackets.SNAPSHOT_LIMIT / SubServerLink.MAX_FRAME_BYTES + 2;
+	/**
+	 * Frame tag for one part of a hand-back state travelling up the link. It is a frame kind of its own rather than
+	 * {@link #SNAPSHOT_PART}, because the two carry different parts: a downward part is the link's own, sized to the
+	 * link bound, and this one is the packet part the real server's gate assembles, sized to the packet's part bound
+	 * and encoded by the packet's own codec.
+	 */
+	public static final byte STATE_PART = 0x47;
 
 	private SnapshotRelay() {
 	}
@@ -123,6 +135,46 @@ public final class SnapshotRelay {
 	/** Whether this frame is one part of a snapshot, so a reader can route it without trying to decode it. */
 	public static boolean isPartFrame(byte[] frame) {
 		return frame != null && frame.length >= 2 && frame[0] == SNAPSHOT_PART;
+	}
+
+	/** The frame that carries one part of a hand-back state up the link. */
+	public static byte[] statePartFrame(SnapshotPackets.SnapshotPart part) {
+		Objects.requireNonNull(part, "part");
+		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.buffer());
+		try {
+			SnapshotPackets.SnapshotPart.CODEC.encode(body, part);
+			int length = body.readableBytes();
+			// No frame-bound check: a packet part carries at most MAX_PART_BYTES, far below the link bound, so the
+			// frame this produces is within the bound by construction and a check here could never fire.
+			byte[] frame = new byte[length + 1];
+			frame[0] = STATE_PART;
+			body.getBytes(body.readerIndex(), frame, 1, length);
+			return frame;
+		} finally {
+			body.release();
+		}
+	}
+
+	/** Whether this frame is one part of a hand-back state, so a reader can route it without decoding it. */
+	public static boolean isStatePartFrame(byte[] frame) {
+		return frame != null && frame.length >= 2 && frame[0] == STATE_PART;
+	}
+
+	/** The hand-back state part one frame carries. Another kind of frame, a truncated one or a trailing one is refused. */
+	public static SnapshotPackets.SnapshotPart statePartPayload(byte[] frame) {
+		// No frame-bound check: a state part frame carries at most MAX_PART_BYTES plus its header, far below the link
+		// bound, so a check here could never fire - and the codec refuses a declared length the frame cannot hold.
+		if (!isStatePartFrame(frame)) {
+			throw new IllegalArgumentException("not a state part frame");
+		}
+		FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.wrappedBuffer(frame, 1, frame.length - 1));
+		try {
+			SnapshotPackets.SnapshotPart part = SnapshotPackets.SnapshotPart.CODEC.decode(body);
+			if (body.isReadable()) throw new IllegalArgumentException("trailing bytes after a state part");
+			return part;
+		} finally {
+			body.release();
+		}
 	}
 
 	/** The part one frame carries. Another kind of frame, a truncated one or one with trailing bytes is refused. */
