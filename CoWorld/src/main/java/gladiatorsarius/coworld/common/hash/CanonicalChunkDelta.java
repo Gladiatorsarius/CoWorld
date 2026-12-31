@@ -25,7 +25,8 @@ import java.util.TreeMap;
  * root are not slots and are not this class's answer; a caller that needs them compares them itself.
  *
  * <p>Two sections are compared by the canonical key of the state each cell holds, so a palette in a different order
- * cannot hide a difference and a property change is not mistaken for the same block. A section one side does not
+ * cannot hide a difference and a property change is not mistaken for the same block, and the keys are built once per
+ * palette entry rather than once per cell ({@link BlockSectionFormat#differingCells}). A section one side does not
  * carry is air on that side, which is how the format states an all-air section. The walk is section by section in
  * ascending section Y and, inside a section, cell by cell in the canonical (y, z, x) order {@link
  * BlockSectionFormat#cellIndex} defines.
@@ -109,21 +110,14 @@ public final class CanonicalChunkDelta {
 		List<BlockSectionFormat.PaletteEntry> rightPalette = entries(right);
 		int[] leftCells = cells(left);
 		int[] rightCells = cells(right);
-		for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) {
-			var before = leftPalette.get(leftCells[cell]);
-			var after = rightPalette.get(rightCells[cell]);
-			if (same(before, after)) continue;
+		BlockSectionFormat.differingCells(left, right, cell -> {
 			out.add(new Slot(
 				new BlockPos(chunk.getMinBlockX() + (cell & 15), sectionY + (cell >>> 8),
 					chunk.getMinBlockZ() + ((cell >>> 4) & 15)),
-				new PlainSlotState(stateId(before)), new PlainSlotState(stateId(after))));
-		}
-	}
-
-	/** Whether two palette entries are the same state, compared by the format's own canonical key. */
-	private static boolean same(BlockSectionFormat.PaletteEntry left, BlockSectionFormat.PaletteEntry right) {
-		return BlockSectionFormat.key(left.state(), left.properties())
-			.equals(BlockSectionFormat.key(right.state(), right.properties()));
+				new PlainSlotState(stateId(leftPalette.get(leftCells[cell]))),
+				new PlainSlotState(stateId(rightPalette.get(rightCells[cell])))));
+			return true;
+		});
 	}
 
 	/**

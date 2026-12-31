@@ -285,13 +285,7 @@ public final class ResidentChunkSourceTrack {
 			if (beforeSection.y() != afterSection.y()) {
 				throw new IllegalArgumentException("native source changed the chunk's section order");
 			}
-			for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) {
-				var oldEntry = beforeSection.entry(cell);
-				var newEntry = afterSection.entry(cell);
-				if (BlockSectionFormat.key(oldEntry.state(), oldEntry.properties())
-					.equals(BlockSectionFormat.key(newEntry.state(), newEntry.properties()))) {
-					continue;
-				}
+			BlockSectionFormat.differingCells(beforeSection, afterSection, cell -> {
 				// A section row carries its own block Y, so a cell's Y is that row's Y plus the cell's index inside it.
 				var position = new BlockPos((target.getPos().x() << 4) + (cell & 15),
 					beforeSection.y() + (cell >> 8), (target.getPos().z() << 4) + ((cell >> 4) & 15));
@@ -305,12 +299,14 @@ public final class ResidentChunkSourceTrack {
 				if (target.isOutsideBuildHeight(position)) {
 					throw new IllegalArgumentException("native source changed a cell outside the chunk's height");
 				}
-				changes.add(new ResidentChunkDeltaInstall.Slot(position, slotState(oldEntry), slotState(newEntry)));
+				changes.add(new ResidentChunkDeltaInstall.Slot(position, slotState(beforeSection.entry(cell)),
+					slotState(afterSection.entry(cell))));
 				if (changes.size() > ResidentChangeRecord.MAX_SLOTS) {
 					throw new IllegalArgumentException(
 						"native source changed more slots in one tick than one record carries");
 				}
-			}
+				return true;
+			});
 		}
 		if (changes.isEmpty()) throw new IllegalArgumentException("native source changed outside the supported slots");
 		return changes;

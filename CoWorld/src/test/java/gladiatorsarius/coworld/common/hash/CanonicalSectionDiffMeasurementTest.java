@@ -1,0 +1,323 @@
+package gladiatorsarius.coworld.common.hash;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LevelHeightAccessor;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.TreeMap;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * Before/after harness for the canonical chunk delta's cell walk: the per-cell canonical key comparison, which built a
+ * key, a property map and a copy of the entry's properties for each of the 98,304 cells of a full-height chunk, against
+ * the shared walk {@link BlockSectionFormat#differingCells}, which builds a key once per palette entry and compares two
+ * sections that carry the same palette as plain palette indices.
+ *
+ * <p>Not part of CI. Run it with {@code COWORLD_PERF=true ./gradlew test --tests '*CanonicalSectionDiffMeasurementTest*'}.
+ * One operation is one {@link CanonicalChunkDelta#between} call on the pinned chunk: a full-height overworld chunk of 24
+ * sections with a seven-entry palette, measured with nothing changed and with four cells changed in three sections.
+ * The before figure is the same section decode followed by the walk this change replaces, which is what the call did
+ * before it existed; both sides answer the same slots, and the harness fails if they ever disagree. Every figure is the
+ * median of the rounds, and the four operations are interleaved inside each round, so a JIT tier or a clock change
+ * cannot favour one side.
+ */
+@EnabledIfEnvironmentVariable(named = "COWORLD_PERF", matches = "true")
+class CanonicalSectionDiffMeasurementTest {
+	private static final int SECTIONS = 24;
+	private static final int WARMUP = 30;
+	private static final int ROUNDS = 30;
+	private static final LevelHeightAccessor LEVEL = LevelHeightAccessor.create(-64, SECTIONS * 16);
+	private static final ChunkPos CHUNK = new ChunkPos(-2, 3);
+	private static final BlockSectionFormat.PaletteEntry AIR =
+		new BlockSectionFormat.PaletteEntry(BlockSectionFormat.AIR, new CompoundTag());
+	/** Seven states a terrain section really holds, in the canonical key order the format requires. */
+	private static final String[] STATES = {
+		"minecraft:air", "minecraft:andesite", "minecraft:deepslate", "minecraft:dirt",
+		"minecraft:grass_block", "minecraft:stone", "minecraft:water"};
+
+	@Test
+	void theCellWalkOfOneChunkDelta() {
+		var before = root();
+		var identical = root();
+		var fourCells = root();
+		change(fourCells, 4, 100);
+		change(fourCells, 4, 101);
+		change(fourCells, 9, 2000);
+		change(fourCells, 15, 3999);
+
+		// Both sides answer the same slots, so the figures below compare two answers to one question.
+		assertEquals(legacySlots(before, fourCells), newSlots(before, fourCells));
+		assertEquals(List.of(), newSlots(before, identical));
+
+		var left = decode(before);
+		var right = decode(fourCells);
+		for (int round = 0; round < WARMUP; round++) {
+			measure(before, identical, left, right);
+			measure(before, fourCells, left, right);
+		}
+
+		var same = new long[ROUNDS];
+		var sameLegacy = new long[ROUNDS];
+		var changed = new long[ROUNDS];
+		var changedLegacy = new long[ROUNDS];
+		var decode = new long[ROUNDS];
+		var walkSame = new long[ROUNDS];
+		var walkSameLegacy = new long[ROUNDS];
+		var walkChanged = new long[ROUNDS];
+		var walkChangedLegacy = new long[ROUNDS];
+		var packed = packed(before);
+		var unpacked = new long[ROUNDS];
+		var unpackedLegacy = new long[ROUNDS];
+		var differing = new int[1];
+		for (int round = 0; round < ROUNDS; round++) {
+			long start = System.nanoTime();
+			legacySlots(before, identical);
+			long split = System.nanoTime();
+			newSlots(before, identical);
+			long end = System.nanoTime();
+			sameLegacy[round] = split - start;
+			same[round] = end - split;
+
+			start = System.nanoTime();
+			legacySlots(before, fourCells);
+			split = System.nanoTime();
+			newSlots(before, fourCells);
+			end = System.nanoTime();
+			changedLegacy[round] = split - start;
+			changed[round] = end - split;
+
+			start = System.nanoTime();
+			decode(before);
+			decode(fourCells);
+			end = System.nanoTime();
+			decode[round] = end - start;
+
+			start = System.nanoTime();
+			legacyWalk(left, right, differing);
+			split = System.nanoTime();
+			newWalk(left, right, differing);
+			end = System.nanoTime();
+			walkChangedLegacy[round] = split - start;
+			walkChanged[round] = end - split;
+
+			start = System.nanoTime();
+			legacyWalk(left, left, differing);
+			split = System.nanoTime();
+			newWalk(left, left, differing);
+			end = System.nanoTime();
+			walkSameLegacy[round] = split - start;
+			walkSame[round] = end - split;
+
+			start = System.nanoTime();
+			for (long[] data : packed) legacyUnpack(data, data == null ? 1 : STATES.length);
+			split = System.nanoTime();
+			for (long[] data : packed) BlockSectionFormat.unpack(data, STATES.length);
+			end = System.nanoTime();
+			unpackedLegacy[round] = split - start;
+			unpacked[round] = end - split;
+		}
+		report("between(), nothing changed", sameLegacy, same);
+		report("between(), four cells changed", changedLegacy, changed);
+		report("walk alone, nothing changed", walkSameLegacy, walkSame);
+		report("walk alone, four cells changed", walkChangedLegacy, walkChanged);
+		report("unpack of one root's sections", unpackedLegacy, unpacked);
+		System.out.printf("canonical section diff: the section decode of both roots is %.3f ms of the after figure%n",
+			millis(decode));
+	}
+
+	private static void measure(CompoundTag before, CompoundTag after, List<BlockSectionFormat.Section> left,
+			List<BlockSectionFormat.Section> right) {
+		legacySlots(before, after);
+		newSlots(before, after);
+		legacyWalk(left, right, new int[1]);
+		newWalk(left, right, new int[1]);
+	}
+
+	private static void report(String name, long[] legacy, long[] now) {
+		double legacyMillis = millis(legacy);
+		double nowMillis = millis(now);
+		System.out.printf("canonical section diff, %s: before %.3f ms, after %.3f ms, %.0fx%n",
+			name, legacyMillis, nowMillis, legacyMillis / nowMillis);
+	}
+
+	/** The median of the rounds, in milliseconds. */
+	private static double millis(long[] nanos) {
+		long[] sorted = nanos.clone();
+		Arrays.sort(sorted);
+		return sorted[sorted.length / 2] / 1_000_000.0;
+	}
+
+	/** The call as it was before the shared walk: decode both roots, then a canonical key per cell. */
+	private static List<String> legacySlots(CompoundTag before, CompoundTag after) {
+		var left = decode(before);
+		var right = decode(after);
+		var slots = new ArrayList<String>();
+		int leftAt = 0;
+		int rightAt = 0;
+		while (leftAt < left.size() || rightAt < right.size()) {
+			int y = Math.min(leftAt < left.size() ? left.get(leftAt).y() : Integer.MAX_VALUE,
+				rightAt < right.size() ? right.get(rightAt).y() : Integer.MAX_VALUE);
+			var leftSection = leftAt < left.size() && left.get(leftAt).y() == y ? left.get(leftAt++) : null;
+			var rightSection = rightAt < right.size() && right.get(rightAt).y() == y ? right.get(rightAt++) : null;
+			for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) {
+				var beforeEntry = leftSection == null ? AIR : leftSection.entry(cell);
+				var afterEntry = rightSection == null ? AIR : rightSection.entry(cell);
+				if (BlockSectionFormat.key(beforeEntry.state(), beforeEntry.properties())
+					.equals(BlockSectionFormat.key(afterEntry.state(), afterEntry.properties()))) {
+					continue;
+				}
+				slots.add(slot(y, cell, stateId(beforeEntry), stateId(afterEntry)));
+			}
+		}
+		return slots;
+	}
+
+	/** The call after the change. */
+	private static List<String> newSlots(CompoundTag before, CompoundTag after) {
+		var slots = new ArrayList<String>();
+		for (var slot : CanonicalChunkDelta.between(LEVEL, CHUNK, before, after)) {
+			slots.add(slot.position().getX() + "," + slot.position().getY() + "," + slot.position().getZ() + " "
+				+ slot.before().id() + "->" + slot.after().id());
+		}
+		return slots;
+	}
+
+	/** The walk as it was: one canonical key per cell, on both sides. */
+	private static int legacyWalk(List<BlockSectionFormat.Section> left, List<BlockSectionFormat.Section> right,
+			int[] differing) {
+		int found = 0;
+		for (int index = 0; index < Math.max(left.size(), right.size()); index++) {
+			var leftSection = index < left.size() ? left.get(index) : null;
+			var rightSection = index < right.size() ? right.get(index) : null;
+			for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) {
+				var beforeEntry = leftSection == null ? AIR : leftSection.entry(cell);
+				var afterEntry = rightSection == null ? AIR : rightSection.entry(cell);
+				if (BlockSectionFormat.key(beforeEntry.state(), beforeEntry.properties())
+					.equals(BlockSectionFormat.key(afterEntry.state(), afterEntry.properties()))) {
+					continue;
+				}
+				found++;
+			}
+		}
+		differing[0] = found;
+		return found;
+	}
+
+	/** The walk after the change. */
+	private static int newWalk(List<BlockSectionFormat.Section> left, List<BlockSectionFormat.Section> right,
+			int[] differing) {
+		int found = 0;
+		for (int index = 0; index < Math.max(left.size(), right.size()); index++) {
+			var leftSection = index < left.size() ? left.get(index) : null;
+			var rightSection = index < right.size() ? right.get(index) : null;
+			int[] counter = new int[1];
+			BlockSectionFormat.differingCells(leftSection, rightSection, cell -> {
+				counter[0]++;
+				return true;
+			});
+			found += counter[0];
+		}
+		differing[0] = found;
+		return found;
+	}
+
+	/** The packed cell data of every section of one root, which is what a decode unpacks. */
+	private static List<long[]> packed(CompoundTag root) {
+		var all = new ArrayList<long[]>();
+		for (var node : blocks(root)) {
+			all.add(((CompoundTag) node).getLongArray("data").orElseThrow());
+		}
+		return all;
+	}
+
+	/** The unpack as it was: one division and one modulo per cell. */
+	private static int[] legacyUnpack(long[] data, int paletteSize) {
+		int bits = BlockSectionFormat.bits(paletteSize);
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		if (bits == 0) return cells;
+		int perLong = Long.SIZE / bits;
+		long mask = (1L << bits) - 1;
+		for (int cell = 0; cell < BlockSectionFormat.CELLS; cell++) {
+			cells[cell] = (int) ((data[cell / perLong] >>> ((cell % perLong) * bits)) & mask);
+		}
+		return cells;
+	}
+
+	private static List<BlockSectionFormat.Section> decode(CompoundTag root) {
+		return BlockSectionFormat.decode(blocks(root), LEVEL.getMinY(), SECTIONS);
+	}
+
+	private static String slot(int sectionY, int cell, String before, String after) {
+		return (CHUNK.getMinBlockX() + (cell & 15)) + "," + (sectionY + (cell >>> 8)) + ","
+			+ (CHUNK.getMinBlockZ() + ((cell >>> 4) & 15)) + " " + before + "->" + after;
+	}
+
+	private static String stateId(BlockSectionFormat.PaletteEntry entry) {
+		var properties = new TreeMap<String, String>();
+		var tag = entry.properties();
+		for (String name : tag.keySet()) {
+			if (tag.get(name) instanceof StringTag value) properties.put(name, value.value());
+		}
+		if (properties.isEmpty()) return entry.state();
+		var id = new StringBuilder(entry.state()).append('[');
+		boolean first = true;
+		for (var property : properties.entrySet()) {
+			if (!first) id.append(',');
+			id.append(property.getKey()).append('=').append(property.getValue());
+			first = false;
+		}
+		return id.append(']').toString();
+	}
+
+	private static ListTag blocks(CompoundTag root) {
+		return root.getList("blocks").orElseThrow();
+	}
+
+	private static CompoundTag root() {
+		var list = new ListTag();
+		for (int index = 0; index < SECTIONS; index++) list.add(section(index));
+		var root = new CompoundTag();
+		root.put("blocks", list);
+		return root;
+	}
+
+	private static CompoundTag section(int index) {
+		var palette = new ArrayList<BlockSectionFormat.PaletteEntry>();
+		for (String state : STATES) palette.add(new BlockSectionFormat.PaletteEntry(state, new CompoundTag()));
+		palette.sort((left, right) -> BlockSectionFormat.key(left.state(), left.properties())
+			.compareTo(BlockSectionFormat.key(right.state(), right.properties())));
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell++) cells[cell] = (cell * 31 + index * 17) % palette.size();
+		// Every palette entry has to be held by some cell, or the decoder refuses the row.
+		for (int entry = 0; entry < palette.size(); entry++) cells[entry * 4093 % cells.length] = entry;
+		return BlockSectionFormat.encode(LEVEL.getMinY() + index * 16, palette, cells);
+	}
+
+	/** Moves one cell of one section to its palette's next entry, keeping the row canonical. */
+	private static void change(CompoundTag root, int row, int cell) {
+		var rows = blocks(root);
+		var section = (CompoundTag) rows.get(row);
+		var palette = palette(section);
+		int[] cells = BlockSectionFormat.unpack(section.getLongArray("data").orElseThrow(), palette.size());
+		cells[cell] = (cells[cell] + 1) % palette.size();
+		rows.set(row, BlockSectionFormat.encode(LEVEL.getMinY() + row * 16, palette, cells));
+	}
+
+	private static List<BlockSectionFormat.PaletteEntry> palette(CompoundTag section) {
+		var entries = new ArrayList<BlockSectionFormat.PaletteEntry>();
+		for (var node : section.getList("palette").orElseThrow()) {
+			var entry = (CompoundTag) node;
+			entries.add(new BlockSectionFormat.PaletteEntry(entry.getString("state").orElseThrow(),
+				entry.getCompound("properties").orElseThrow()));
+		}
+		return entries;
+	}
+}
