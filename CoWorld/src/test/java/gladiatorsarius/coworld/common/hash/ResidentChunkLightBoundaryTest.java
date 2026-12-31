@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.common.hash;
 
 import net.minecraft.core.SectionPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.LightLayer;
@@ -14,6 +16,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -89,12 +92,69 @@ class ResidentChunkLightBoundaryTest {
 		engine.queueSectionData(LightLayer.BLOCK, section, data);
 		engine.runLightUpdates();
 
+		assertEquals(ResidentChunkLightBoundary.Publication.PUBLISHED,
+			ResidentChunkLightBoundary.publication(engine, chunk, rows(section, LightLayer.BLOCK, data)),
+			"a section the engine stores publishes the row it queued");
 		assertEquals("stored=block:" + section.y() + "=true work=false",
 			ResidentChunkLightBoundary.describeQueuedSections(engine, chunk, layers),
-			"a section the engine stores publishes the row it queued, and then holds no work");
+			"and the account agrees that nothing is left to run");
+	}
+
+	@Test
+	void aSkyRowIsAccountedForAsWell() {
+		var engine = engine(true);
+		var chunk = new ChunkPos(-1, 2);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var layers = List.of(new ChunkLightRestore.Layer(section.y(), LightLayer.SKY, new DataLayer()));
+
+		assertEquals("stored=sky:" + section.y() + "=false work=false",
+			ResidentChunkLightBoundary.describeQueuedSections(engine, chunk, layers));
+	}
+
+	@Test
+	void twoLayersAreBothAccountedForInOneLine() {
+		var engine = engine(true);
+		var chunk = new ChunkPos(-1, 2);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var data = new DataLayer();
+		var layers = List.of(new ChunkLightRestore.Layer(section.y(), LightLayer.BLOCK, data),
+			new ChunkLightRestore.Layer(section.y(), LightLayer.SKY, data));
+
+		engine.updateSectionStatus(section, false);
+		engine.queueSectionData(LightLayer.BLOCK, section, data);
+		engine.queueSectionData(LightLayer.SKY, section, data);
+		engine.runLightUpdates();
+
+		assertEquals("stored=block:" + section.y() + "=true,sky:" + section.y() + "=true work=false",
+			ResidentChunkLightBoundary.describeQueuedSections(engine, chunk, layers));
+	}
+
+	@Test
+	void theAccountIsUnavailableWhenTheEngineHasNoStorageForTheLayer() {
+		var engine = engine(false);
+		var chunk = new ChunkPos(0, 0);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var layers = List.of(new ChunkLightRestore.Layer(section.y(), LightLayer.SKY, new DataLayer()));
+
+		assertNull(ResidentChunkLightBoundary.describeQueuedSections(engine, chunk, layers),
+			"a layer this engine does not store light for is an account it cannot give, not a false reading");
+	}
+
+	private static ListTag rows(SectionPos section, LightLayer layer, DataLayer data) {
+		var row = new CompoundTag();
+		row.putInt("y", section.y() * 16);
+		row.putString("layer", layer == LightLayer.BLOCK ? "block" : "sky");
+		row.putByteArray("data", data.getData());
+		var rows = new ListTag();
+		rows.add(row);
+		return rows;
 	}
 
 	private static LevelLightEngine engine() {
+		return engine(false);
+	}
+
+	private static LevelLightEngine engine(boolean skyLight) {
 		return new LevelLightEngine(new LightChunkGetter() {
 			@Override
 			public LightChunk getChunkForLighting(int x, int z) {
@@ -105,6 +165,6 @@ class ResidentChunkLightBoundaryTest {
 			public EmptyBlockGetter getLevel() {
 				return EmptyBlockGetter.INSTANCE;
 			}
-		}, true, false);
+		}, true, skyLight);
 	}
 }

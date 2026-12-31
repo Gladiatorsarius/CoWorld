@@ -221,6 +221,18 @@ public final class ResidentChunkLightBoundary {
 		return publication(level.getLightEngine(), pos, rows);
 	}
 
+	/** One read of the engine's publication for a snapshot's own rows: the verdict, and the layers it was read for. */
+	public record Reading(Publication publication, List<ChunkLightRestore.Layer> layers) {}
+
+	/**
+	 * The verdict for these rows, with the layers it was read for, so a caller that wants to say why it read QUEUED
+	 * does not stage the same rows a second time.
+	 */
+	public static Reading reading(LevelLightEngine engine, ChunkPos pos, ListTag rows) {
+		var layers = ChunkLightRestore.stage(rows, engine);
+		return new Reading(compare(engine, pos, layers, publication(engine)), layers);
+	}
+
 	static Publication publication(LevelLightEngine engine, ChunkPos pos, ListTag rows) {
 		var layers = ChunkLightRestore.stage(rows, engine);
 		return compare(engine, pos, layers, publication(engine));

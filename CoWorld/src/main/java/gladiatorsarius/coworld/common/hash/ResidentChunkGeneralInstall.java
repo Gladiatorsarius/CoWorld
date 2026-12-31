@@ -275,11 +275,15 @@ public final class ResidentChunkGeneralInstall {
 		}
 		ListTag lightRows;
 		ResidentChunkLightBoundary.Publication publication;
+		List<ChunkLightRestore.Layer> lightLayers;
 		try {
 			// The snapshot's own rows, staged against this engine: a row the engine will not accept throws here, and
-			// this is the one read in the method that a caller cannot survive as an escape into its tick.
+			// this is the one read in the method that a caller cannot survive as an escape into its tick. The staged
+			// layers come back with the verdict, so the account below does not stage the same rows again.
 			lightRows = root.getCompound("extra").orElseThrow().getList("light").orElseThrow();
-			publication = ResidentChunkLightBoundary.publication(level, position, lightRows);
+			var reading = ResidentChunkLightBoundary.reading(level.getLightEngine(), position, lightRows);
+			publication = reading.publication();
+			lightLayers = reading.layers();
 		} catch (RuntimeException failure) {
 			CoWorldLog.warn("[install] verification failed chunk={} reason={} at={}",
 				position.x() + "," + position.z(), failure, frame(failure));
@@ -288,7 +292,7 @@ public final class ResidentChunkGeneralInstall {
 		if (publication == ResidentChunkLightBoundary.Publication.QUEUED) {
 			// The engine has not published the light this install queued yet. That is a wait, not a verdict - unless
 			// the engine has nothing it could publish, which the first read of this chunk says in one line.
-			describeQueuedLight(level, position, lightRows);
+			describeQueuedLight(level, position, lightLayers);
 			return Outcome.PENDING_VERIFICATION;
 		}
 		if (publication == ResidentChunkLightBoundary.Publication.BYTES_DIFFER) {
@@ -297,7 +301,7 @@ public final class ResidentChunkGeneralInstall {
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
 			// The engine neither queued nor published a layer the snapshot carries: it was dropped rather than
 			// published, and no later tail publishes it.
-			describeQueuedLight(level, position, lightRows);
+			describeQueuedLight(level, position, lightLayers);
 			forgetColumn(level, position);
 			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
 				publication);
@@ -673,8 +677,15 @@ public final class ResidentChunkGeneralInstall {
 		return Outcome.PENDING_VERIFICATION;
 	}
 
-	/** Chunks whose queued light has already been described, so one stuck chunk says its reason once, not every tail. */
-	private static final Set<Long> queuedLightDescribed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	/**
+	 * Chunks whose queued light has already been described, so one stuck chunk says its reason once, not every tail. A
+	 * key is the dimension and the chunk, because two levels can hold the same coordinates, and the set is bounded: a
+	 * session that installs for hours must not keep one string per chunk it ever touched.
+	 */
+	private static final Set<String> queuedLightDescribed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	/** How many described chunks are remembered before the set is emptied. */
+	private static final int QUEUED_LIGHT_DESCRIBED_MAX = 512;
 
 	/**
 	 * Says once per chunk why a queued light row has not published: whether the engine's storage holds a layer for each
@@ -684,11 +695,14 @@ public final class ResidentChunkGeneralInstall {
 	 * times in one session without ever reading the publication, and the lines the install writes today cannot tell the
 	 * two apart.
 	 */
-	private static void describeQueuedLight(ServerLevel level, ChunkPos position, ListTag lightRows) {
-		if (!queuedLightDescribed.add(position.pack())) return;
+	private static void describeQueuedLight(ServerLevel level, ChunkPos position,
+			List<ChunkLightRestore.Layer> layers) {
+		if (!CoWorldLog.isDebugEnabled()) return;
+		String key = level.dimension().identifier() + "|" + position.x() + "," + position.z();
+		if (!queuedLightDescribed.add(key)) return;
+		if (queuedLightDescribed.size() > QUEUED_LIGHT_DESCRIBED_MAX) queuedLightDescribed.clear();
 		try {
 			var engine = level.getChunkSource().getLightEngine();
-			var layers = ChunkLightRestore.stage(lightRows, engine);
 			CoWorldLog.debug("[install] light queued chunk={} {}", position.x() + "," + position.z(),
 				ResidentChunkLightBoundary.describeQueuedSections(engine, position, layers));
 		} catch (RuntimeException unreadable) {
