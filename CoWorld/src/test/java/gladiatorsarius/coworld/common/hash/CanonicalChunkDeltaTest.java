@@ -90,6 +90,23 @@ class CanonicalChunkDeltaTest {
 			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, new CompoundTag(), root(section(0, 1))));
 	}
 
+	@Test
+	void anUnchangedChunkThatBreaksARuleIsStillRefused() {
+		// The unchanged path builds no cell; the rules are still every one the decoded path checks.
+		var unordered = root(section(5, STONE), section(5, STONE));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, unordered, unordered));
+	}
+
+	@Test
+	void anUnchangedChunkWithAnUnusedPaletteEntryIsStillRefused() {
+		var unused = root(sectionAt(0, AIR_ANDESITE_STONE, new int[BlockSectionFormat.CELLS]));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, unused, unused));
+	}
+
 	private static BlockPos slot(int x, int yOffset, int z) {
 		return new BlockPos(CHUNK.getMinBlockX() + x, LEVEL.getMinY() + yOffset, CHUNK.getMinBlockZ() + z);
 	}

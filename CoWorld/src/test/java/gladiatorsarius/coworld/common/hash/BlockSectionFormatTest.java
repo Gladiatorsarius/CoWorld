@@ -338,6 +338,42 @@ class BlockSectionFormatTest {
 		assertEquals(2, BlockSectionFormat.decode(blocks, -16, 2).size());
 	}
 
+	@Test
+	void validateAcceptsACanonicalSectionList() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+
+		BlockSectionFormat.validate(blocks, 0, 2);
+	}
+
+	@Test
+	void validateRefusesAPaletteIndexOutsideThePalette() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[0] = 2;
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:andesite", "minecraft:stone"), cells);
+		long[] data = ((net.minecraft.nbt.LongArrayTag) row.get(BlockSectionFormat.DATA)).getAsLongArray().clone();
+		data[0] |= 3L;
+		row.put(BlockSectionFormat.DATA, new net.minecraft.nbt.LongArrayTag(data));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.validateSection(row));
+	}
+
+	@Test
+	void validateRefusesAnUnusedPaletteEntry() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), new int[BlockSectionFormat.CELLS]);
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.validateSection(row));
+	}
+
+	@Test
+	void validateRefusesRowsThatAreNotInAscendingOrder() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:dirt"), new int[BlockSectionFormat.CELLS]));
+
+		assertThrows(IllegalArgumentException.class, () -> BlockSectionFormat.validate(blocks, 0, 2));
+	}
+
 	private static int[] stoneAt(int cell) {
 		int[] cells = new int[BlockSectionFormat.CELLS];
 		cells[cell] = 1;

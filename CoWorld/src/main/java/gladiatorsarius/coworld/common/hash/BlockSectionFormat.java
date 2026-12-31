@@ -232,31 +232,61 @@ public final class BlockSectionFormat {
 	 * list does not name is all air; this returns only the sections it names.
 	 */
 	public static List<Section> decode(ListTag blocks, int minY, int sectionCount) {
+		var sections = new ArrayList<Section>(blocks.size());
+		forEachRow(blocks, minY, sectionCount, row -> sections.add(decodeSection(row)));
+		return List.copyOf(sections);
+	}
+
+	/**
+	 * Checks every rule {@link #decode} checks, and materialises no cell array. An unchanged chunk's delta only needs
+	 * the rules: its two captures hold the same rows, so no cell can differ and the walk over them answers nothing.
+	 */
+	public static void validate(ListTag blocks, int minY, int sectionCount) {
+		forEachRow(blocks, minY, sectionCount, BlockSectionFormat::validateSection);
+	}
+
+	/** Walks one chunk's section list in the order the list carries it, checking the row order and the height. */
+	private static void forEachRow(ListTag blocks, int minY, int sectionCount, java.util.function.Consumer<CompoundTag> visit) {
 		if (sectionCount < 0) throw new IllegalArgumentException("negative section count");
 		long top = (long) minY + (long) sectionCount * SECTION_HEIGHT - 1;
-		var sections = new ArrayList<Section>(blocks.size());
 		int previous = 0;
 		boolean first = true;
 		for (int index = 0; index < blocks.size(); index++) {
 			if (!(blocks.get(index) instanceof CompoundTag row)) {
 				throw new IllegalArgumentException("invalid snapshot block section " + index);
 			}
-			Section section = decodeSection(row);
-			if (section.y() < minY || section.y() > top || (section.y() & (SECTION_HEIGHT - 1)) != 0) {
+			int y = yOf(row);
+			if (y < minY || y > top || (y & (SECTION_HEIGHT - 1)) != 0) {
 				throw new IllegalArgumentException("snapshot block section outside the destination height");
 			}
-			if (!first && section.y() <= previous) {
+			if (!first && y <= previous) {
 				throw new IllegalArgumentException("duplicate or unordered snapshot block section");
 			}
-			previous = section.y();
+			previous = y;
 			first = false;
-			sections.add(section);
+			visit.accept(row);
 		}
-		return List.copyOf(sections);
 	}
 
 	/** Decodes and validates one section row. */
 	public static Section decodeSection(CompoundTag row) {
+		Parsed parsed = parse(row);
+		checkIndices(parsed.data(), parsed.palette().size());
+		return new Section(parsed.y(), parsed.palette(), unpack(parsed.data(), parsed.palette().size()));
+	}
+
+	/** Checks one section row's every rule, and builds no cell array. */
+	public static void validateSection(CompoundTag row) {
+		Parsed parsed = parse(row);
+		checkIndices(parsed.data(), parsed.palette().size());
+	}
+
+	/** One row's Y, canonical palette and packed cells, before the cell walk: what both entry points share. */
+	private record Parsed(int y, List<PaletteEntry> palette, long[] data) {
+	}
+
+	/** Parses and checks one row, up to the cell walk {@link #checkIndices} does. */
+	private static Parsed parse(CompoundTag row) {
 		if (!(row.get(Y) instanceof IntTag y)) throw new IllegalArgumentException("invalid snapshot block section");
 		if (!(row.get(PALETTE) instanceof ListTag entries) || entries.isEmpty() || entries.size() > CELLS) {
 			throw new IllegalArgumentException("invalid snapshot block palette");
@@ -278,31 +308,48 @@ public final class BlockSectionFormat {
 		}
 		int bits = bits(palette.size());
 		if (row.size() != (bits == 0 ? 2 : 3)) throw new IllegalArgumentException("invalid snapshot block section members");
-		int[] cells;
-		if (bits == 0) {
-			cells = new int[CELLS];
-		} else {
+		long[] packed = new long[0];
+		if (bits != 0) {
 			if (!(row.get(DATA) instanceof LongArrayTag data)) {
 				throw new IllegalArgumentException("invalid snapshot block section data");
 			}
-			long[] packed = data.getAsLongArray();
+			packed = data.getAsLongArray();
 			if (packed.length != dataLength(palette.size()) || !paddingIsZero(packed, palette.size())) {
 				throw new IllegalArgumentException("invalid snapshot block section data");
 			}
-			cells = unpack(packed, palette.size());
 		}
-		boolean[] used = new boolean[palette.size()];
-		for (int cell = 0; cell < CELLS; cell++) {
-			if (cells[cell] < 0 || cells[cell] >= palette.size()) {
-				throw new IllegalArgumentException("snapshot block palette index out of range");
+		if (holdsNoBlock(palette)) throw new IllegalArgumentException("snapshot carries an all-air block section");
+		return new Parsed(y.value(), palette, packed);
+	}
+
+	/**
+	 * Checks every index is inside the palette and every entry is held by a cell, walking the packed words instead of a
+	 * materialised cell array: this is the rule pass an unchanged chunk's delta pays, and it writes nothing.
+	 */
+	private static void checkIndices(long[] data, int paletteSize) {
+		int bits = bits(paletteSize);
+		boolean[] used = new boolean[paletteSize];
+		if (bits == 0) {
+			used[0] = true;
+		} else {
+			int perLong = Long.SIZE / bits;
+			long mask = (1L << bits) - 1;
+			int cell = 0;
+			for (long word : data) {
+				for (int slot = 0; slot < perLong && cell < CELLS; slot++) {
+					int index = (int) (word & mask);
+					if (index >= paletteSize) {
+						throw new IllegalArgumentException("snapshot block palette index out of range");
+					}
+					used[index] = true;
+					word >>>= bits;
+					cell++;
+				}
 			}
-			used[cells[cell]] = true;
 		}
 		for (boolean one : used) {
 			if (!one) throw new IllegalArgumentException("unused snapshot block palette entry");
 		}
-		if (holdsNoBlock(palette)) throw new IllegalArgumentException("snapshot carries an all-air block section");
-		return new Section(y.value(), palette, cells);
 	}
 
 	/** The palette entry one cell of one absolute section holds, or air when the list does not name that section. */
