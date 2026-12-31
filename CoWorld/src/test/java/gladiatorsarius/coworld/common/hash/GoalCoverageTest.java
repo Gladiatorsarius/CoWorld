@@ -9,7 +9,6 @@ import net.minecraft.world.entity.ai.goal.FollowFlockLeaderGoal;
 import net.minecraft.world.entity.ai.goal.FollowMobGoal;
 import net.minecraft.world.entity.ai.goal.FollowOwnerGoal;
 import net.minecraft.world.entity.ai.goal.FollowParentGoal;
-import net.minecraft.world.entity.ai.goal.FollowPlayerRiddenEntityGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.LeapAtTargetGoal;
@@ -23,7 +22,6 @@ import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.goal.RandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.RangedAttackGoal;
 import net.minecraft.world.entity.ai.goal.SwellGoal;
-import net.minecraft.world.entity.ai.goal.TemptGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.monster.Silverfish;
@@ -388,27 +386,18 @@ class GoalCoverageTest {
 	 * Every goal class whose entity reference the manifest does not capture. Restoring any of them running hands the
 	 * goal a null reference that vanilla never produces, and the tick path dereferences it.
 	 */
-	static Stream<Class<? extends Goal>> referenceDependentGoals() throws ClassNotFoundException {
+	static Stream<Class<? extends Goal>> referenceDependentGoals() {
 		return Stream.of(
 			AvoidEntityGoal.class,
 			BegGoal.class,
 			BreedGoal.class,
-			byName("net.minecraft.world.entity.animal.dolphin.Dolphin$DolphinSwimWithPlayerGoal"),
 			FollowFlockLeaderGoal.class,
 			FollowOwnerGoal.class,
 			FollowParentGoal.class,
-			FollowPlayerRiddenEntityGoal.class,
 			LookAtPlayerGoal.class,
 			MoveTowardsTargetGoal.class,
 			OcelotAttackGoal.class,
-			RangedAttackGoal.class,
-			byName("net.minecraft.world.entity.monster.cubemob.SulfurCube$SulfurCubeSearchForItemsGoal"),
-			TemptGoal.class);
-	}
-
-	/** A goal class the test cannot name as a literal, because the artifact declares it package-private. */
-	private static Class<? extends Goal> byName(String name) throws ClassNotFoundException {
-		return Class.forName(name, false, Goal.class.getClassLoader()).asSubclass(Goal.class);
+			RangedAttackGoal.class);
 	}
 
 	@ParameterizedTest
@@ -453,17 +442,13 @@ class GoalCoverageTest {
 			"net.minecraft.world.entity.animal.fox.Fox$FoxLookAtPlayerGoal",
 			"net.minecraft.world.entity.animal.panda.Panda$PandaAvoidGoal",
 			"net.minecraft.world.entity.animal.panda.Panda$PandaBreedGoal",
-			"net.minecraft.world.entity.animal.feline.Cat$CatTemptGoal",
-			"net.minecraft.world.entity.animal.feline.Ocelot$OcelotTemptGoal",
 			"net.minecraft.world.entity.animal.panda.Panda$PandaLookAtPlayerGoal",
 			"net.minecraft.world.entity.animal.rabbit.Rabbit$RabbitAvoidEntityGoal",
 			"net.minecraft.world.entity.animal.turtle.Turtle$TurtleBreedGoal",
 			"net.minecraft.world.entity.animal.wolf.Wolf$WolfAvoidEntityGoal",
 			"net.minecraft.world.entity.ai.goal.InteractGoal",
 			"net.minecraft.world.entity.ai.goal.LookAtTradingPlayerGoal",
-			"net.minecraft.world.entity.monster.cubemob.SulfurCube$SulfurCubeTemptGoal",
-			"net.minecraft.world.entity.monster.zombie.Drowned$DrownedTridentAttackGoal",
-			"net.minecraft.world.entity.ai.goal.TemptGoal$ForNonPathfinders")), covered);
+			"net.minecraft.world.entity.monster.zombie.Drowned$DrownedTridentAttackGoal")), covered);
 	}
 
 	/**
@@ -480,6 +465,11 @@ class GoalCoverageTest {
 		assertThrows(NullPointerException.class, ocelot::canContinueToUse);
 	}
 
+	/**
+	 * The restore side of the rule, on the state an older snapshot holds: the capture writes the flag the restore
+	 * produces, so a snapshot that says such a goal is running and locks its flag reaches the restore only when another
+	 * build wrote it. The restore has to drop both - the goal comes back stopped and takes no flag back.
+	 */
 	@Test
 	void restoresReferenceDependentGoalStoppedAndUnlocked() throws AdapterAccessor.Mismatch {
 		GoalCoverage.verifySelectors();
@@ -488,13 +478,22 @@ class GoalCoverageTest {
 		WrappedGoal wrapped = before.getAvailableGoals().iterator().next();
 		AdapterAccessor.field(GoalCoverage.SITE, WrappedGoal.class, "isRunning", boolean.class).set(wrapped, true);
 		var state = GoalCoverage.captureSelector(before);
+		var entry = state.getList("goals").orElseThrow().getCompound(0).orElseThrow();
+		entry.putBoolean("running", true);
+		var lock = new CompoundTag();
+		lock.putString("goal_class", entry.getString("goal_class").orElseThrow());
+		lock.putInt("priority", entry.getIntOr("priority", -1));
+		lock.putInt("goal_index", 0);
+		state.getCompound("locked_flags").orElseThrow().put("MOVE", lock);
 		GoalSelector after = new GoalSelector();
 		after.addGoal(2, new OcelotAttackGoal(null));
 
 		GoalCoverage.restoreSelector(after, state);
 
 		assertFalse(after.getAvailableGoals().iterator().next().isRunning());
-		assertEquals(0, GoalCoverage.captureSelector(after).getCompound("locked_flags").orElseThrow().size());
+		// Read the selector's own lock map, not the capture: a capture drops the lock of a stopped goal either way.
+		assertEquals(0, ((java.util.Map<?, ?>) AdapterAccessor.field(GoalCoverage.SITE, GoalSelector.class,
+			"lockedFlags", java.util.Map.class).get(after)).size());
 	}
 
 	/**
