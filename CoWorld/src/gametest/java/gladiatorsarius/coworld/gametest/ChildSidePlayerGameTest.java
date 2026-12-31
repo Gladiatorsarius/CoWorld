@@ -1,6 +1,5 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
 import gladiatorsarius.coworld.server.playerborder.ChildPositionPublisher;
 import gladiatorsarius.coworld.server.playerborder.ChildSidePlayer;
@@ -159,70 +158,6 @@ public final class ChildSidePlayerGameTest {
 			child.discard();
 			helper.succeed();
 		});
-	}
-
-	@GameTest(maxTicks = VERDICT_TICKS)
-	public void forwardedInputMovesTheChildsPlayer(GameTestHelper helper) {
-		ServerPlayer source = gladiatorsarius.coworld.server.playerborder.GametestPlayers.unregistered(helper);
-		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
-		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state, new UUID(0, 93))).orElseThrow();
-		var start = helper.absolutePos(new net.minecraft.core.BlockPos(4, 3, 4));
-		child.setPos(start.getX() + 0.5, start.getY() + 5.0, start.getZ() + 0.5);
-		child.setDeltaMovement(0.0, 0.0, 0.0);
-		child.setYRot(0.0f);
-		var session = new UUID(0, 95);
-		double startedAt = child.getZ();
-
-		var applied = gladiatorsarius.coworld.server.playerborder.ChildPlayerInput.apply(child, session,
-			new gladiatorsarius.coworld.common.protocol.PlayerInput(session, child.getUUID(), 40L,
-				new net.minecraft.world.entity.player.Input(true, false, false, false, false, false, false), 0.0f,
-				0.0f));
-		helper.assertTrue(applied, "the input was refused for the child's own player");
-
-		// Ticked here rather than through the level: the question is whether the input reaches the player's own
-		// movement, and a level tick that does not move a player in this world would answer a different question.
-		int ticksBefore = child.tickCount;
-		for (int tick = 0; tick < 20; tick++) {
-			// Both halves of a vanilla player's tick: the level's tick of the entity, and the simulation its connection
-			// would normally drive. A child has no connection to drive it, so its loop calls the second one itself.
-			child.tick();
-			ChildSidePlayer.simulate(child);
-		}
-		// Everything that decides whether a ticked player moves, so a failure names the step that stopped rather than
-		// only the distance that did not happen.
-		CoWorldLog.info("[gametest] after 20 ticks: z={} from {} tickCount={} from {} zza={} xxa={} delta={} "
-				+ "onGround={} ai={} input={} speed={}", child.getZ(), startedAt, child.tickCount, ticksBefore,
-			child.zza, child.xxa, child.getDeltaMovement(), child.onGround(), child.isEffectiveAi(),
-			child.getLastClientInput(), child.getSpeed());
-		// tickCount is not the oracle here: Entity.commonTick advances it and the level calls commonTick before tick,
-		// and this test drives the two halves by hand without the level. A 0 here says the harness bypassed the level,
-		// not that the player was never ticked - theLevelTicksTheChildsPlayer covers the counter through the level.
-		// The movement below is what this test asserts.
-		helper.assertTrue(child.getZ() != startedAt,
-			"forward input did not move the child's player: " + child.getZ() + " from " + startedAt
-				+ " (zza=" + child.zza + ", delta=" + child.getDeltaMovement() + ", ai=" + child.isEffectiveAi()
-				+ ", onGround=" + child.onGround() + ")");
-		child.discard();
-		helper.succeed();
-	}
-
-	@GameTest(maxTicks = VERDICT_TICKS)
-	public void inputForAnotherPlayerIsRefused(GameTestHelper helper) {
-		ServerPlayer source = gladiatorsarius.coworld.server.playerborder.GametestPlayers.unregistered(helper);
-		PlayerStateRead.State state = new ServerPlayerTarget(source).state();
-		ServerPlayer child = ChildSidePlayer.spawn(helper.getLevel(), transfer(state)).orElseThrow();
-		var session = new UUID(0, 96);
-		var before = child.getZ();
-
-		var applied = gladiatorsarius.coworld.server.playerborder.ChildPlayerInput.apply(child, session,
-			new gladiatorsarius.coworld.common.protocol.PlayerInput(session, new UUID(0, 97), 40L,
-				new net.minecraft.world.entity.player.Input(true, false, false, false, false, false, false), 0.0f,
-				0.0f));
-
-		helper.assertTrue(!applied, "input for another player was applied");
-		helper.assertTrue(child.getZ() == before, "a refused input moved the player");
-		child.discard();
-		helper.succeed();
 	}
 
 	private static PlayerStatePackets.Transfer transfer(PlayerStateRead.State state) {

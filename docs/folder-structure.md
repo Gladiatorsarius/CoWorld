@@ -24,7 +24,6 @@ common/
 │   └── SimulationDistanceUpdate.java   # post-Accept session-bound distance and sequence payload
 ├── inputsync/                          # outside-input sequencing and replay (delta-sync.md)
 │   ├── InputDelivery.java              # sequenced scoped action and payload
-│   ├── InputFrontierBinding.java       # detached input bookkeeping paired with one completed chunk observation
 │   ├── InputReplayWindow.java          # ordered apply buffer and exact cause deduplication
 │   ├── InputScope.java                 # target, owner session and generation
 │   ├── InputSequencer.java             # target-local assignment and retained unacknowledged actions
@@ -45,7 +44,6 @@ common/
 │   ├── CanonicalNbt.java               # vanilla NBT -> format-1 canonical values
 │   ├── CanonicalReader.java            # bounded format-1 compound decoding to detached NBT
 │   ├── CanonicalWriter.java            # canonical tagged-value writer, sorted compound keys
-│   ├── ChestInventoryRestore.java     # saved slots of one closed live vanilla chest at a paused tail
 │   ├── ChunkBlockEntityRestore.java    # detached block entities with native re-save validation
 │   ├── ChunkHeightmapRestore.java      # detached native packed heightmaps for the destination height
 │   ├── ChunkLightRestore.java          # detached packed light layers for a destination light engine
@@ -68,7 +66,6 @@ common/
 │   ├── NativeScheduledRandom.java      # one explicitly authorized native scheduled RNG route
 │   ├── RngCapture.java                 # native RNG partition capture/restore, site category 1
 │   ├── ResidentChunkBlockRestore.java # one supported native block slot in a paused resident singleton
-│   ├── ResidentChunkDeltaBinding.java # keep the exact resident payload admitted by each receipt
 │   ├── ResidentChunkDeltaInstall.java # replay one admitted native block result and acknowledge after verification
 │   ├── ResidentChunkGeneralInstall.java # installs a snapshot into a chunk that never held it, then verifies
 │   ├── ResidentChunkTerrainInstall.java # sections and block entities written into a live paused chunk
@@ -94,7 +91,6 @@ common/
 │   ├── VisibilityMemoryAccess.java    # access to the vanilla visibility cache retained by the mixin
 │   ├── VisibilityMemoryCapture.java   # nearby entities and evaluated visibility results
 │   ├── SnapshotAdapter.java            # native state -> format-1 root, per adapter.md
-│   ├── SnapshotArmorStandRestore.java # native unregistered standalone armor-stand load and exact re-save
 │   ├── SnapshotEntityGraph.java        # detached closed non-player mount graph preflight
 │   └── SnapshotEnvelopeBatch.java      # exact-unit envelope staging with private root copies
 ├── handover/                           # handover.md shared endpoint control
@@ -130,7 +126,6 @@ common/
 │   ├── CycleResendHistory.java         # one producing session's retained complete batches
 │   ├── CycleEnvelopeCodec.java         # detached bounded header/record/marker envelope codec
 │   ├── FixedChunkCycleEnvelope.java    # assemble bounded envelope bytes from fixed chunk facts and opaque records
-│   ├── FixedChunkCycleRetention.java   # assemble one fixed chunk cycle and retain its exact bytes for resend
 │   └── BatchCompression.java           # one cycle's batch deflated at the fastest level, decoded only within a bound
 ├── log/
 │   └── CoWorldLog.java                 # CoWorldCommon logger and shared debug switch
@@ -174,8 +169,7 @@ server/
 │   ├── FileSyncSender.java             # streams folder files, safe paths, throttled
 │   ├── WorldDataSender.java            # world metadata, datapacks, all player data
 │   ├── ChunkSnapshotter.java           # end-of-tick snapshots, starts delta tracking
-│   ├── ModStateClassifier.java         # mod-state policy per required mod
-│   └── ModStateVetoEvidence.java       # detached mod-state veto for the exact server/world, execution revision and applicable policy
+│   └── ModStateClassifier.java         # mod-state policy per required mod
 ├── syncorder/                          # syncing-order.md
 │   ├── SessionSyncCoordinator.java     # drives phases 1-9 per accepted session
 │   └── BackgroundSyncQueue.java        # deterministic ring/movement chunk order
@@ -193,8 +187,7 @@ server/
 │   ├── LiveClaimFacts.java             # the round's facts from a running server: standing players, sessions, occupancy
 │   ├── SessionReadiness.java           # whether one session holds the unit a claim needs, answered by the sync lane
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
-│   ├── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
-│   └── ObservedStopProjection.java    # detached final-state value from the exact bound stop receipt
+│   └── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 ├── bootstrap/                          # client-server-bootstrap.md, server side
 │   ├── SubServerRegistry.java          # live sub-servers, max_sub_servers cap
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction
@@ -225,7 +218,6 @@ server/
 │   ├── InputRouting.java               # real-server side: per-target sequencing, forwarding, acknowledged floors
 │   ├── ServerInputForwarding.java      # one external action: leave it to the real server or send it to its owner
 │   ├── InputSequencer.java             # per-chunk input sequences, action IDs, dedup
-│   ├── BaselineInputFloors.java        # project acknowledged input floors for a baseline
 │   ├── ChunkSnapshotSender.java        # one session's next chunk snapshot: order, boundary, packet
 │   ├── ServerChunkRandoms.java         # the real server's own random partitions, one per captured chunk
 │   ├── ServerChunkCaptures.java        # one real-server chunk captured at a completed tick, or nothing
@@ -290,7 +282,6 @@ server/
 │   ├── PlayerPositionRelay.java        # a child's position for a frozen player, session-checked
 │   ├── PlayerPositionApplier.java      # one position applied forward in time
 │   ├── ChildSidePlayer.java            # the player a child simulates, and its simulation step
-│   ├── ChildPlayerInput.java           # one tick's input onto that player
 │   ├── ChildPlayerArrivals.java        # states that arrived, drained on the server thread
 │   ├── ChildPlayerRelease.java         # what a release means for the player being simulated
 │   ├── ChildPositionPublisher.java     # one position frame per tick, no repeats
@@ -306,7 +297,6 @@ server/
 │   ├── BandFactSource.java             # version-specific fact plan, reader and shapes for one band
 │   ├── BorderBandIndex.java            # versioned band summaries per boundary
 │   ├── BorderTopology.java             # per-dimension index, chunk revisions and the accepted summary of each boundary side
-│   ├── BandSummaryCodec.java           # packs one captured side into its wire form and back
 │   ├── BandSteps.java                  # the one face-adjacent step inside the paired bands, shared by the rule families
 │   ├── DependencyRuleRegistry.java     # versioned rule families per MC/mod set
 │   ├── VanillaRuleRegistry.java        # the vanilla rule set and the registry built from it, with its rule version
@@ -391,7 +381,6 @@ client/                                 # src/main
 │   ├── DeltaProducer.java              # per-tick change records with versions/generation
 │   ├── HeartbeatEmitter.java           # exactly one heartbeat per completed cycle
 │   ├── InputApplier.java               # applies sequenced outside inputs at tick boundary
-│   ├── RemoteChunkApplier.java         # applies other owners' results to cached chunks
 │   └── ResendHistory.java              # bounded retained cycles indexed by chunk version for resend
 ├── handover/                           # handover.md
 │   ├── HandoverParticipant.java        # source/destination roles, readiness, final stop
