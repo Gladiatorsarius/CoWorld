@@ -16,6 +16,7 @@ import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.sync.ChunkEntityLoad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
@@ -285,21 +286,6 @@ public final class SubServerSnapshotInstall {
 		if (session.state() != ChunkCatchUpSession.State.AWAITING_SNAPSHOT) {
 			return refuse(Outcome.REFUSED_MALFORMED, snapshot, "the session is not awaiting a snapshot");
 		}
-		if (!level.areEntitiesLoaded(position.pack())) {
-			// The chunk's own entities are not in the level yet, and the entity replace reads the level to decide what
-			// leaves: a chunk whose saved members are still unloaded looks like a chunk that holds nothing, so the
-			// install would add the snapshot's members beside copies of the destination's and the verification would
-			// refuse the chunk for a count it created itself (run 53043957112: `count expected=1 captured=16`, 510 item
-			// entities the scan never saw). Nothing is written and nothing compared, so this is the deferral the
-			// intake already has: the snapshot goes back to the front and the next tail tries again, bounded, and a
-			// chunk whose entities never load is abandoned with a warning rather than cycling forever.
-			// The same wait serves the cache round trip: a saved entity the engine loads after the install placed its
-			// own is refused one identity at a time (`UUID of added entity already exists`) in runs that pass, and both
-			// cases want that load finished before the set is replaced.
-			CoWorldLog.debug("[subserver] snapshot waits for the chunk's entities chunk={} tick={}",
-				snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
-			return new Result(Outcome.PENDING_VERIFICATION, null, null);
-		}
 		try {
 			// The catch-up boundary is the real server's clock; the capture, the restore and the anchor run on this
 			// level's own completed tick.
@@ -324,6 +310,21 @@ public final class SubServerSnapshotInstall {
 			// passes over every block row to change a handful of due times.
 			long offset = Math.subtractExact(snapshot.completedTick(), captureTick);
 			var wantedRoot = SnapshotAdapter.decodeRoot(snapshot.canonical(), limits, snapshot.dimension(), position);
+			if (ChunkEntityLoad.pending(level, position, wantedRoot)) {
+				// The chunk's own entities are not in the level yet and this snapshot carries members, so the entity
+				// replace would read a chunk that looks empty, add the snapshot's members beside copies of the
+				// destination's, and refuse the chunk for a count it created itself (run 53043957112: `count expected=1
+				// captured=16`, 510 item entities the scan never saw). Nothing is written and nothing compared, so this
+				// is the deferral the intake already has: the snapshot goes back to the front and the next tail tries
+				// again, bounded, and a chunk whose entities never load is abandoned with a warning rather than cycling
+				// forever. The question is asked in `ChunkEntityLoad`, which the hand-back member install asks too, so
+				// the ordering rule has one home. The same wait serves the cache round trip: a saved entity the engine
+				// loads after the install placed its own is refused one identity at a time (`UUID of added entity already
+				// exists`) in runs that pass, and both cases want that load finished before the set is replaced.
+				CoWorldLog.debug("[subserver] snapshot waits for the chunk's entities chunk={} tick={}",
+					snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
+				return new Result(Outcome.PENDING_VERIFICATION, null, null);
+			}
 			boolean shifted = ScheduledTickClock.shift(wantedRoot, -offset);
 			// Only a due time that actually moved needs the bytes rewritten; without one the snapshot's own bytes are
 			// the clock-corrected bytes, and re-encoding them would be the same document at the cost of a full pass.

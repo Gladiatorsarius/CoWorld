@@ -287,6 +287,9 @@ public final class SnapshotGeneralInstallGameTest {
 		var held = HeldChunk.of(helper);
 		var problem = new AtomicReference<String>();
 		var verdict = new AtomicReference<String>();
+		// The snapshot has to carry a member: the wait is owed only when the chunk is not entity-loaded and the
+		// snapshot itself carries entities, because an empty snapshot cannot create the duplicate count it guards.
+		var fixture = new AtomicReference<net.minecraft.world.entity.Entity>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (problem.get() != null || verdict.get() != null) return;
 			try {
@@ -295,7 +298,9 @@ public final class SnapshotGeneralInstallGameTest {
 				if (ready.problem() != null) problem.set(ready.problem());
 				if (ready.chunk() == null) return;
 				var chunk = ready.chunk().getPos();
-				var staged = captureOrNull(level, ready.chunk(), List.of());
+				var stand = fixture.updateAndGet(known -> known != null && !known.isRemoved()
+					? known : stand(level, chunk, held.ground(3, 3) + 1, 3));
+				var staged = captureOrNull(level, ready.chunk(), withStands(level, chunk, stand));
 				if (staged == null) return;
 				if (held.settle(staged, LIMITS) != HeldChunk.Settle.READY) return;
 				// The chunk's own entities leave the manager, which is the state an install has to wait for. The level
