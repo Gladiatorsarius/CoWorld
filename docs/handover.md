@@ -106,7 +106,10 @@ more kind of payload on the same link: `coworld:chunk_snapshot`, one per member 
 captured at the tail it is taken at, and one per member at the completed tick the stop named for it,
 captured at the tail that froze the stop. A member is not sent twice at the same boundary, and a
 preparation capture that refuses - a busy light gate, a queued neighbour update, a chunk briefly
-unloaded - keeps the unit queued for the next tail rather than costing the attempt. The state at the
+unloaded - keeps the unit queued for the next tail rather than costing the attempt. A column whose
+own light the engine has queued and not published is not such a refusal: it is read by the install
+that replaces that light, so the unit's chunk takes the general install instead of waiting for a tail
+that a chunk the child generated itself may never reach ([delta sync](delta-sync.md)). The state at the
 stop is captured once: a refusal there is not retried, because the stop has already been answered and
 no later tail asks again. A state too large for one link frame travels as the parts of the payload the
 real server's gate reassembles, each naming the same boundary, the same generation and the state's own
