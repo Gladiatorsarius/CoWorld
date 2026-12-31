@@ -4,6 +4,7 @@ import net.minecraft.world.level.ChunkPos;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -11,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BinaryOperator;
 import java.util.function.Function;
 
 /** Resolves entity groups for one dimension at a completed-tick boundary. Does not move or tick entities. */
@@ -160,11 +162,17 @@ public final class EntityGroupMath {
 		return (int) chunk;
 	}
 
-	private static UUID least(UUID left, UUID right) {
-		if (left == null) return right;
+	/** Ids in unsigned order, so an id whose top bit is set still orders above one whose top bit is clear. */
+	private static final Comparator<UUID> UNSIGNED_ORDER = (left, right) -> {
 		int most = Long.compareUnsigned(left.getMostSignificantBits(), right.getMostSignificantBits());
-		int comparison = most != 0 ? most : Long.compareUnsigned(left.getLeastSignificantBits(), right.getLeastSignificantBits());
-		return comparison <= 0 ? left : right;
+		return most != 0 ? most : Long.compareUnsigned(left.getLeastSignificantBits(), right.getLeastSignificantBits());
+	};
+
+	/** The smaller of two ids; two ids that compare equal are the same id, so either answer is the answer. */
+	private static final BinaryOperator<UUID> LEAST = BinaryOperator.minBy(UNSIGNED_ORDER);
+
+	private static UUID least(UUID left, UUID right) {
+		return left == null ? right : LEAST.apply(left, right);
 	}
 
 	/** One relationship endpoint. A component's lead is its lowest leash holder or unmounted carrier. */
