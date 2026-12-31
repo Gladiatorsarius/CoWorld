@@ -293,6 +293,9 @@ public final class SubServerSnapshotInstall {
 			// entities the scan never saw). Nothing is written and nothing compared, so this is the deferral the
 			// intake already has: the snapshot goes back to the front and the next tail tries again, bounded, and a
 			// chunk whose entities never load is abandoned with a warning rather than cycling forever.
+			// The same wait serves the cache round trip: a saved entity the engine loads after the install placed its
+			// own is refused one identity at a time (`UUID of added entity already exists`) in runs that pass, and both
+			// cases want that load finished before the set is replaced.
 			CoWorldLog.debug("[subserver] snapshot waits for the chunk's entities chunk={} tick={}",
 				snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
 			return new Result(Outcome.PENDING_VERIFICATION, null, null);
