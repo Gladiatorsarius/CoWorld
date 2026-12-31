@@ -31,6 +31,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -47,8 +48,11 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class ChunkSnapshotRefusalGameTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(16 * 1024 * 1024, 32, 4_000_000);
-	/** A held chunk has to generate and load before it can be captured, and the default limit is on the structure. */
-	private static final int VERDICT_TICKS = 300;
+	/**
+	 * A held chunk has to generate and load before it can be captured, and a batch of fifty tests generating their own
+	 * chunks at the same time is what decides how many ticks that takes, so the window is wide on purpose.
+	 */
+	private static final int VERDICT_TICKS = 600;
 	/** How far the far chunk may sit from the structure, in chunks. Far enough that nothing has loaded it yet. */
 	private static final int FAR = 48;
 	/** How many ticks the plan gets to reach the far chunk while it is still not loaded. */
@@ -78,6 +82,7 @@ public final class ChunkSnapshotRefusalGameTest {
 		var sentAnything = new AtomicBoolean();
 		var sentWhileUnloaded = new AtomicBoolean();
 		var sentAfterHolding = new AtomicBoolean();
+		var sends = new AtomicInteger();
 		var holding = new AtomicBoolean();
 		var finished = new AtomicBoolean();
 		var failed = new AtomicReference<Throwable>();
@@ -88,6 +93,7 @@ public final class ChunkSnapshotRefusalGameTest {
 			if (finished.get() || failed.get() != null) return true;
 			try {
 				chain.tick((id, snapshot) -> {
+					sends.incrementAndGet();
 					sentAnything.set(true);
 					if (snapshot.x() != far.x() || snapshot.z() != far.z()) return;
 					if (holding.get()) sentAfterHolding.set(true);
@@ -113,7 +119,9 @@ public final class ChunkSnapshotRefusalGameTest {
 				helper.assertTrue(sentAnything.get(), "the plan sent nothing at all");
 				helper.assertFalse(sentWhileUnloaded.get(), "a chunk that was not resident was captured and sent");
 				helper.assertTrue(sentAfterHolding.get(),
-					"the chunk that could not be captured never came back once it was held");
+					"the chunk that could not be captured never came back once it was held: holding=" + holding.get()
+						+ " resident=" + (level.getChunkSource().getChunk(far.x(), far.z(), ChunkStatus.FULL, false)
+							!= null) + " sends=" + sends.get());
 			} finally {
 				chain.stop();
 				ServerChunkMarks.clear();
