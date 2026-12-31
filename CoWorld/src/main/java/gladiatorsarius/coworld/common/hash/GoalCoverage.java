@@ -38,6 +38,7 @@ import net.minecraft.world.entity.ai.goal.TemptGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomFlyingGoal;
 import net.minecraft.world.entity.ai.goal.WaterAvoidingRandomStrollGoal;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
+import net.minecraft.world.entity.ai.goal.target.NonTameRandomTargetGoal;
 import net.minecraft.world.entity.monster.Silverfish;
 
 import java.util.ArrayList;
@@ -68,14 +69,18 @@ final class GoalCoverage {
 	 * copies the install is replacing, so a lookup there names an entity that is about to be discarded.
 	 *
 	 * <p>{@code FollowMobGoal}, {@code LeapAtTargetGoal}, {@code OfferFlowerGoal}, {@code Cat$CatRelaxOnOwnerGoal},
-	 * {@code Raider$ObtainRaidLeaderBannerGoal}, {@code Enderman$EndermanLookForPlayerGoal} and the target goals
-	 * ({@code TargetGoal} and its subclasses, whose {@code canContinueToUse} falls back to a null check) keep a
-	 * reference too and stay out of this set: they null-check it, or they only read it in {@code start()}. See
-	 * {@code docs/adapter.md}.
+	 * {@code Raider$ObtainRaidLeaderBannerGoal}, {@code Enderman$EndermanLookForPlayerGoal} and most of the target
+	 * goals ({@code TargetGoal} and its subclasses, whose {@code canContinueToUse} falls back to a null check) keep a
+	 * reference too and stay out of this set: they null-check it, or they only read it in {@code start()}.
+	 * {@code NonTameRandomTargetGoal} is the exception among them: its own {@code canContinueToUse} hands the inherited
+	 * target to {@code TargetingConditions.test}, where the only null guard is on the mob and the target is dereferenced
+	 * before any branch. See {@code docs/adapter.md}.
 	 *
 	 * <p>The rule follows the class hierarchy. A subclass that inherits the dereference crashes the same way, and the
 	 * artifact has several ({@code Fox$FoxFollowParentGoal}, the breed, look-at, avoid and tempt subclasses); one that
 	 * guards the reference itself comes back stopped as well, which only costs it the tick vanilla needs to restart it.
+	 * Two listed classes are package-private in the artifact, so they join by name: the dolphin swim-with-player goal and
+	 * the sulfur cube item-search goal.
 	 */
 	private static final Set<Class<? extends Goal>> RESTARTS_INSTEAD_OF_RUNNING = Set.of(
 		AvoidEntityGoal.class,
@@ -87,6 +92,7 @@ final class GoalCoverage {
 		FollowPlayerRiddenEntityGoal.class,
 		LookAtPlayerGoal.class,
 		MoveTowardsTargetGoal.class,
+		NonTameRandomTargetGoal.class,
 		OcelotAttackGoal.class,
 		RangedAttackGoal.class,
 		TemptGoal.class);
