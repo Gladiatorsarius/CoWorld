@@ -458,7 +458,12 @@ jobs:
         if: failure()
         run: |
           if [ -f server-declining.log ]; then
-            tail -300 server-declining.log | sed -e 's/%/%25/g' -e 's/\r//g'
+            # The lines that say what the server did with the join, not a tail: at debug this log is mostly
+            # claim rounds and redstone captures, and a plain tail pushes the handshake decision out of the window.
+            grep -E '\[handshake\]|\[mod-state\]|\[disconnect\]|lost connection|joined the game|logged in|\[ownership\] session' \
+              server-declining.log | tail -80 | sed -e 's/%/%25/g' -e 's/\r//g'
+            echo '--- the last 20 lines ---'
+            tail -20 server-declining.log | sed -e 's/%/%25/g' -e 's/\r//g'
           else
             echo 'the declining server wrote no log'
           fi
