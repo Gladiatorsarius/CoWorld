@@ -377,6 +377,78 @@ class CycleEnvelopeCodecTest {
 			() -> codec.decode(Raw.envelope(Raw.frame(FRAME_MARKER, new Raw().i64(6).encoded()))));
 	}
 
+	/**
+	 * A name outside ASCII is a surrogate pair in UTF-16 and four bytes in UTF-8: the size preflight has to count the
+	 * pair once and skip the low half, or the envelope it measures is not the envelope it writes.
+	 */
+	@Test
+	void aDimensionNameWithASurrogatePairRoundTrips() {
+		var emoji = "minecraft:\uD83D\uDE00";
+		var history = new History(emoji, OVERWORLD_ID);
+		var chunk = new Chunk(emoji, 0, 0);
+		var header = header(6, Map.of(history, frontier(3, 41, Map.of(chunk, new Boundary(9, 2)))), Set.of(chunk));
+
+		var decoded = codec.decode(codec.encode(header, Map.<Target, Change>of(chunk, chunkChange(chunk, 3, 41, 9, 1))));
+
+		assertEquals(emoji, decoded.header().frontiers().keySet().iterator().next().dimension());
+		assertEquals(emoji, decoded.records().keySet().iterator().next() instanceof Chunk read ? read.dimension() : null);
+	}
+
+	/** A high surrogate with nothing after it is not a name, and the preflight refuses it before anything is measured. */
+	@Test
+	void refusesADimensionNameEndingInALoneHighSurrogate() {
+		var broken = "minecraft:\uD83D";
+		var chunk = new Chunk(broken, 0, 0);
+		var header = header(6, Map.of(new History(broken, OVERWORLD_ID), frontier(3, 41, Map.of(chunk, new Boundary(9, 2)))),
+			Set.of(chunk));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.encode(header, Map.<Target, Change>of(chunk, chunkChange(chunk, 3, 41, 9, 1))));
+	}
+
+	/** A low surrogate without the high half is not a name either. */
+	@Test
+	void refusesADimensionNameWithALoneLowSurrogate() {
+		var broken = "minecraft:\uDE00";
+		var chunk = new Chunk(broken, 0, 0);
+		var header = header(6, Map.of(new History(broken, OVERWORLD_ID), frontier(3, 41, Map.of(chunk, new Boundary(9, 2)))),
+			Set.of(chunk));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> codec.encode(header, Map.<Target, Change>of(chunk, chunkChange(chunk, 3, 41, 9, 1))));
+	}
+
+	/**
+	 * Two peers that hold the same cycle have to produce the same bytes, so the record order is the canonical one and
+	 * never the order the caller's map happens to iterate in.
+	 */
+	@Test
+	void recordsAreWrittenInCanonicalOrderWhateverOrderTheMapHolds() {
+		var low = new Group("minecraft:overworld", new UUID(0, 1));
+		var high = new Group("minecraft:overworld", new UUID(0, 9));
+		var header = header(4, Map.of(OVERWORLD, frontier(5, 12, Map.of(), new UUID(0, 1), new UUID(0, 9))),
+			Set.of(high, low));
+		var ascending = new LinkedHashMap<Target, Change>();
+		ascending.put(low, groupChange(low, 5, 12, 5));
+		ascending.put(high, groupChange(high, 5, 12, 6));
+		var descending = new LinkedHashMap<Target, Change>();
+		descending.put(high, groupChange(high, 5, 12, 6));
+		descending.put(low, groupChange(low, 5, 12, 5));
+
+		assertArrayEquals(codec.encode(header, ascending), codec.encode(header, descending));
+	}
+
+	/** A sequence is a long, so every one of its 64 bits crosses the wire and comes back. */
+	@Test
+	void aSequenceAboveTheIntRangeRoundTrips() {
+		long sequence = 0x0123_4567_89AB_CDEFL;
+		var header = header(sequence, Map.of(OVERWORLD, frontier(3, 41, Map.of(A, new Boundary(9, 2)))), Set.of(A));
+
+		var decoded = codec.decode(codec.encode(header, Map.<Target, Change>of(A, chunkChange(A, 3, 41, 9, 1))));
+
+		assertEquals(sequence, decoded.header().sequence());
+	}
+
 	private static Header header(long sequence, Map<History, Frontier> frontiers, Set<? extends Target> inventory) {
 		return new Header(sequence, frontiers, inventory, 1);
 	}
