@@ -230,7 +230,7 @@ public final class ResidentChunkLightBoundary {
 	 */
 	public static Reading reading(LevelLightEngine engine, ChunkPos pos, ListTag rows) {
 		var layers = ChunkLightRestore.stage(rows, engine);
-		return new Reading(compare(engine, pos, layers, publication(engine)), layers);
+		return new Reading(compareLive(engine, pos, layers, publication(engine)), layers);
 	}
 
 	static Publication publication(LevelLightEngine engine, ChunkPos pos, ListTag rows) {
