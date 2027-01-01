@@ -199,6 +199,17 @@ public final class SubServerAgent {
 	private boolean chunkRandomsLoaded;
 	/** The intake waiting count this child last told its client, so one frame goes out per change. */
 	private int reportedIntakeWaiting = -1;
+	/** The count of snapshot frames this child had read when it last told its client the room. */
+	private long reportedIntakeConsumed = -1L;
+	/**
+	 * Every snapshot frame this child has read, whatever it then did with it.
+	 *
+	 * <p>The client spends its intake room against this number instead of against each report, so a frame this child
+	 * refused or dropped has to be in it: credit the client is never told about never comes back, and a client out of
+	 * credit stops sending for good. Counted on the link's reader thread, read on the server thread.
+	 */
+	private final java.util.concurrent.atomic.AtomicLong consumedSnapshots =
+		new java.util.concurrent.atomic.AtomicLong();
 	/** The tail the intake room was last reported at, so a lost first report is repeated instead of never sent. */
 	private long reportedIntakeTick = Long.MIN_VALUE;
 	/**
@@ -665,6 +676,9 @@ public final class SubServerAgent {
 	 * cannot tell a damaged frame from one it does not know yet.
 	 */
 	private void receiveSnapshot(byte[] frame) {
+		// Counted before anything can refuse it: this frame has left the client's link, so the room it took has to
+		// come back whether or not the intake wants the snapshot.
+		consumedSnapshots.incrementAndGet();
 		SnapshotPackets.Snapshot snapshot;
 		try {
 			snapshot = SnapshotRelay.payload(frame);
@@ -681,6 +695,7 @@ public final class SubServerAgent {
 	 * or exceeds the snapshot bound is refused with the reason it was refused for.
 	 */
 	private void receiveSnapshotPart(byte[] frame) {
+		consumedSnapshots.incrementAndGet();
 		SnapshotRelay.Part part;
 		try {
 			part = SnapshotRelay.partPayload(frame);
@@ -927,11 +942,14 @@ public final class SubServerAgent {
 			// beat: a first report that is lost on the way up would otherwise leave the client holding every snapshot
 			// for a number that never changes, which is a child that runs and is handed nothing.
 			long roomTick = current.getTickCount();
-			if (intakeRoomDue(snapshots.waiting(), reportedIntakeWaiting, roomTick, reportedIntakeTick)) {
+			long consumed = consumedSnapshots.get();
+			if (intakeRoomDue(snapshots.waiting(), reportedIntakeWaiting, consumed, reportedIntakeConsumed,
+					roomTick, reportedIntakeTick)) {
 				reportedIntakeWaiting = snapshots.waiting();
+				reportedIntakeConsumed = consumed;
 				reportedIntakeTick = roomTick;
-				send(HandoverRelay.frame(
-					new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY, reportedIntakeWaiting)));
+				send(HandoverRelay.frame(new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY,
+					reportedIntakeWaiting, reportedIntakeConsumed)));
 			}
 			// A relayed entity group installs at the same paused tail, and after the chunks it may sit in: a snapshot
 			// installed above must not land on top of a group this tail already answered installed for.
@@ -950,8 +968,12 @@ public final class SubServerAgent {
 	 * snapshot until it hears a room - so losing it may not leave the client waiting forever for a number that never
 	 * changes.
 	 */
-	static boolean intakeRoomDue(int waiting, int reported, long tick, long reportedTick) {
+	static boolean intakeRoomDue(int waiting, int reported, long consumed, long reportedConsumed, long tick,
+			long reportedTick) {
 		if (waiting != reported) return true;
+		// A frame this child read is credit the client has back, and a client that is only sent the same waiting count
+		// would never hear it: it holds until the number moves, which is exactly what a refusal leaves it doing.
+		if (consumed != reportedConsumed) return true;
 		return reportedTick == Long.MIN_VALUE || tick - reportedTick >= INTAKE_ROOM_REPEAT_TICKS;
 	}
 
@@ -966,7 +988,9 @@ public final class SubServerAgent {
 	 */
 	private void reportIntakeRoomNow(int waiting) {
 		if (linkOut == null) return;
-		send(HandoverRelay.frame(new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY, waiting)));
+		long consumed = consumedSnapshots.get();
+		reportedIntakeConsumed = consumed;
+		send(HandoverRelay.frame(new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY, waiting, consumed)));
 	}
 
 	/**
