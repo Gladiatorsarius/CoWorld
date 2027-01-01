@@ -330,6 +330,7 @@ public final class ChildChunkHashes {
 				}
 				answer.unprobed.clear();
 				answer.askedAtNanos.clear();
+				releaseProven(dimension, answer, holding);
 				CoWorldLog.debug("[rejoin] child hash answer closed reason=deadline chunks={} dropped={}",
 					answer.chunks.size(), dropped);
 				sends.send(new HashRelay.Reply(dimension, answer.chunks));
@@ -402,9 +403,12 @@ public final class ChildChunkHashes {
 					still.addLast(position);
 					continue;
 				}
+				// The hold stays through the reply. A capture is a snapshot of the chunk at this tail, and the answer can
+				// wait many tails for its other chunks or go out on the deadline - so releasing here would let the chunk
+				// tick and change after the digest was taken and before it is sent, and the client would declare a hash
+				// for content the child no longer holds. The hold is what makes the digest true at send time; the bound
+				// on how many chunks may be held is the same bound that already stops a client asking for too much.
 				answer.chunks.add(new HashRelay.Held(position.x(), position.z(), digest.get()));
-				source.release(dimension, position);
-				holding.remove(position);
 				captured++;
 			}
 			answer.waiting.clear();
@@ -413,13 +417,24 @@ public final class ChildChunkHashes {
 			unexamined.addAll(still);
 			answer.waiting.addAll(unexamined);
 			if (answer.waiting.isEmpty() && answer.unprobed.isEmpty()) {
-				// Everything asked for is answered: one reply, and this dimension is done.
+				// Everything asked for is answered: one reply, and this dimension is done. The proven chunks are released
+				// only now, with the reply in the sender's hands.
+				releaseProven(dimension, answer, holding);
 				sends.send(new HashRelay.Reply(dimension, answer.chunks));
 				answers.remove(dimension);
 				held.remove(dimension);
 			}
 		}
 		return captured;
+	}
+
+		/** Releases the chunks whose digests this answer carries: the hold ends with the reply, not with the capture. */
+	private void releaseProven(Identifier dimension, Answer answer, Map<ChunkPos, Held> holding) {
+		for (HashRelay.Held proven : answer.chunks) {
+			ChunkPos position = new ChunkPos(proven.x(), proven.z());
+			source.release(dimension, position);
+			holding.remove(position);
+		}
 	}
 
 	/** How many chunks this child is holding for an answer. */

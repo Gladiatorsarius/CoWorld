@@ -182,12 +182,15 @@ class ChildChunkHashesTest {
 		hashes.accept(request(positions.toArray(new ChunkPos[0])), 0);
 
 		assertEquals(ChildChunkHashes.LOADS_PER_TICK, hashes.tick(1, replies::add));
-		assertEquals(ChildChunkHashes.LOADS_PER_TICK, hashes.held());
+		assertEquals(positions.size(), hashes.held(),
+			"every chunk this answer owes is held: the proven ones until the reply, the rest until they are captured");
+		assertTrue(released.isEmpty(), "a proven chunk was released before its digest was sent");
 		assertTrue(replies.isEmpty(), "one reply only once the whole question is answered");
 
 		hashes.tick(2, replies::add);
 		assertEquals(1, replies.size());
 		assertEquals(positions.size(), replies.getFirst().chunks().size());
+		assertEquals(new HashSet<>(positions), released, "the proven chunks are released with the reply, not before it");
 	}
 
 	@Test
