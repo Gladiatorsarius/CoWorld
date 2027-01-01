@@ -169,4 +169,39 @@ class WorldTransferHandoffTest {
 		assertArrayEquals(revision((byte) 3), handoff.answer(SESSION, revision((byte) 3)).orElseThrow().revisionId(),
 			"a caller's later change must not move the revision the session was told");
 	}
+
+	@Test
+	void aNegativeReturnPutsNoAllowanceBack() throws Exception {
+		WorldTransferHandoff handoff = new WorldTransferHandoff();
+		handoff.remember(SESSION, manifest(), revision((byte) 1), 64L);
+		assertEquals(64, handoff.takeAnswerAllowance(SESSION, Integer.MAX_VALUE));
+
+		handoff.returnUnspent(SESSION, -1_000_000);
+
+		assertTrue(handoff.takeAnswerAllowance(SESSION, Integer.MAX_VALUE) <= 16,
+			"a negative return put allowance back that was never spent");
+	}
+
+	@Test
+	void unspentBytesForASessionWithNoManifestAreDropped() {
+		WorldTransferHandoff handoff = new WorldTransferHandoff();
+
+		handoff.returnUnspent(SESSION, 1_000);
+		handoff.returnUnspent(SESSION, 0);
+		handoff.returnUnspent(SESSION, -1);
+	}
+
+
+	@Test
+	void whatAnAnswerGivesBackIsAvailableOnTheVeryNextAnswer() throws Exception {
+		WorldTransferHandoff handoff = new WorldTransferHandoff();
+		handoff.remember(SESSION, manifest(), revision((byte) 1), 64L);
+		assertEquals(64, handoff.takeAnswerAllowance(SESSION, Integer.MAX_VALUE));
+
+		handoff.returnUnspent(SESSION, 64);
+
+		assertTrue(handoff.takeAnswerAllowance(SESSION, Integer.MAX_VALUE) >= 32,
+			"an answer that gave its allowance back did not get it back");
+	}
+
 }
