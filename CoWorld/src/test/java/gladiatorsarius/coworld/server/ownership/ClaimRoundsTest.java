@@ -82,6 +82,23 @@ class ClaimRoundsTest {
     }
 
     @Test
+    void oneRoundClosesTheTickUntilTheReservationsAreRebuiltForANewDimension() {
+        resolveBothSides();
+        var seeds = List.of(new Seed(WORLD, A_POS));
+        var withOtherDimension = List.of(new Seed(WORLD, A_POS),
+            new Seed(Identifier.withDefaultNamespace("the_nether"), A_POS));
+
+        assertTrue(rounds.round(100, true, seeds, facts(Set.of(SESSION), Map.of())).isPresent(),
+            "the first round of a tick reserves");
+        assertTrue(rounds.round(100, true, seeds, facts(Set.of(SESSION), Map.of())).isEmpty(),
+            "the tick stays closed while the reservations that closed it are still in hand, which is what keeps one"
+                + " tick from reserving twice");
+        assertTrue(rounds.round(100, true, withOtherDimension, facts(Set.of(SESSION), Map.of())).isPresent(),
+            "a round that names a dimension the reservations were not built for rebuilds them, and a rebuilt"
+                + " reservations object has not closed the tick yet");
+    }
+
+    @Test
     void theSeedListIsReusedWhileTheTrackedBoundariesHoldAndRebuiltWhenTheyChange() {
         resolveBothSides();
 
