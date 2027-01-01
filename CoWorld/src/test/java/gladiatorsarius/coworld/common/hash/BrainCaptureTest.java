@@ -769,6 +769,28 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void aMappedChildThatCarriesNoStateIsRefusedRatherThanSkipped() {
+		// Only a child this build has no mapping for may be skipped when its entry carries no state. A child that is
+		// mapped - here a trigger gate - whose state went missing is a snapshot this build could not have written.
+		var sourceChild = new OneShotFixture("interact_with", null);
+		sourceChild.coworld$bindTriggerGate(
+			new net.minecraft.world.entity.ai.behavior.ShufflingList<OneShotFixture>()
+				.add(new OneShotFixture("interact_with", null), 1));
+		var destinationChild = new OneShotFixture("interact_with", null);
+		destinationChild.coworld$bindTriggerGate(
+			new net.minecraft.world.entity.ai.behavior.ShufflingList<OneShotFixture>()
+				.add(new OneShotFixture("interact_with", null), 1));
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(sourceChild, 1)));
+		var destination = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(destinationChild, 1)));
+		CompoundTag snapshot = CompositeBehaviorCapture.capture(gate, List.of(sourceChild));
+		((CompoundTag) ((net.minecraft.nbt.ListTag) snapshot.get("children")).get(0)).remove("trigger_gate");
+
+		assertThrows(IllegalStateException.class,
+			() -> CompositeBehaviorCapture.prepare(destination, List.of(destinationChild), snapshot));
+	}
+
+	@Test
 	void anOrderIndexPastTheChildrenIsRefused() {
 		// The saved order names which child each position holds. An index equal to the child count is not a
 		// position in the list, and the refusal has to be the capture's own rather than an array index escaping it.
