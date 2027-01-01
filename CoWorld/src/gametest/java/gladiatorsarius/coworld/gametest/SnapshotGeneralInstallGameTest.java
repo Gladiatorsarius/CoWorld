@@ -293,15 +293,26 @@ public final class SnapshotGeneralInstallGameTest {
 	 */
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aMemberHeldLiveInANeighbourIsMovedByANewerSnapshot(GameTestHelper helper) {
-		heldCopyCase(helper, true);
+		heldCopyCase(helper, true, true);
 	}
 
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void aMemberHeldLiveInANeighbourRefusesASnapshotThatIsNotProvablyNewer(GameTestHelper helper) {
-		heldCopyCase(helper, false);
+		heldCopyCase(helper, false, true);
 	}
 
-	private static void heldCopyCase(GameTestHelper helper, boolean newer) {
+	/**
+	 * The unowned branch, which has no anchor to compare at all: a chunk this child gave back keeps the entity it held
+	 * there, a release drops the anchor with the ownership, and the source is the authority in that chunk. This is the
+	 * case the decider caught: the branch returned RELOCATE and then threw on the missing anchor, so nothing executed
+	 * it. Here the copy is held in a chunk this child does not own, with no anchor and no pending install.
+	 */
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aMemberHeldInAChunkThisChildNoLongerOwnsIsMovedWithoutAnAnchor(GameTestHelper helper) {
+		heldCopyCase(helper, true, false);
+	}
+
+	private static void heldCopyCase(GameTestHelper helper, boolean newer, boolean owned) {
 		var held = HeldChunk.of(helper);
 		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
 		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
@@ -320,7 +331,8 @@ public final class SnapshotGeneralInstallGameTest {
 				var install = result.get();
 				problem.set(install == null ? "the install never reached a verdict"
 					: "the install answered " + install.outcome() + " for a copy that is "
-						+ (newer ? "provably older" : "not provably older") + " than the snapshot; the cow is in "
+						+ (newer ? "provably older" : "not provably older") + (owned ? " in a chunk this child owns"
+							: " in a chunk this child no longer owns") + " than the snapshot; the cow is in "
 						+ chunkOf(helper.getLevel(), carried.get()));
 				return;
 			}
@@ -357,11 +369,22 @@ public final class SnapshotGeneralInstallGameTest {
 						chunk.getMinBlockZ() + 11), Blocks.STONE.defaultBlockState());
 				}
 				// The anchor of the chunk that holds the copy, a hundred ticks either side of the boundary this snapshot
-				// names, so the comparison has one unambiguous answer and the version never has to decide it.
+				// names, so the comparison has one unambiguous answer and the version never has to decide it. In the
+				// unowned case that chunk has neither an anchor nor an owner, which is the state a release leaves.
 				var installed = new SnapshotEntityRestore.Boundary(level.getGameTime() + (newer ? -100L : 100L), 0L);
 				installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending,
-					position -> position.equals(neighbour.get())
-						? java.util.Optional.of(installed) : java.util.Optional.empty());
+					new SnapshotEntityRestore.Anchors() {
+						@Override
+						public java.util.Optional<SnapshotEntityRestore.Boundary> installedAt(ChunkPos position) {
+							if (!position.equals(neighbour.get())) return java.util.Optional.empty();
+							return owned ? java.util.Optional.of(installed) : java.util.Optional.empty();
+						}
+
+						@Override
+						public boolean owns(ChunkPos position) {
+							return !position.equals(neighbour.get()) || owned;
+						}
+					});
 				if (result.get() == null) return;
 				if (!newer) {
 					var held_copy = level.getEntity(carried.get());

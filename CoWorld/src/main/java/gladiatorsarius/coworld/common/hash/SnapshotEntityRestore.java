@@ -125,9 +125,9 @@ public final class SnapshotEntityRestore {
 	 * state of the copy. The refusal line names the identity and where the level holds it; this names the reason the
 	 * comparison answered no, which is the one fact a later run needs to tell "no anchor" from "not newer".
 	 */
-	static String heldCopyDetail(boolean removedThere, boolean carryingPassengers, Optional<Boundary> installedThere,
+	static String heldCopyDetail(boolean removedThere, boolean linked, Optional<Boundary> installedThere,
 			Boundary incoming, boolean ownedThere) {
-		var copy = removedThere ? "removed" : carryingPassengers ? "carrying" : "live";
+		var copy = removedThere ? "removed" : linked ? "linked" : "live";
 		return "copy=" + copy + " owned=" + ownedThere
 			+ " anchor=" + installedThere.map(one -> one.completedTick() + "." + one.version()).orElse("none")
 			+ " incoming=" + (incoming == null ? "none" : incoming.completedTick() + "." + incoming.version());
@@ -136,18 +136,23 @@ public final class SnapshotEntityRestore {
 	/**
 	 * Whether a copy held in another chunk may be taken out for this snapshot.
 	 *
-	 * <p>Only a boundary that is provably newer may move a live entity: the level installed the copy it holds at some
-	 * boundary, and this snapshot is the source's state at a later one, so the source wins and the held copy leaves. A
-	 * copy that is not provably older is refused rather than removed, because removing it would delete an entity nothing
-	 * has replaced. Three cases stay refusals whatever the boundaries say: a copy already removed there, which is a
-	 * removal the engine still has registered rather than an entity to move; a copy carrying passengers, which is not
-	 * taken out from under the entities riding it; and a snapshot whose own boundary cannot be stated, which proves
-	 * nothing.
+	 * <p>Only a boundary that is provably newer may move a live entity, and only for a copy whose links are all in this
+	 * snapshot: the level installed the copy it holds at some boundary, and this snapshot is the source's state at a later
+	 * one, so the source wins and the held copy leaves. A copy that is not provably older is refused rather than removed,
+	 * because removing it would delete an entity nothing has replaced. Three cases stay refusals whatever the boundaries
+	 * say: a copy already removed there, which is a removal the engine still has registered rather than an entity to move;
+	 * a copy carrying passengers, or riding a vehicle this snapshot does not carry, which is not taken out from under the
+	 * entity it is tied to; and a snapshot whose own boundary cannot be stated, which proves nothing.
+	 *
+	 * <p>A chunk this level does not own is the source's, and there is no anchor to compare because a release drops it.
+	 * The copy the level still holds there is what it had before it gave the chunk back, so the source is the authority in
+	 * that chunk and the snapshot is the newer state there by authority rather than by boundary. That is a deliberate
+	 * answer and not an oversight: nothing else can order the two, and refusing leaves a unit that can never commit.
 	 */
-	static HeldCopy decideHeldCopy(boolean removedThere, boolean carryingPassengers, Optional<Boundary> installedThere,
+	static HeldCopy decideHeldCopy(boolean removedThere, boolean linked, Optional<Boundary> installedThere,
 			Boundary incoming, boolean ownedThere) {
 		Objects.requireNonNull(installedThere, "installedThere");
-		if (incoming == null || removedThere || carryingPassengers) return HeldCopy.REFUSE;
+		if (incoming == null || removedThere || linked) return HeldCopy.REFUSE;
 		// A chunk this level does not own is the source's: the copy here is what the level held before it gave the chunk
 		// back, so the snapshot is the authority there whatever the two boundaries say, and there is no anchor to compare
 		// because a release drops it.
@@ -282,19 +287,27 @@ public final class SnapshotEntityRestore {
 			// This chunk's own copy is not held elsewhere: it is one of the entities that leave with `current` below.
 			if (elsewhere.chunkPosition().equals(position)) continue;
 			var installed = anchors.installedAt(elsewhere.chunkPosition());
-			boolean carrying = !elsewhere.getPassengers().isEmpty();
+			// A copy that is tied to an entity staying behind is not moved: a passenger whose vehicle this snapshot does not
+			// carry would be discarded out of a vehicle that stays, and a copy carrying passengers is not taken out from
+			// under them. Only a copy whose links are all in this snapshot is moved whole.
+			var vehicle = elsewhere.getVehicle();
+			boolean linked = !elsewhere.getPassengers().isEmpty()
+				|| (vehicle != null && !memberIds.contains(vehicle.getUUID()));
 			boolean owned = anchors.owns(elsewhere.chunkPosition());
-			if (decideHeldCopy(elsewhere.isRemoved(), carrying, installed, incoming, owned) != HeldCopy.RELOCATE) {
-				heldCopy.put(entry.getKey(), heldCopyDetail(elsewhere.isRemoved(), carrying, installed, incoming, owned));
+			if (decideHeldCopy(elsewhere.isRemoved(), linked, installed, incoming, owned) != HeldCopy.RELOCATE) {
+				heldCopy.put(entry.getKey(), heldCopyDetail(elsewhere.isRemoved(), linked, installed, incoming, owned));
 				continue;
 			}
 			relocating.put(entry.getKey(), elsewhere);
+			// The anchor is named as "none" when there is none: an unowned chunk has no anchor by definition, and that is
+			// one of the two ways a copy gets here.
 			CoWorldLog.info("[install] entity relocated uuid={} type={} from={},{} from_tick={} from_version={} to={},{}"
-					+ " tick={} version={}", entry.getKey(),
+					+ " tick={} version={} owned={}", entry.getKey(),
 				BuiltInRegistries.ENTITY_TYPE.getKey(elsewhere.getType()), elsewhere.chunkPosition().x(),
-				elsewhere.chunkPosition().z(), installed.orElseThrow().completedTick(),
-				installed.orElseThrow().version(), position.x(), position.z(), incoming.completedTick(),
-				incoming.version());
+				elsewhere.chunkPosition().z(),
+				installed.map(one -> String.valueOf(one.completedTick())).orElse("none"),
+				installed.map(one -> String.valueOf(one.version())).orElse("none"), position.x(), position.z(),
+				incoming.completedTick(), incoming.version(), owned);
 		}
 		if (!relocating.isEmpty()) heldElsewhere.removeAll(relocating.keySet());
 		// What has to leave the level is not only what the caller listed: its list was taken before this attempt, and an

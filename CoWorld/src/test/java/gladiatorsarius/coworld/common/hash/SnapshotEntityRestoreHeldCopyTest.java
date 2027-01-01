@@ -66,9 +66,27 @@ class SnapshotEntityRestoreHeldCopyTest {
 	}
 
 	@Test
-	void aCopyCarryingPassengersRefuses() {
+	void aCopyTiedToAnEntityStayingBehindRefuses() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
 			SnapshotEntityRestore.decideHeldCopy(false, true, Optional.of(INSTALLED),
+				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
+	}
+
+	@Test
+	void aCopyTiedToAnEntityStayingBehindRefusesEvenWhenTheSnapshotIsNewerAndTheChunkUnowned() {
+		// The other direction of the passenger gap: the copy is the passenger, its vehicle is not in this snapshot, and
+		// moving it would discard it out of a vehicle that stays. Neither a newer boundary nor an unowned chunk changes
+		// that, which is why the link is checked before either.
+		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
+			SnapshotEntityRestore.decideHeldCopy(false, true, Optional.empty(),
+				new SnapshotEntityRestore.Boundary(2852L, 1L), false));
+	}
+
+	@Test
+	void aCopyWhoseLinksAreAllInTheSnapshotMoves() {
+		// A vehicle this snapshot carries is installed with it, so the held copy can leave: the link is not lost.
+		assertEquals(SnapshotEntityRestore.HeldCopy.RELOCATE,
+			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.of(INSTALLED),
 				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
 	}
 
@@ -97,7 +115,7 @@ class SnapshotEntityRestoreHeldCopyTest {
 		assertEquals("copy=removed owned=true anchor=2719.0 incoming=2852.1",
 			SnapshotEntityRestore.heldCopyDetail(true, false, Optional.of(INSTALLED),
 				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
-		assertEquals("copy=carrying owned=true anchor=none incoming=none",
+		assertEquals("copy=linked owned=true anchor=none incoming=none",
 			SnapshotEntityRestore.heldCopyDetail(false, true, Optional.empty(), null, true));
 	}
 
