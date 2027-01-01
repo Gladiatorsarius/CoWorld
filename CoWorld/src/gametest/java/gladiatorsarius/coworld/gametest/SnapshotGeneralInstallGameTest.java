@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
@@ -57,6 +58,20 @@ public final class SnapshotGeneralInstallGameTest {
 	/** The identity the install case makes its child-side player with, and the seam case's, kept apart on purpose. */
 	private static final UUID INSTALL_PLAYER_ID = new UUID(0L, 0x5A);
 	private static final UUID SEAM_PLAYER_ID = new UUID(0L, 0x6A);
+	/**
+	 * How many retryable refusals a held-copy case accepts before it calls it. The re-offers are spaced by
+	 * {@link #REOFFER_TICKS}, the cadence production uses for a unit it keeps offerable (`entity_group_retry_ticks`,
+	 * 20 ticks), so six of them spend 120 ticks - inside the margin {@link #VERDICT_TICKS} keeps below its deadline.
+	 */
+	private static final int MAX_REFUSAL_ATTEMPTS = 6;
+
+	/**
+	 * The ticks between two re-offers of the same snapshot, which is production's own retry cadence for a unit that
+	 * stays offerable: a destination that refused retryably is offered the unit again at a later state, not on the next
+	 * tick (`entity_group_retry_ticks`, docs/configs.md).
+	 */
+	private static final int REOFFER_TICKS = 20;
+
 	/**
 	 * How long the test may take. The framework's default is 20 ticks, and the install cannot finish inside it: the
 	 * first tail only writes the chunk and queues its light, the engine publishes that light on its own worker, and
@@ -376,13 +391,17 @@ public final class SnapshotGeneralInstallGameTest {
 		var neighbour = new AtomicReference<ChunkPos>();
 		var carried = new AtomicReference<UUID>();
 		var tails = new AtomicInteger();
+		var attempts = new AtomicInteger();
+		var reofferAt = new AtomicLong();
+		var lastOutcome = new AtomicReference<String>("none");
 		var movedAt = new AtomicReference<String>();
 		var stillHeld = new AtomicReference<Boolean>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (problem.get() != null || (result.get() != null && (movedAt.get() != null || stillHeld.get() != null))) return;
 			if (tick.incrementAndGet() > VERDICT_TICKS - 10) {
 				var install = result.get();
-				problem.set(install == null ? "the install never reached a verdict"
+				problem.set(install == null ? "the install never reached a verdict after " + attempts.get()
+					+ " refusal(s), the last one " + lastOutcome.get()
 					: "the install answered " + install.outcome() + " for a copy that is "
 						+ (newer ? "provably older" : "not provably older") + (owned ? " in a chunk this child owns"
 							: " in a chunk this child no longer owns") + " than the snapshot; the cow is in "
@@ -425,6 +444,7 @@ public final class SnapshotGeneralInstallGameTest {
 				// names, so the comparison has one unambiguous answer and the version never has to decide it. In the
 				// unowned case that chunk has neither an anchor nor an owner, which is the state a release leaves.
 				var installed = new SnapshotEntityRestore.Boundary(level.getGameTime() + (newer ? -100L : 100L), 0L);
+				if (level.getGameTime() < reofferAt.get()) return;
 				installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending,
 					new SnapshotEntityRestore.Anchors() {
 						@Override
@@ -439,6 +459,24 @@ public final class SnapshotGeneralInstallGameTest {
 						}
 					});
 				if (result.get() == null) return;
+				if (newer && retryableRefusal(result.get())) {
+					// Production's rule for this refusal, which the intake applies: the chunk is dropped and the unit
+					// stays offerable, and the real server offers the same state again at a later tick. The case drives
+					// the install the same way instead of reading one tail as the verdict - the copy it moved is
+					// registered by the entity manager on a later tick, so a later attempt can relocate it. A case that
+					// never installs still fails: on the attempt bound here, and on the assertion in succeedWhen.
+					lastOutcome.set(result.get().outcome().toString());
+					if (attempts.incrementAndGet() >= MAX_REFUSAL_ATTEMPTS) {
+						problem.set("the install refused " + attempts.get() + " attempts in a row, the last one "
+							+ lastOutcome.get() + ", for a copy that is provably older; the cow is in "
+							+ chunkOf(level, carried.get()));
+						return;
+					}
+					result.set(null);
+					pending.set(null);
+					reofferAt.set(level.getGameTime() + REOFFER_TICKS);
+					return;
+				}
 				if (!newer) {
 					var held_copy = level.getEntity(carried.get());
 					stillHeld.set(held_copy != null && held_copy.chunkPosition().equals(neighbour.get()));
@@ -486,6 +524,16 @@ public final class SnapshotGeneralInstallGameTest {
 		cow.setPos(chunk.getMinBlockX() + offset + 0.5, y, chunk.getMinBlockZ() + offset + 0.5);
 		level.addFreshEntity(cow);
 		return cow;
+	}
+
+	/**
+	 * Whether production treats this refusal as one a later attempt can clear: the chunk is dropped and the unit stays
+	 * offerable, so the real server offers the same state again at a later tick. The two are a write that could not be
+	 * verified, and a member whose copy the level knows but whose own lookup cannot find it yet.
+	 */
+	private static boolean retryableRefusal(SubServerSnapshotInstall.Result result) {
+		return result.outcome() == SubServerSnapshotInstall.Outcome.REFUSED_UNVERIFIED
+			|| result.outcome() == SubServerSnapshotInstall.Outcome.REFUSED_IDENTITY_UNREACHABLE;
 	}
 
 	/** Where the level holds an identity now, for a message: the question the refusal itself asks. */
