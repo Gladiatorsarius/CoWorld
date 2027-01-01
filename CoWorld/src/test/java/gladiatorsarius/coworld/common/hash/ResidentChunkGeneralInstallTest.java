@@ -130,6 +130,31 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void anExtraFieldThatDiffersRefusesTheInstall() {
+		// Every field of the extra compound that is not the light tail or the sub-tick counter is compared directly,
+		// and one that differs is a refused install.
+		byte[] snapshot = installRootWithExtra(4L, "minecraft:stone", "minecraft:pig", 1);
+
+		assertFalse(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot,
+			installRootWithExtra(4L, "minecraft:stone", "minecraft:pig", 2), 4L, LIMITS),
+			"an extra field that differs was accepted");
+	}
+
+	private static byte[] installRootWithExtra(long subTickCount, String block, String entity, int custom) {
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginList("blocks");
+		writer.addCompound().putString("block", block).putInt("x", 0).putInt("y", 64).putInt("z", 0).end();
+		writer.end();
+		writer.beginList("entities");
+		writer.addCompound().putString("id", entity).end();
+		writer.end();
+		writer.beginCompound("extra").putLong("sub_tick_count", subTickCount).putByte("light_correct", (byte) 1)
+			.putInt("custom", custom);
+		writer.end();
+		return writer.end().toByteArray();
+	}
+
+	@Test
 	void aSubTickCountThatDiffersFromTheSnapshotIsReadFromTheLevelsOwn() {
 		// The sub-tick counter is not compared with the snapshot's in the loop: the level's own count is what the
 		// install has to leave behind, so it is read separately at the end of the comparison.
