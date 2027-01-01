@@ -187,6 +187,7 @@ public final class SubServerAgent {
 	private final SubServerGroupInstall groups = new SubServerGroupInstall(GROUP_INTAKE_CAPACITY);
 	/** This child's own world, answering whether a chunk exists and what the digest of its content is. */
 	private final ChildChunkSource chunkSource = new ChildChunkSource(this::levelFor, this::entitiesOf, randoms,
+		(dimension, position) -> versions.installedAnchor(dimension, position).isPresent(),
 		CanonicalReader.SNAPSHOT_LIMITS);
 	/** The optional shadow verification's questions, answered at the tail that owns the boundary they name. */
 	private final ShadowHashAnswers shadowAnswers = new ShadowHashAnswers(this::shadowBoundary, this::shadowDigest);

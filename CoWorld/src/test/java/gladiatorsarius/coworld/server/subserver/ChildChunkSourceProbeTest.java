@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -24,6 +25,62 @@ class ChildChunkSourceProbeTest {
 	private static final ChunkPos POSITION = new ChunkPos(3, 4);
 	private static final CanonicalReader.Limits LIMITS =
 		new CanonicalReader.Limits(SnapshotPackets.SNAPSHOT_LIMIT, 32, 4_000_000);
+
+	private static RngCapture.PartitionState state() {
+		var draws = new net.minecraft.nbt.CompoundTag();
+		draws.putString("kind", RngCapture.State.LEGACY);
+		draws.putLong("seed", 7L);
+		draws.putByte("have_next_next_gaussian", (byte) 0);
+		draws.putDouble("next_next_gaussian", 0.0);
+		draws.putInt("position_state", 0);
+		return RngCapture.PartitionState.read(draws);
+	}
+
+	@Test
+	void aChunkTheChildInstalledAndVerifiedIsAnsweredFromItsOwnWorld() {
+		// The files cannot answer for a child that has not saved yet, and a child asked about its world one second after
+		// it started has nothing there: run 53147338590 asked about 64 chunks and every one came back unknown, so the
+		// answer carried nothing. A chunk this child installed and verified is one it can still produce, so it is
+		// answered from the world it holds rather than from the files it has not written.
+		var scans = new java.util.concurrent.atomic.AtomicInteger();
+		var randoms = new SubServerChunkRandoms();
+		randoms.adopt(OVERWORLD, POSITION, state());
+		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(), randoms,
+			(dimension, position) -> true, LIMITS, (dimension, position, visitor) -> {
+				scans.incrementAndGet();
+				return CompletableFuture.completedFuture(null);
+			});
+
+		assertEquals(ChildChunkHashes.Presence.PRESENT, source.exists(OVERWORLD, POSITION));
+		assertEquals(0, scans.get(), "a chunk the child installed was asked of the files anyway");
+	}
+
+	@Test
+	void aChunkTheChildDidNotInstallIsStillAskedOfTheFiles() {
+		var scans = new java.util.concurrent.atomic.AtomicInteger();
+		var randoms = new SubServerChunkRandoms();
+		randoms.adopt(OVERWORLD, POSITION, state());
+		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(), randoms,
+			(dimension, position) -> false, LIMITS, (dimension, position, visitor) -> {
+				scans.incrementAndGet();
+				return new CompletableFuture<>();
+			});
+
+		assertEquals(ChildChunkHashes.Presence.UNKNOWN, source.exists(OVERWORLD, POSITION));
+		assertEquals(1, scans.get(), "a chunk the child did not install was never asked of the files");
+	}
+
+	@Test
+	void anInstalledChunkWithoutItsPartitionIsNotAnswerable() {
+		// The partition is what makes the digest reproducible: a chunk the child generated itself has none, and a digest
+		// of it would describe terrain the real server never had. The installed anchor alone is not enough to answer.
+		var randoms = new SubServerChunkRandoms();
+		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(), randoms,
+			(dimension, position) -> true, LIMITS,
+			(dimension, position, visitor) -> CompletableFuture.completedFuture(null));
+
+		assertEquals(ChildChunkHashes.Presence.ABSENT, source.exists(OVERWORLD, POSITION));
+	}
 
 	@Test
 	void aQuestionIsHeldUntilItsScanFinishes() {

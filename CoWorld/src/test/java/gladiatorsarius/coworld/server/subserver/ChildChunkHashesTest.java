@@ -34,6 +34,32 @@ class ChildChunkHashesTest {
 				+ ChildChunkHashes.UNPROBED_TIMEOUT_NANOS + "ns wait=" + clientWaitNanos + "ns");
 	}
 
+	@Test
+	void anAnswerStillWaitingAtTheDeadlineIsSentWithWhatItProved() {
+		// The client waits its own window and then hands back, so an answer that is still waiting when that window closes
+		// is no answer at all: the client declares nothing and the real server sends every chunk again, after the stall
+		// (run 53147338590: eight handbacks at answered=false waited=300 while the child held questions it could not
+		// resolve). The deadline sends what was proven and drops the rest, which is what an absent chunk gets.
+		var clock = new java.util.concurrent.atomic.AtomicLong();
+		var proven = new ChunkPos(0, 0);
+		var unresolved = new ChunkPos(5, 5);
+		onDisk.put(proven, ChildChunkHashes.Presence.PRESENT);
+		producible.put(proven, new byte[32]);
+		unprobed.add(unresolved);
+		hashes.accept(new HashRelay.Request(OVERWORLD, List.of(new HashRelay.Ask(0, 0), new HashRelay.Ask(5, 5))), 1,
+			clock::get);
+
+		hashes.tick(1, replies::add, Long.MAX_VALUE, clock::get);
+
+		assertEquals(List.of(), replies, "the answer went before the deadline, so it could still have been complete");
+
+		clock.set(ChildChunkHashes.ANSWER_DEADLINE_NANOS);
+		hashes.tick(2, replies::add, Long.MAX_VALUE, clock::get);
+
+		assertEquals(1, replies.size(), "the answer never went: the client would wait out its whole window");
+		assertEquals(1, replies.getFirst().chunks().size(), "the answer left out the chunk the child had proven");
+	}
+
 	private final Map<ChunkPos, ChildChunkHashes.Presence> onDisk = new HashMap<>();
 	/** Chunks whose probe has not come back yet: the answer the region scan gives on the tick it is asked. */
 	private final Set<ChunkPos> unprobed = new HashSet<>();
