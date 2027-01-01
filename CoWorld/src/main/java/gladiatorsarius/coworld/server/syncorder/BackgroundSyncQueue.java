@@ -119,6 +119,39 @@ public final class BackgroundSyncQueue {
 		return true;
 	}
 
+	/** The units still waiting for their turn, in the plan's order. A snapshot of the plan, not a view of it. */
+	public java.util.List<Chunk> waiting() {
+		return java.util.List.copyOf(pending);
+	}
+
+	/**
+	 * Gives a waiting chunk the in-flight chunk's turn, and leaves the in-flight chunk in that waiting chunk's place.
+	 *
+	 * <p>For a send that is still owed but not yet, and that may not go out before the chunk it is traded for: the held
+	 * chunk keeps its place in the plan - the place the other one was holding - and loses only this turn, so nothing is
+	 * dropped and no chunk is pushed behind the rest of the plan. Everything else in the plan keeps its order, and the
+	 * plan keeps its length, because the two chunks exchange places.
+	 *
+	 * @return whether the chunk was waiting and took the turn
+	 */
+	public boolean promote(Chunk newer) {
+		if (newer == null || inFlight == null || newer.equals(inFlight)) return false;
+		var ordered = new ArrayDeque<Chunk>(pending.size());
+		boolean waiting = false;
+		for (var chunk : pending) {
+			if (!waiting && chunk.equals(newer)) {
+				ordered.addLast(inFlight);
+				waiting = true;
+			} else {
+				ordered.addLast(chunk);
+			}
+		}
+		if (!waiting) return false;
+		pending = ordered;
+		inFlight = newer;
+		return true;
+	}
+
 	/** Ends this exact send. The caller decides whether a failed send should be pending on a later replan. */
 	public boolean finish(Chunk sent) {
 		if (sent == null || sent != inFlight) return false;
