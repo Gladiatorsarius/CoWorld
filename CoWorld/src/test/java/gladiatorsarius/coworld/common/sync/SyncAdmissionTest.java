@@ -12,6 +12,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,6 +28,18 @@ class SyncAdmissionTest {
 
 		assertNull(fixture.admission().nextPart());
 		assertEquals(SyncAdmission.Phase.AWAITING_MANIFEST, fixture.admission().phase());
+	}
+
+	@Test
+	void anAdmissionNamesItsSessionAndTheManifestItAdmitted() throws Exception {
+		Fixture fixture = fixture();
+		SyncAdmission admission = new SyncAdmission(fixture.manifest().sessionId(), fixture.source());
+		assertEquals(fixture.manifest().sessionId(), admission.sessionId(),
+			"an admission answers with the session it was opened for");
+		admission.begin(fixture.manifest());
+
+		assertSame(fixture.manifest(), admission.manifest(),
+			"an admitted manifest is the one the admission answers with");
 	}
 
 	@Test
