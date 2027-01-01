@@ -769,6 +769,20 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void aChildWithAPersistentTimerCarryingItsStateIsRestoredRatherThanRefused() {
+		// A child whose timer outlives the tick it started in carries that timer in its entry. Restore has to read it
+		// through the persistent-timer path; anything else refuses a child this build wrote itself.
+		var source = new net.minecraft.world.entity.ai.behavior.SleepInBed();
+		var restored = new net.minecraft.world.entity.ai.behavior.SleepInBed();
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(source, 1)));
+		var destination = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(restored, 1)));
+		CompoundTag snapshot = CompositeBehaviorCapture.capture(gate, List.of(source));
+
+		CompositeBehaviorCapture.prepare(destination, List.of(restored), snapshot).run();
+	}
+
+	@Test
 	void aMappedChildCarryingItsStateIsRestoredRatherThanRefused() {
 		// A child this build maps, captured with its state, is restored. Refusing it is the failure the state
 		// branches exist to prevent.
