@@ -104,4 +104,31 @@ class GroupedBoundaryTest {
 			assertTrue(capture.lines().getFirst().message().contains("entities=1"), capture.lines().toString());
 		}
 	}
+
+	@Test
+	void theBoundaryCapDropsEverythingOnceItIsReachedAndTheNextOneIsRecorded() {
+		GroupedBoundary.clear();
+		var first = UUID.randomUUID();
+		GroupedBoundary.record(OVERWORLD, 8_000, List.of(first));
+		for (int index = 1; index < GroupedBoundary.MAX_BOUNDARIES; index++) {
+			GroupedBoundary.record(OVERWORLD, 8_000 + index, List.of(UUID.randomUUID()));
+		}
+		assertEquals(Set.of(first), GroupedBoundary.at(OVERWORLD, 8_000),
+			"the boundary at the cap was forgotten before the cap was reached");
+
+		GroupedBoundary.record(OVERWORLD, 9_000, List.of(UUID.randomUUID()));
+
+		assertTrue(GroupedBoundary.at(OVERWORLD, 8_000).isEmpty(),
+			"the boundary set was not dropped when it reached its cap");
+		assertEquals(1, GroupedBoundary.at(OVERWORLD, 9_000).size(), "the boundary past the cap was not recorded");
+	}
+
+	@Test
+	void clearingForgetsEveryRecordedBoundary() {
+		GroupedBoundary.record(OVERWORLD, 10_000, List.of(UUID.randomUUID()));
+
+		GroupedBoundary.clear();
+
+		assertTrue(GroupedBoundary.at(OVERWORLD, 10_000).isEmpty(), "a cleared boundary was still remembered");
+	}
 }
