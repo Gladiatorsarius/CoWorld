@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import gladiatorsarius.coworld.common.sync.WorldManifest;
 import gladiatorsarius.coworld.common.sync.WorldManifestEntry;
 import gladiatorsarius.coworld.common.sync.WorldManifestWire;
@@ -153,6 +155,77 @@ final class WorldPartWriterTest {
 
 		assertEquals(ClientWorldTransfer.Status.REFUSED, transfer.status());
 		assertEquals(0, progress.get());
+	}
+
+	@Test
+	void aWriterHoldingExactlyTheBoundStopsTheTransferAsking() throws Exception {
+		var transfer = transfer();
+		transfer.onManifest(manifest(1L, "level.dat", "level"));
+		byte[] revision = transfer.manifest().revisionId();
+		byte[] full = new byte[SyncPackets.MAX_PART_BYTES];
+		int parts = (int) (WorldPartWriter.MAX_PENDING_BYTES / SyncPackets.MAX_PART_BYTES);
+
+		for (int queued = 0; queued < parts; queued++) {
+			writer.submit(transfer, new SyncPackets.SyncWorldPart(SESSION, revision, 0, 0L, full.length, full));
+		}
+
+		assertTrue(writer.saturated(), "data held at exactly the bound already stops the transfer asking");
+	}
+
+	@Test
+	void aPartTheTransferDoesNotTakeSaysWhyItWasIgnored() throws Exception {
+		var transfer = transfer();
+		transfer.onManifest(manifest(1L, "level.dat", "abc"));
+		byte[] other = manifest(2L, "level.dat", "abc").revisionId();
+		var wasDebug = CoWorldLog.isDebugEnabled();
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldClient")) {
+			writer.submit(transfer, part(other, 0, 0L, 3L, "abc"));
+			worker.forEach(Runnable::run);
+
+			var lines = capture.lines().stream().map(Object::toString)
+				.filter(line -> line.contains("[sync] world part ignored")).toList();
+			assertEquals(1, lines.size(), "an ignored part is reported once: " + capture.lines());
+			assertTrue(lines.getFirst().contains("entry=0") && lines.getFirst().contains("status=RECEIVING"),
+				"the line does not say which part was ignored and why: " + lines.getFirst());
+		} finally {
+			if (!wasDebug) CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void thePartThatCompletesTheWorldSaysSo() throws Exception {
+		var transfer = transfer();
+		transfer.onManifest(manifest(1L, "level.dat", "abc"));
+		byte[] revision = transfer.manifest().revisionId();
+		var wasDebug = CoWorldLog.isDebugEnabled();
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldClient")) {
+			writer.submit(transfer, part(revision, 0, 0L, 3L, "abc"));
+			worker.forEach(Runnable::run);
+
+			var lines = capture.lines().stream().map(Object::toString)
+				.filter(line -> line.contains("[sync] world transfer complete")).toList();
+			assertEquals(1, lines.size(), "the completing part is reported once: " + capture.lines());
+			assertTrue(transfer.complete(), "the fixture did not complete the transfer");
+		} finally {
+			if (!wasDebug) CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aPartThatCannotBeWrittenSaysWhyTheTransferWasRefused() throws Exception {
+		var transfer = transfer();
+		transfer.onManifest(manifest(1L, "level.dat", "abcdef"));
+		byte[] revision = transfer.manifest().revisionId();
+		try (var capture = CapturedLog.attach("CoWorldClient")) {
+			writer.submit(transfer, part(revision, 0, 2L, 6L, "cde"));
+			worker.forEach(Runnable::run);
+
+			var lines = capture.lines().stream().map(Object::toString)
+				.filter(line -> line.contains("[sync] world transfer refused")).toList();
+			assertEquals(1, lines.size(), "a refused transfer is reported once: " + capture.lines());
+		}
 	}
 
 	@Test
