@@ -39,6 +39,16 @@ class ResidentChunkGeneralInstallDifferingEntityTest {
 	}
 
 	@Test
+	void matchingRowsAreNotReportedAsADifferingRow() {
+		// Every row is compared and the walk stops at the last one. One step past it would read a row that is not
+		// there and report that instead of saying the two sides agree.
+		String detail = ResidentChunkGeneralInstall.differingEntity(rows(entity("a", attributes(35.0d, 20.0d))),
+			rows(entity("a", attributes(35.0d, 20.0d))));
+
+		assertEquals("no differing row", detail, "a matching capture was reported as a differing row: " + detail);
+	}
+
+	@Test
 	void theRefusalNamesNoMorePathsThanTheBudgetAllows() {
 		// One refusal names at most DIFFERING_PATHS paths, and what the first key spends is what the next key no
 		// longer has. Here the first key names four, so the second may name two.
