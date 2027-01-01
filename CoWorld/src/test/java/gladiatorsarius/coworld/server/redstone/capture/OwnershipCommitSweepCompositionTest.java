@@ -132,23 +132,21 @@ class OwnershipCommitSweepCompositionTest {
         return chunks.stream().filter(chunk -> topology.revision(DIMENSION, chunk).generation() == 1L).count();
     }
     @Test
-    void aCommitThatLandsDuringAPassIsSweptByTheNextPass() {
+    void aChunkTrackedDuringAPassIsSweptByTheNextPass() {
         wire();
         var chunks = spaced(20, DIMENSION);
-        var late = new Chunk(400, 0);
-        driver.observe(DIMENSION, MIN_Y, HEIGHT, late);
-        var all = new java.util.ArrayList<Chunk>(chunks);
-        all.add(late);
         offloadIn(WORLD, chunks, TICK);
+        var late = new Chunk(400, 0);
 
-        // The second commit lands while the pass is walking: it is taken from the generation answer the pass itself
-        // asks for, so it is inside the pass and after the count that pass read. Which chunk the pass has reached by
-        // then does not matter, because the slice is spent either way - this does not depend on the order a map hands
+        // A chunk tracked after the pass took its listing, and handed away in the same breath: the pass walking cannot
+        // see it, so it sweeps the set it listed, and the commit that moved the new chunk is one that pass did not
+        // read. The pass's listing is a copy, which is what makes this the same answer whatever order a map hands
         // chunks back in.
         var armed = new boolean[]{true};
         topology.generation((dimension, chunk) -> {
             if (armed[0]) {
                 armed[0] = false;
+                driver.observe(DIMENSION, MIN_Y, HEIGHT, late);
                 offloadIn(WORLD, java.util.List.of(late), TICK + 10);
             }
             return ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).generation();
@@ -156,12 +154,19 @@ class OwnershipCommitSweepCompositionTest {
 
         driver.tick(null);
         assertEquals(2L, ledger.commits(), "the second commit landed while the pass was walking");
-        assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, restamped(all),
-            "the pass already walking spends its slice and no more");
+        assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, restamped(chunks),
+            "the pass already walking spends its slice on the set it listed");
+        assertEquals(0L, topology.revision(DIMENSION, late).generation(),
+            "the chunk tracked after that listing is not swept by the pass already walking");
 
         driver.tick(null);
-        driver.tick(null);
-        assertEquals(all.size(), restamped(all),
+        assertEquals(chunks.size(), restamped(chunks), "the pass finishes the set it listed");
+        assertEquals(0L, topology.revision(DIMENSION, late).generation(), "and still does not reach the new chunk");
+
+        for (int tick = 0; tick < 4 && topology.revision(DIMENSION, late).generation() == 0L; tick++) {
+            driver.tick(null);
+        }
+        assertEquals(1L, topology.revision(DIMENSION, late).generation(),
             "the commit that landed during the pass starts the next pass, so nothing it moved is left stale");
     }
 

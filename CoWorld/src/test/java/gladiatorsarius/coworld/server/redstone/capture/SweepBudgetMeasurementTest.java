@@ -28,15 +28,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * What the ownership sweep costs the tick that pays for it, measured on the pass that pays it.
  *
- * <p>Two numbers, both of them work this change touched. The listing is what a pass pays to walk a dimension: it used
- * to take the topology's copy of the tracked set and then copy it again, and it now keeps the one list it is handed, so
- * the numbers are that second copy against no second copy. The tick is what the pass spends of a tick, which is the
- * bound this change is about.
+ * <p>Neither number is about the copy of the tracked set: the base copied that set into a {@code Set} and the pass
+ * copies it into a {@code List}, one copy either way, which measures as noise. The number this change is about is the
+ * slice. The tick that noticed a commit used to re-stamp every tracked chunk of every dimension; it now re-stamps
+ * {@link BorderBandCaptureDriver#SWEEP_CHUNKS_PER_TICK} of them and resumes on the next tick.
  *
  * <p>Timings are printed, not asserted, like {@code BandChangeTriggerMeasurementTest}: the assertions are the answers
- * the pass has to give - one tick re-stamps {@link BorderBandCaptureDriver#SWEEP_CHUNKS_PER_TICK} chunks and no more,
- * and the pass finishes the set it started - so a slow machine cannot fail the test. The numbers reach the run log
- * because the {@code test} task shows what a test writes.
+ * the pass has to give, so a slow machine cannot fail the test. The numbers reach the run log because the {@code test}
+ * task shows what a test writes.
  */
 class SweepBudgetMeasurementTest {
     private static final String DIMENSION = "test:world";
@@ -45,12 +44,8 @@ class SweepBudgetMeasurementTest {
     private static final int HEIGHT = 384;
     private static final Identity ID = new Identity("test-game", "test-mods", 1);
     private static final int TRACKED = 2000;
-    private static final int ROUNDS = 200;
     private static final long TICK = 100;
     private static final SubServer ALICE = new SubServer(new UUID(0, 1));
-
-    /** Keeps a measurement's result used, so the compiler cannot drop the work it timed. */
-    private static long measured;
 
     private final OwnershipLedger ledger = new OwnershipLedger(10);
     private final BorderTopology topology = new BorderTopology(TestRuleSets.complete(ID, bands -> List.of()));
@@ -58,39 +53,8 @@ class SweepBudgetMeasurementTest {
             (server, request, tokens) -> Optional.<Summary>empty());
 
     @Test
-    void measuresTheListingAPassPaysForAndTheTickThatPaysIt() {
-        topology.ownedElsewhere((dimension, chunk) ->
-                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).owner()
-                        instanceof SubServer);
-        topology.generation((dimension, chunk) ->
-                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).generation());
-        driver.commits(ledger::commits);
-        // Spaced so no two chunks share a boundary: the pass's own re-stamp then marks nothing, and what is timed is
-        // the sweep and not the capture pass it feeds.
-        var chunks = new ArrayList<Chunk>(TRACKED);
-        for (int index = 0; index < TRACKED; index++) {
-            var chunk = new Chunk(index * 4, 0);
-            chunks.add(chunk);
-            driver.observe(DIMENSION, MIN_Y, HEIGHT, chunk);
-        }
-        offload(chunks);
-
-        // The copy this change deletes, against the listing that replaces it: the same dimension, the same chunks, one
-        // copy of the tracked set either way.
-        long listedTwice = 0;
-        long listedOnce = 0;
-        for (int round = 0; round < ROUNDS; round++) {
-            long started = System.nanoTime();
-            var first = topology.trackedChunks(DIMENSION);
-            var second = List.copyOf(first);
-            listedTwice += System.nanoTime() - started;
-            started = System.nanoTime();
-            var single = topology.trackedChunks(DIMENSION);
-            listedOnce += System.nanoTime() - started;
-            measured += second.size() + single.size();
-        }
-
-        assertTrue(measured > 0, "the listing answered every chunk both times");
+    void measuresOneTickOfTheSliceAndTheRestOfThePass() {
+        var chunks = trackedAndOffloaded();
 
         long started = System.nanoTime();
         driver.tick(null);
@@ -107,11 +71,45 @@ class SweepBudgetMeasurementTest {
         long rest = System.nanoTime() - started;
         assertEquals(TRACKED, restamped(chunks), "the pass finishes the set it started, a slice a tick");
 
-        System.out.printf(
-            "ownership sweep over %d tracked chunks: listing them twice %d ns, once %d ns (the copy this change "
-                + "deletes %d ns), one tick of the slice (%d chunks) %d ns, the rest of the pass over %d ticks %d ns%n",
-            TRACKED, listedTwice / ROUNDS, listedOnce / ROUNDS, (listedTwice - listedOnce) / ROUNDS,
-            BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, slice, ticks - 1, rest);
+        System.out.printf("ownership sweep over %d tracked chunks: one tick of the slice (%d chunks) %d ns, "
+                + "the rest of the pass over %d ticks %d ns (%d ns a tick)%n", TRACKED,
+            BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, slice, ticks - 1, rest, rest / Math.max(1, ticks - 1));
+    }
+
+    @Test
+    void measuresTheWholeTrackedSetInOneTick() {
+        var chunks = trackedAndOffloaded();
+
+        // What the tick that noticed the commit cost before this change: the same re-stamp, over the whole tracked set,
+        // in that one tick. The capture work that tick also does is unchanged by this change, so it appears on both
+        // sides of the comparison and is not measured here.
+        long started = System.nanoTime();
+        for (var chunk : chunks) {
+            topology.ownershipMoved(DIMENSION, chunk);
+        }
+        long wholeSet = System.nanoTime() - started;
+
+        assertEquals(TRACKED, restamped(chunks), "the whole tracked set re-stamped in one tick");
+        System.out.printf("ownership sweep over %d tracked chunks: the whole set in one tick %d ns%n", TRACKED,
+            wholeSet);
+    }
+
+    /** Two thousand tracked chunks, spaced so no two share a boundary, handed to a source session in one commit. */
+    private List<Chunk> trackedAndOffloaded() {
+        topology.ownedElsewhere((dimension, chunk) ->
+                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).owner()
+                        instanceof SubServer);
+        topology.generation((dimension, chunk) ->
+                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).generation());
+        driver.commits(ledger::commits);
+        var chunks = new ArrayList<Chunk>(TRACKED);
+        for (int index = 0; index < TRACKED; index++) {
+            var chunk = new Chunk(index * 4, 0);
+            chunks.add(chunk);
+            driver.observe(DIMENSION, MIN_Y, HEIGHT, chunk);
+        }
+        offload(chunks);
+        return chunks;
     }
 
     private long restamped(List<Chunk> chunks) {
