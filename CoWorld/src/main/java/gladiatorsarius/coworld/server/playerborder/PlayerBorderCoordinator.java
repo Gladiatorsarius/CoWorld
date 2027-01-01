@@ -186,10 +186,10 @@ public final class PlayerBorderCoordinator {
 
 		TickStart<OwnershipLedger.Owner> start = tracked.tracker.tryBeginTick(tick);
 		if (start.simulator() == null) {
-			// Nothing to do and nothing to replace. A blocked start cannot carry a transfer - a transfer comes from a
-			// crossing, and every crossing replaces the tracker at the next tick - and it cannot leave a tick open
-			// either: the only way to be blocked here is a tick this player has already completed, because completeTick
-			// is called below with the owner the tracker just granted.
+			// A ticket from an earlier crossing is still owed: the destination owns the chunk, and the state transfer
+			// that would make it authoritative is not built. Keep the ledger's answer instead of stalling the view.
+			if (start.transfer() != null) tracked.owed = start.transfer();
+			resync(tick, sample, position, tracked, "uninstalled-transfer");
 			return;
 		}
 		// A completion cannot cancel a standby here: a standby is cancelled by the standby update above, which runs

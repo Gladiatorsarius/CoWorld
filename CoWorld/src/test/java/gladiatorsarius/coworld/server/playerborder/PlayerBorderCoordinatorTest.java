@@ -86,6 +86,29 @@ class PlayerBorderCoordinatorTest {
 	}
 
 	@Test
+	void aCommitUnderAPlayerWhoNeverLeavesIsReadAgainInsteadOfFreezingTheView() {
+		// The tracker reads the ledger when it opens and keeps that assignment while the ledger says nothing moved, so a
+		// commit under a player who stands still reaches the next tick as a blocked start that carries the transfer.
+		// The view has to keep that ticket and follow the ledger, or every later tick is blocked at the same guard.
+		coordinator.tick(20, List.of(sample(8.0, 8)));
+		assertEquals(SERVER, coordinator.view(PLAYER).authority());
+
+		commit(new ChunkPos(0, 0), 21);
+
+		coordinator.tick(21, List.of(sample(8.0, 8)));
+
+		var transfer = coordinator.owedTransfer(PLAYER);
+		assertNotNull(transfer, "the transfer the blocked tick carried was dropped");
+		assertEquals(DESTINATION, transfer.destination());
+		assertEquals(DESTINATION, coordinator.view(PLAYER).authority());
+
+		// The replacement starts at the next tick, so the tick after the resync is not blocked again.
+		coordinator.tick(22, List.of(sample(8.0, 8)));
+		assertEquals(DESTINATION, coordinator.view(PLAYER).authority());
+		assertNotNull(coordinator.owedTransfer(PLAYER));
+	}
+
+	@Test
 	void teleportCompletesAsATeleportAndCancelsTheStandby() {
 		commit(new ChunkPos(2, 0), 10);
 		coordinator.tick(20, List.of(sample(8.0, 8)));
