@@ -170,7 +170,7 @@ public final class BorderBandCaptureDriver {
      * read is not what is being timed, so it is replaced. Public because the measurement lives beside the ownership
      * oracle it measures rather than in this package.
      */
-    public BorderBandCaptureDriver(BorderTopology topology, VanillaRuleRegistry rules, BandCapture capture) {
+    BorderBandCaptureDriver(BorderTopology topology, VanillaRuleRegistry rules, BandCapture capture) {
         this(topology, rules, capture, BorderBandCaptureDriver::resident);
     }
 

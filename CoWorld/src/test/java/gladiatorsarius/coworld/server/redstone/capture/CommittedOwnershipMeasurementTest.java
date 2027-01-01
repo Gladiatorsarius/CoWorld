@@ -1,18 +1,20 @@
-package gladiatorsarius.coworld.server.ownership;
+package gladiatorsarius.coworld.server.redstone.capture;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter;
 import gladiatorsarius.coworld.server.arbitration.TpsGuard;
+import gladiatorsarius.coworld.server.ownership.CommittedOwnership;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.FinalState;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Frontier;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
+import gladiatorsarius.coworld.server.ownership.OwnershipSpine;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
 import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import gladiatorsarius.coworld.server.redstone.VanillaRuleRegistry;
-import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
