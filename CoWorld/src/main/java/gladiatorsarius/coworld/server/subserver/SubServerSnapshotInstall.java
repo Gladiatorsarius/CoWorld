@@ -726,8 +726,14 @@ public final class SubServerSnapshotInstall {
 					// the place of the oldest queued snapshot no offer covers; an intake full of offered chunks still
 					// refuses, because the unit's own snapshots are what the room is for.
 					if (!offered(session.get(), snapshot) || !makeRoomFor(session.get())) {
-						CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-							snapshot.x() + "," + snapshot.z(), "the intake is full");
+						// What the queue is full of is the whole of what this refusal can say, and it decides what the
+						// refusal means: a queue of offered chunks is a unit waiting for room behind other units, a queue
+						// of view chunks with none offered is a unit that lost the race to them, and a large pending count
+						// is installs waiting on light that has not published. Counts only, because the cause is per entry
+						// and this line has to stay one line.
+						CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} waiting={} pending={} queue={}",
+							snapshot.x() + "," + snapshot.z(), "the intake is full", waiting.size(), pending.size(),
+							queueShape(session.get()));
 						var room = roomSink;
 						if (room != null) room.accept(waiting.size());
 						return false;
@@ -748,6 +754,21 @@ public final class SubServerSnapshotInstall {
 		/** How many snapshots are waiting for the next tail. */
 		public synchronized int waiting() {
 			return waiting.size();
+		}
+
+		/**
+		 * What the queue is made of, as counts per chunk: how many entries are a unit's own snapshot, how many are view
+		 * snapshots, and how many distinct chunks they cover. A refusal that says "full" is only actionable with the
+		 * shape of what filled it.
+		 */
+		private synchronized String queueShape(UUID session) {
+			int offered = 0;
+			var chunks = new java.util.HashSet<ChunkPos>();
+			for (var queued : waiting) {
+				chunks.add(new ChunkPos(queued.x(), queued.z()));
+				if (session != null && offered(session, queued)) offered++;
+			}
+			return "offered=" + offered + ",view=" + (waiting.size() - offered) + ",chunks=" + chunks.size();
 		}
 
 		/**
