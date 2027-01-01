@@ -101,6 +101,17 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void aSubTickCountThatDiffersFromTheSnapshotIsReadFromTheLevelsOwn() {
+		// The sub-tick counter is not compared with the snapshot's in the loop: the level's own count is what the
+		// install has to leave behind, so it is read separately at the end of the comparison.
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertTrue(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot,
+			installRoot(5L, "minecraft:stone", "layer-0", "minecraft:pig"), 5L, LIMITS),
+			"the sub-tick counter the level holds is compared on its own, not against the snapshot's");
+	}
+
+	@Test
 	void aLightSectionThatDiffersIsLeftToTheDeferredVerification() {
 		// The install tail's capture carries light the engine has not published yet, so the light is not part of this
 		// comparison. A capture whose light differs from the snapshot's must still be accepted here.
