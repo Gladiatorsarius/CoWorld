@@ -171,4 +171,24 @@ class SubServerStopReplyTest {
 			state.stateId()), 2),
 			"while a frontier level with the stop tick is refused, which is the failure this test exists for");
 	}
+
+	@Test
+	void aUnitWhoseMembersLeaveNoRoomForBookkeepingIsRefusedBeforeItStarts() {
+		// room(n) = MAX_ENCODED_BYTES - (PER_MEMBER_BYTES * n + STATE_OVERHEAD_BYTES) steps by 35, so this is the first
+		// member count that leaves a negative room: 29,958 leaves 14 bytes and 29,959 leaves -21.
+		int members = (SubServerStopReply.MAX_ENCODED_BYTES - SubServerStopReply.STATE_OVERHEAD_BYTES)
+			/ SubServerStopReply.PER_MEMBER_BYTES + 1;
+		var chunks = IntStream.range(0, members).mapToObj(x -> new ChunkPos(x, 0)).collect(Collectors.toSet());
+		var unit = new TransferUnit(WORLD, chunks);
+		var stopped = chunks.stream().collect(Collectors.toMap(chunk -> chunk, chunk -> 1L));
+		var frontiers = chunks.stream().collect(Collectors.toMap(chunk -> chunk,
+			chunk -> new SubServerChunkVersions.Boundary(2L, 5L)));
+
+		var reply = SubServerStopReply.stateFor(unit, stopped, frontiers, noWindows(), STATE_ID);
+
+		assertTrue(reply instanceof SubServerStopReply.Reply.Refused, "a unit that leaves no room is refused");
+		assertTrue(((SubServerStopReply.Reply.Refused) reply).reason().contains("no room for bookkeeping"),
+			"and the refusal is about the room: " + ((SubServerStopReply.Reply.Refused) reply).reason());
+	}
+
 }
