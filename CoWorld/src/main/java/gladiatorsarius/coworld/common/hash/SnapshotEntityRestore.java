@@ -250,6 +250,18 @@ public final class SnapshotEntityRestore {
 	 */
 	public static Result replaceAtPausedTickTail(ServerLevel level, ChunkPos position, SnapshotEnvelopeBatch batch,
 			List<? extends Entity> current, Anchors anchors) {
+		return replaceAtPausedTickTail(level, position, batch, current, anchors, new java.util.HashSet<>());
+	}
+
+	/**
+	 * Replaces the chunk's entities with the snapshot's, reporting the identities it took out of the level.
+	 *
+	 * @param removed collects every identity the removal step discarded, so a caller that compares the chunk afterwards
+	 *                can say whether an entity it still sees was one this restore removed
+	 */
+	public static Result replaceAtPausedTickTail(ServerLevel level, ChunkPos position, SnapshotEnvelopeBatch batch,
+			List<? extends Entity> current, Anchors anchors, java.util.Set<java.util.UUID> removed) {
+		Objects.requireNonNull(removed, "removed");
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(position, "position");
 		Objects.requireNonNull(batch, "batch");
@@ -388,6 +400,7 @@ public final class SnapshotEntityRestore {
 				member.passengers()));
 		}
 		try {
+			for (Entity leaving_entity : leaving) removed.add(leaving_entity.getUUID());
 			EntityRestoreCore.removeDeepestFirst(leaving);
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
 			var created = new ArrayList<Entity>();
