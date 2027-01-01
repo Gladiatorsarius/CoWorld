@@ -117,11 +117,12 @@ public final class ConsolidationDriver {
         var plan = ConsolidationSourcePlanner.plan(decision, boundary, first, second, completedRevisions, serverTick);
         if (plan.outcome() == Outcome.CLASSIFIED) {
             refusals.remove(new RefusalKey(dimensionKey, boundary));
-        } else if (plan.outcome() != Outcome.RESERVED) {
-            // A refusal is not a verdict that the set is safe: the change was reported once, and the evidence it was
-            // refused on can be read again. The boundary is asked for that read and classified again on a bounded
-            // retry, so a sample refused for a band that has since moved does not leave the set across owners for good.
-            refused(dimensionKey, boundary, serverTick);
+        } else {
+            // A refusal is not a verdict that the set is safe: the change was reported once, and whatever refused it
+            // can end. A sample refused for evidence that has since moved asks for its bands again; a sample refused
+            // because a member is reserved needs no re-read, because the reservation is what refused it and the
+            // classification that follows the reservation's end is where the set it hid is named.
+            refused(dimensionKey, boundary, serverTick, plan.outcome());
         }
         if (plan.consolidations().isEmpty()) {
             return;
@@ -136,19 +137,34 @@ public final class ConsolidationDriver {
      * later one for the same boundary keeps the schedule it already has, so a boundary that keeps changing cannot push
      * its own retry out for ever.
      */
-    private void refused(String dimensionKey, Boundary boundary, long serverTick) {
+    private void refused(String dimensionKey, Boundary boundary, long serverTick, Outcome outcome) {
+        // Only a refusal about the evidence needs the evidence read again. A reservation is not evidence: the bands
+        // the sample was built from are current, and what has to change is the reservation.
+        boolean reread = outcome != Outcome.RESERVED;
         var key = new RefusalKey(dimensionKey, boundary);
-        if (!refusals.containsKey(key)) {
+        var existing = refusals.get(key);
+        if (existing == null) {
             if (refusals.size() >= RETRY_CAPACITY) {
+                // Nothing will classify this change again, so the re-read is the only thing left that can decide it:
+                // a refusal that cannot be retried must not also lose the evidence that would have settled it.
+                CoWorldLog.debug("[redstone] consolidation refusal not remembered boundary={} dimension={}"
+                    + " capacity={}", boundary, dimensionKey, RETRY_CAPACITY);
+                if (reread) {
+                    recapture.boundary(dimensionKey, boundary);
+                }
                 return;
             }
-            refusals.put(key, new Refusal(serverTick + RETRY_TICKS));
+            refusals.put(key, new Refusal(serverTick + RETRY_TICKS, outcome));
             // A refused classification is a set that is not held, which is the thing this driver exists to prevent, so
             // it is said once when it happens rather than only when the retries run out.
-            CoWorldLog.debug("[redstone] consolidation refused boundary={} dimension={} retry_at={}",
-                boundary, dimensionKey, serverTick + RETRY_TICKS);
+            CoWorldLog.debug("[redstone] consolidation refused boundary={} dimension={} outcome={} retry_at={}",
+                boundary, dimensionKey, outcome, serverTick + RETRY_TICKS);
+        } else {
+            existing.last = outcome;
         }
-        recapture.boundary(dimensionKey, boundary);
+        if (reread) {
+            recapture.boundary(dimensionKey, boundary);
+        }
     }
 
     /**
@@ -244,8 +260,10 @@ public final class ConsolidationDriver {
             }
             if (refusal.attempts >= RETRY_ATTEMPTS) {
                 refusals.remove(key);
-                CoWorldLog.debug("[redstone] consolidation given up boundary={} dimension={} attempts={}",
-                    key.boundary(), key.dimensionKey(), refusal.attempts);
+                // What ended it, not only how often it was tried: a reservation that outlived the retry is not a
+                // classification that failed.
+                CoWorldLog.debug("[redstone] consolidation retry ended boundary={} dimension={} attempts={} last={}",
+                    key.boundary(), key.dimensionKey(), refusal.attempts, refusal.last);
                 continue;
             }
             refusal.attempts++;
@@ -257,7 +275,14 @@ public final class ConsolidationDriver {
                 recapture.boundary(key.dimensionKey(), key.boundary());
                 continue;
             }
-            boundaryChanged(topology, key.dimensionKey(), key.boundary(), first, second, now);
+            try {
+                boundaryChanged(topology, key.dimensionKey(), key.boundary(), first, second, now);
+            } catch (RuntimeException failure) {
+                // The listener path reports a throw instead of taking the tick down, and a retry is the same call from
+                // the same tick: one that throws is reported the same way, and the entry keeps the place it has.
+                CoWorldLog.warn("[redstone] consolidation retry failed boundary={} error={}", key.boundary(),
+                    failure.toString(), failure);
+            }
         }
     }
 
@@ -273,9 +298,12 @@ public final class ConsolidationDriver {
     private static final class Refusal {
         private long retryAt;
         private int attempts;
+        /** What refused it last, so a retry that ends says what ended it rather than only how often it was tried. */
+        private Outcome last;
 
-        private Refusal(long retryAt) {
+        private Refusal(long retryAt, Outcome last) {
             this.retryAt = retryAt;
+            this.last = last;
         }
     }
 

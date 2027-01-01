@@ -102,6 +102,33 @@ class ConsolidationRetryCompositionTest {
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
     }
 
+    @Test
+    void aReservedChangeIsClassifiedAgainOnceTheReservationClears() {
+        wire();
+        track();
+        driver.tick(null);
+        offloadEastToAlice();
+        driver.tick(null);
+
+        // The first change holds the set the border joins, so a second change touching those members is refused with
+        // RESERVED and names nothing: the reservation is what refused it, and nothing about the evidence is stale.
+        consolidation.boundaryChanged(topology, DIMENSION, BORDER, band(BORDER, WEST), band(BORDER, EAST), TICK);
+        assertEquals(1, consolidation.holds().size(), "the first change holds the set it named");
+        consolidation.boundaryChanged(topology, DIMENSION, BORDER, band(BORDER, WEST), band(BORDER, EAST), TICK);
+        assertEquals(0, recaptures.get(), "a reserved sample asks for no re-read: its evidence is current");
+
+        // The retry runs while the reservation is still live and is refused again, without reading a band.
+        consolidation.tick(TICK + ConsolidationDriver.RETRY_TICKS);
+        assertEquals(0, recaptures.get(), "a retry that finds the same reservation reads nothing");
+        assertEquals(1, consolidation.holds().size());
+
+        // The reservation ends at the ledger's own deadline, and the retry that follows classifies the change.
+        consolidation.tick(TICK + 10_000);
+        assertEquals(1, consolidation.holds().size(), "the set the change named is held again");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
+        assertEquals(0, recaptures.get(), "no band was read to get there");
+    }
+
     private void wire() {
         topology.ownedElsewhere((dimension, chunk) ->
                 ledger.ownership(WORLD, new ChunkPos(chunk.x(), chunk.z())).owner() instanceof SubServer);
