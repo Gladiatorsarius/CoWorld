@@ -40,6 +40,29 @@ class ResidentChunkGeneralInstallDifferingFieldsTest {
 	}
 
 	@Test
+	void rowsThatNameThemselvesAreMatchedByIdRatherThanByPosition() {
+		// An entity's attributes are a set: the rows carry their own id, so a reordered list is the same list. Only
+		// a list whose rows do not name themselves falls back to comparing position by position.
+		var wanted = new net.minecraft.nbt.ListTag();
+		var after = new net.minecraft.nbt.ListTag();
+		wanted.add(namedRow("minecraft:generic.max_health", 20));
+		wanted.add(namedRow("minecraft:generic.movement_speed", 5));
+		after.add(namedRow("minecraft:generic.movement_speed", 5));
+		after.add(namedRow("minecraft:generic.max_health", 20));
+
+		var named = ResidentChunkGeneralInstall.differingPaths("attributes", wanted, after, 8);
+
+		assertEquals(List.of(), named, "a reordered set of self-naming rows was named as a difference: " + named);
+	}
+
+	private static net.minecraft.nbt.CompoundTag namedRow(String id, int value) {
+		var row = new net.minecraft.nbt.CompoundTag();
+		row.putString("id", id);
+		row.putInt("value", value);
+		return row;
+	}
+
+	@Test
 	void theDifferingPathsStopAtTheLimit() {
 		// The line that names a difference has room for a fixed number of them, and the walk stops as soon as it
 		// has that many rather than one past it.
