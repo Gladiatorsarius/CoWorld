@@ -103,15 +103,18 @@ class OwnershipCommitSweepCompositionTest {
     @Test
     void oneTickReStampsAtMostTheSweepBudget() {
         wire();
+        // The chunks are spaced so that no two share a boundary: a boundary with both sides tracked would be marked by
+        // the sweep's own re-stamp and read again in the same tick, and a visit re-stamps both of its sides without
+        // asking the sweep's budget, because a boundary being read must not wait for the next pass. Spaced this way the
+        // sweep is the only thing that re-stamps, so the budget is what this measures.
         var chunks = new java.util.ArrayList<Chunk>();
-        for (int x = 0; x < 5; x++) {
-            for (int z = 0; z < 4; z++) {
-                var chunk = new Chunk(x, z);
-                chunks.add(chunk);
-                driver.observe(DIMENSION, MIN_Y, HEIGHT, chunk);
-            }
+        for (int x = 0; x < 20; x++) {
+            var chunk = new Chunk(x * 4, 0);
+            chunks.add(chunk);
+            driver.observe(DIMENSION, MIN_Y, HEIGHT, chunk);
         }
         driver.tick(null);
+        assertTrue(topology.tracked(DIMENSION).isEmpty(), "no two tracked chunks share a boundary");
         offload(chunks);
 
         driver.tick(null);
