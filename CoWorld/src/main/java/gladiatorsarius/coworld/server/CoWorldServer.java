@@ -37,6 +37,7 @@ import gladiatorsarius.coworld.server.subserver.SubServerFailureCooldown;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.config.ModStateDomains;
 import gladiatorsarius.coworld.server.ownership.ChunkStateMods;
+import gladiatorsarius.coworld.server.ownership.CommittedOwnership;
 import gladiatorsarius.coworld.server.handshake.HandshakeHandler;
 import gladiatorsarius.coworld.server.handshake.HandshakeTick;
 import gladiatorsarius.coworld.server.handshake.ServerSettings;
@@ -1447,32 +1448,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			"[ownership] claim declined offer={} unit={} tick={}", offer.id(), offer.unit(), tick));
 	}
 
-	/** Whether a unit of this server simulates this chunk, which makes its seams unreadable on the real server. */
-	private static boolean ownedByAUnit(String dimension,
-			gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk chunk) {
-		var spine = ownership;
-		if (spine == null) return false;
-		var key = Identifier.tryParse(dimension);
-		if (key == null) return false;
-		return spine.ledger().ownership(key, new ChunkPos(chunk.x(), chunk.z())).owner()
-			instanceof OwnershipLedger.SubServer;
-	}
-
-	/**
-	 * The generation the ledger holds one chunk at, which every topology revision of it is stamped with: a band read
-	 * under the previous owner is not evidence about the state this server would read now, so the revision a capture
-	 * is taken at has to name the generation the ledger granted. Without a ledger - offloading disabled, or a
-	 * sub-server process - no chunk has ever moved, so every chunk is at generation zero.
-	 */
-	private static long ownershipGeneration(String dimension,
-			gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk chunk) {
-		var spine = ownership;
-		if (spine == null) return 0L;
-		var key = Identifier.tryParse(dimension);
-		if (key == null) return 0L;
-		return spine.ledger().ownership(key, new ChunkPos(chunk.x(), chunk.z())).generation();
-	}
-
 	/**
 	 * The live facts a hand-back's stop-time rule reads: the old owner's player chunk, and whether an unmodded player
 	 * stands in a member. Both are sampled when the stop is decided, never cached across ticks.
@@ -2411,11 +2386,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		if (registry == null || rules == null) return null;
 		var topology = new BorderTopology(registry);
 		// A chunk a unit of this server simulates is a seam this server cannot read: its band is not captured
-		// here, so the graph must not read an untracked neighbour it owns as the edge of the tracked region.
-		topology.ownedElsewhere(CoWorldServer::ownedByAUnit);
-		// A band read while another owner simulated the chunk is not evidence about the state this server would read
-		// now, so every revision carries the generation the ledger holds the chunk at.
-		topology.generation(CoWorldServer::ownershipGeneration);
+		// here, so the graph must not read an untracked neighbour it owns as the edge of the tracked region. Every
+		// revision also carries the generation the ledger holds the chunk at, because a band read while another owner
+		// simulated it is not evidence about the state this server would read now. Both answers are one committed
+		// ownership of one chunk, so they come from one place that also keeps the parsed dimension key.
+		var committed = new CommittedOwnership(() -> ownership);
+		topology.ownedElsewhere(committed::ownedElsewhere);
+		topology.generation(committed::generation);
 		var driver = new BorderBandCaptureDriver(topology, rules);
 		// Ownership moves without a block changing, so the pass watches the ledger's own commit count and re-stamps the
 		// chunks whose generation it moved, instead of waiting for something in the level to mark their boundaries.
