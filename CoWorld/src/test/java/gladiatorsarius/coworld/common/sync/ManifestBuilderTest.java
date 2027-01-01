@@ -77,6 +77,18 @@ class ManifestBuilderTest {
 	}
 
 	@Test
+	void rejectsAWindowsReservedNameAsAnUnsupportedEntry() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp);
+		Fixtures.write(roots.root(1).base(), "CON.jar", "device name");
+		Fixtures.write(roots.root(1).base(), "fine.jar", "ok");
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> new ManifestBuilder().build(roots));
+
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+		assertTrue(failure.getMessage().contains("CON.jar"), failure.getMessage());
+	}
+
+	@Test
 	void rejectsRootThatIsNotADirectory() throws Exception {
 		SelectedRoots roots = Fixtures.roots(temp);
 		Files.delete(roots.root(3).base());
