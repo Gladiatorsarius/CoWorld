@@ -25,6 +25,14 @@ public final class ProtocolVersion {
 	 * and the blocks root now carries one palette-encoded row per non-air section instead of one row per block.
 	 */
 	public static final int V1_SCHEMA_VERSION = 3;
+	/**
+	 * The cache-directory format this build writes, which a rejoin compares before it reuses a byte. It moves with the
+	 * canonical bytes, exactly as {@code hash_format} does, and it is its own number rather than the schema version:
+	 * the schema version names a mapping, and a change to what the capture writes into a mapped field moves this and
+	 * the hash format without moving the mapping. It is 4 because a living entity's attribute map is now captured as
+	 * its type's full set, which changed every snapshot's canonical bytes.
+	 */
+	public static final int CACHE_FORMAT_VERSION = 4;
 
 	private ProtocolVersion() {
 	}

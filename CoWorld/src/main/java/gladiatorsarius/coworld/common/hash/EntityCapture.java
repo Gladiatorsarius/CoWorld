@@ -9,8 +9,10 @@ import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NumericTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.server.level.ServerLevel;
@@ -19,6 +21,7 @@ import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.raid.Raid;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.AttributeMap;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.piglin.Piglin;
@@ -34,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalInt;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -131,7 +135,16 @@ public final class EntityCapture {
 		}
 		if (!problems.isEmpty()) throw new IllegalStateException("entity save problems");
 		CompoundTag data = output.buildResult();
-		if (entity instanceof LivingEntity) normalizeSavedAttributes(data);
+		if (entity instanceof LivingEntity living) {
+			// The attribute map is written as the entity type's full set, with this entity's own bases. A living entity
+			// materializes an attribute instance when something first reads it, so the map vanilla saves depends on what
+			// the entity has done rather than on its state: two copies of one zombie serialize apart because one of them
+			// has ticked. Writing the type's whole set makes the capture a function of state, which is what every
+			// comparison downstream reads (run 53124710495 refused a chunk for `attributes[minecraft:movement_speed]
+			// expected=absent captured={base:0.23}`, the type's own default on the copy the install had created).
+			materializeAttributes(data, effectiveAttributes(living.getAttributes()));
+			normalizeSavedAttributes(data);
+		}
 		Entity vehicle = entity.getVehicle();
 		writeRelationships(data, entity.getPassengers().stream().map(Entity::getUUID).toList(),
 			vehicle == null ? null : vehicle.getUUID(), entity.position());
@@ -156,6 +169,99 @@ public final class EntityCapture {
 				(int) creeperSwell.get(creeper), creeper.getSwellDir()));
 		}
 		return data;
+	}
+
+	/**
+	 * The type's full attribute set with this entity's effective bases, read without materializing an instance.
+	 *
+	 * <p>{@link AttributeMap#hasAttribute} answers membership from the instances the entity already has and the type's
+	 * own supplier, and {@link AttributeMap#getBaseValue} answers the instance's base or the supplier's default, so
+	 * neither call creates the instance it reports on. A capture must not change the entity it captures.
+	 */
+	static Map<String, Double> effectiveAttributes(AttributeMap attributes) {
+		var effective = new TreeMap<String, Double>();
+		for (var row : attributes()) {
+			if (!attributes.hasAttribute(row.holder())) continue;
+			effective.put(row.id(), attributes.getBaseValue(row.holder()));
+		}
+		return effective;
+	}
+
+	/** One registry attribute, resolved once: the capture runs per entity, and this is the same list every time. */
+	private record RegistryAttribute(net.minecraft.core.Holder<net.minecraft.world.entity.ai.attributes.Attribute>
+		holder, String id) {
+	}
+
+	/**
+	 * Every attribute the registry holds, resolved once on first use rather than per entity per capture.
+	 *
+	 * <p>Not a class-load initializer: this class is loaded by unit tests that never bootstrap the registry, and a
+	 * static initializer that touched it would fail the class itself rather than the capture. The registry is frozen by
+	 * the time anything is captured, so one resolution is the whole run.
+	 */
+	private static volatile List<RegistryAttribute> attributes;
+
+	private static List<RegistryAttribute> attributes() {
+		var known = attributes;
+		if (known == null) {
+			known = BuiltInRegistries.ATTRIBUTE.stream()
+				.map(attribute -> new RegistryAttribute(BuiltInRegistries.ATTRIBUTE.wrapAsHolder(attribute),
+					BuiltInRegistries.ATTRIBUTE.getKey(attribute).toString()))
+				.toList();
+			attributes = known;
+		}
+		return known;
+	}
+
+	/**
+	 * Write the attribute map as the full set, each row with this entity's own base and its own modifiers.
+	 *
+	 * <p>Pure in its two arguments, so the rule is testable without a level: a saved compound and the effective set a
+	 * type gives an entity produce the canonical map. A row the entity states keeps its base; an attribute it never read
+	 * takes the type's default, which is the value it would have had if read. The output is sorted by id and applying
+	 * this twice changes nothing, so two copies of one entity that differ only in which attributes they have read
+	 * canonicalize equal - which is the whole point.
+	 *
+	 * <p>A saved list that names the same attribute twice collapses to the last row before anything is written. A live
+	 * entity cannot produce that: {@code pack} emits one row per instance and the instances are keyed by attribute, so
+	 * the collapse is a convenience rather than a check.
+	 *
+	 * <p>A row the type does not declare is dropped. It cannot round-trip in a single build: the install recreates the
+	 * member from these bytes, the recapture writes only declared rows, and the byte comparison would then refuse the
+	 * chunk for a row the install had dropped silently. Dropping it here makes that a property of the capture instead of
+	 * a refusal later, and the type's own supplier is the only thing that can say an attribute applies to a mob.
+	 *
+	 * <p>What is canonical is the row <em>set</em>, not the order inside a row: vanilla's {@code pack} writes an
+	 * attribute's modifiers in the order the map holds them, and this keeps that order as it stands, which
+	 * {@code docs/adapter.md} requires. Two copies of one entity that added the same modifiers in different orders
+	 * therefore still differ, which is the accepted risk the adapter doc names.
+	 */
+	static void materializeAttributes(CompoundTag data, Map<String, Double> effective) {
+		var saved = new TreeMap<String, CompoundTag>();
+		Tag raw = data.get("attributes");
+		if (raw instanceof ListTag rows) {
+			for (Tag row : rows) {
+				if (!(row instanceof CompoundTag attribute) || !(attribute.get("id") instanceof StringTag id)) {
+					throw new IllegalStateException("invalid saved attribute");
+				}
+				saved.put(id.value(), attribute);
+			}
+		} else if (raw != null) {
+			throw new IllegalStateException("invalid saved attributes");
+		}
+		var full = new ListTag();
+		for (var entry : new TreeMap<>(effective).entrySet()) {
+			var attribute = new CompoundTag();
+			attribute.putString("id", entry.getKey());
+			var row = saved.remove(entry.getKey());
+			attribute.putDouble("base", row != null && row.get("base") instanceof NumericTag base
+				? base.doubleValue() : entry.getValue());
+			if (row != null && row.get("modifiers") instanceof ListTag modifiers && !modifiers.isEmpty()) {
+				attribute.put("modifiers", modifiers.copy());
+			}
+			full.add(attribute);
+		}
+		data.put("attributes", full);
 	}
 
 	static void normalizeSavedAttributes(CompoundTag data) {

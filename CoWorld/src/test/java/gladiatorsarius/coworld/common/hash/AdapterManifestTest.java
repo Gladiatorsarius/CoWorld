@@ -457,7 +457,7 @@ class AdapterManifestTest {
 
 	private static CompoundTag snapshotEnvelope() {
 		CompoundTag root = new CompoundTag();
-		root.putInt("hash_format", 3);
+		root.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
 		root.putString("dimension", "minecraft:overworld");
 		root.putInt("chunk_x", -1);
 		root.putInt("chunk_z", 2);

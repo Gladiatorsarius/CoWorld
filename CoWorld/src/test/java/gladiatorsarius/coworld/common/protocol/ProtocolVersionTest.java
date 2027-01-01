@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.common.protocol;
 
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -32,6 +34,8 @@ class ProtocolVersionTest {
 	@Test
 	void schemaVersionIsThree() {
 		assertEquals(3, ProtocolVersion.V1_SCHEMA_VERSION);
+		assertEquals(4, ProtocolVersion.CACHE_FORMAT_VERSION, "a canonical-bytes change moves this with hash_format");
+		assertEquals(ChunkSnapshotCapture.HASH_FORMAT, 4, "and the snapshot root carries the same number");
 	}
 
 	@Test
