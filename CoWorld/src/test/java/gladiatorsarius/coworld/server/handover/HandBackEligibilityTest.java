@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.handover;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
@@ -64,6 +65,40 @@ class HandBackEligibilityTest {
 	}
 
 	@Test
+	void theDistanceExceptionMeasuresEachAxisFromTheOwnersOwnChunk() {
+		// A member away from the origin is what tells a difference from a sum: at x == 0 or z == 0 the two
+		// readings of the same pair agree, so the guard's own arithmetic is only observable off the axes.
+		var member = new ChunkPos(3, 4);
+		var offer = handBack(new TransferUnit(WORLD, Set.of(member)));
+		occupied.put(member, true);
+
+		ownerChunk = new ChunkPos(15, 4);
+		assertFalse(rule(Reason.ROUTINE).stillEligible(offer),
+			"exactly the configured distance on x stays protected");
+
+		ownerChunk = new ChunkPos(3, 16);
+		assertFalse(rule(Reason.ROUTINE).stillEligible(offer),
+			"exactly the configured distance on z stays protected");
+	}
+
+	@Test
+	void aReleaseDistanceOfZeroIsRefused() {
+		assertThrows(IllegalArgumentException.class,
+			() -> new HandBackEligibility(ledger, facts(), Reason.ROUTINE, 0),
+			"a zero distance would release nothing, so it is not a configuration this rule accepts");
+	}
+
+	@Test
+	void aMemberTheAttemptRecordedNoGenerationForRefusesTheStop() {
+		// The generation map is what the attempt recorded per member; a member missing from it cannot be compared,
+		// and an uncomparable member is not one still committed to the source.
+		var partial = new OwnershipLedger.Offer(99L, UNIT, ALICE, OwnershipLedger.RealServer.INSTANCE,
+			Map.of(WEST, 11L), 100);
+
+		assertFalse(rule(Reason.ROUTINE).stillEligible(partial));
+	}
+
+	@Test
 	void anUnknownOwnerPositionRefusesRatherThanGuesses() {
 		var offer = handBack();
 		occupied.put(WEST, true);
@@ -99,7 +134,11 @@ class HandBackEligibilityTest {
 	}
 
 	private HandBackEligibility rule(Reason reason) {
-		return new HandBackEligibility(ledger, new HandBackEligibility.Facts() {
+		return new HandBackEligibility(ledger, facts(), reason, 12);
+	}
+
+	private HandBackEligibility.Facts facts() {
+		return new HandBackEligibility.Facts() {
 			@Override
 			public ChunkPos ownerChunk(UUID sessionId, Identifier dimension) {
 				return dimension.equals(WORLD) ? ownerChunk : null;
@@ -109,22 +148,37 @@ class HandBackEligibilityTest {
 			public boolean unmoddedPlayerAt(Identifier dimension, ChunkPos chunk) {
 				return dimension.equals(WORLD) && occupied.getOrDefault(chunk, false);
 			}
-		}, reason, 12);
+		};
 	}
 
 	/** Commits the unit to ALICE and opens the hand-back attempt ALICE to the real server at tick 100. */
 	private OwnershipLedger.Offer handBack() {
-		var out = ledger.offer(UNIT, OwnershipLedger.RealServer.INSTANCE, ALICE, 10).orElseThrow();
-		var ready = new OwnershipLedger.Boundary(Map.of(WEST, new OwnershipLedger.Frontier(30, 11),
-			EAST, new OwnershipLedger.Frontier(30, 11)));
-		var stopped = new OwnershipLedger.FinalState(Map.of(WEST, 34L, EAST, 34L),
-			new OwnershipLedger.Boundary(Map.of(WEST, new OwnershipLedger.Frontier(35, 14),
-				EAST, new OwnershipLedger.Frontier(35, 14))), new UUID(0, 3));
+		return handBack(UNIT);
+	}
+
+	/** The same attempt for any unit, so a test can pick members off the axes. */
+	private OwnershipLedger.Offer handBack(TransferUnit unit) {
+		var out = ledger.offer(unit, OwnershipLedger.RealServer.INSTANCE, ALICE, 10).orElseThrow();
+		var ready = new OwnershipLedger.Boundary(frontiers(unit, 30, 11));
+		var stopped = new OwnershipLedger.FinalState(ticks(unit, 34L),
+			new OwnershipLedger.Boundary(frontiers(unit, 35, 14)), new UUID(0, 3));
 		assertTrue(ledger.ready(out, ALICE, ready, 10));
 		assertTrue(ledger.requestStop(out, true, 10));
 		assertTrue(ledger.sourceStopped(out, OwnershipLedger.RealServer.INSTANCE, stopped, 11));
 		assertTrue(ledger.destinationInstalled(out, ALICE, stopped, 12).isPresent());
-		return ledger.offer(UNIT, ALICE, OwnershipLedger.RealServer.INSTANCE, 100).orElseThrow();
+		return ledger.offer(unit, ALICE, OwnershipLedger.RealServer.INSTANCE, 100).orElseThrow();
+	}
+
+	private static Map<ChunkPos, OwnershipLedger.Frontier> frontiers(TransferUnit unit, long tick, long generation) {
+		var out = new HashMap<ChunkPos, OwnershipLedger.Frontier>();
+		for (var chunk : unit.chunks()) out.put(chunk, new OwnershipLedger.Frontier(tick, generation));
+		return out;
+	}
+
+	private static Map<ChunkPos, Long> ticks(TransferUnit unit, long tick) {
+		var out = new HashMap<ChunkPos, Long>();
+		for (var chunk : unit.chunks()) out.put(chunk, tick);
+		return out;
 	}
 
 	/** Moves both members to BOB, so the attempt's source no longer owns them. */
