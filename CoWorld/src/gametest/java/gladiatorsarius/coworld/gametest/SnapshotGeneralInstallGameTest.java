@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.common.hash.BlockEventCapture;
 import gladiatorsarius.coworld.common.hash.BlockSectionFormat;
 import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
+import gladiatorsarius.coworld.common.hash.SnapshotEntityRestore;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.RngCapture;
@@ -274,6 +275,148 @@ public final class SnapshotGeneralInstallGameTest {
 			helper.assertTrue(atVerdict.get() != null, "the snapshot's entity never appeared: byId=" + byId.get()
 				+ " inChunk=" + byChunkQuery.get() + " after " + settled.get() + " tails");
 		});
+	}
+
+	/**
+	 * A member this level holds live in another chunk: moved by a snapshot that is provably newer, refused by one that
+	 * is not.
+	 *
+	 * <p>Run 53059787030 is the case this exists for. A cow was installed in chunk `1,-1` at tick 2719, the source's
+	 * later captures carried the same cow in `1,0` at tick 2852, and every attempt at `1,0` was refused as
+	 * `REFUSED_IDENTITY_IN_USE` - retried every 20 ticks and refused every time - until the unit that chunk belonged to
+	 * never committed at all. The install now compares the boundary the snapshot names with the anchor of the chunk that
+	 * holds the copy. This fixture builds that state: the snapshot carries a cow the level holds in the neighbouring
+	 * chunk, and the anchor lookup answers for that neighbour.
+	 *
+	 * <p>Both directions are cases, because the rule is a comparison and a test that only proves the removal would pass
+	 * for an install that removes a copy it cannot prove older.
+	 */
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aMemberHeldLiveInANeighbourIsMovedByANewerSnapshot(GameTestHelper helper) {
+		heldCopyCase(helper, true);
+	}
+
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aMemberHeldLiveInANeighbourRefusesASnapshotThatIsNotProvablyNewer(GameTestHelper helper) {
+		heldCopyCase(helper, false);
+	}
+
+	private static void heldCopyCase(GameTestHelper helper, boolean newer) {
+		var held = HeldChunk.of(helper);
+		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
+		var snapshotBytes = new AtomicReference<byte[]>();
+		var problem = new AtomicReference<String>();
+		var tick = new AtomicInteger();
+		var standing = new AtomicReference<net.minecraft.world.entity.Entity>();
+		var neighbour = new AtomicReference<ChunkPos>();
+		var carried = new AtomicReference<UUID>();
+		var tails = new AtomicInteger();
+		var movedAt = new AtomicReference<String>();
+		var stillHeld = new AtomicReference<Boolean>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (problem.get() != null || (result.get() != null && (movedAt.get() != null || stillHeld.get() != null))) return;
+			if (tick.incrementAndGet() > VERDICT_TICKS - 10) {
+				var install = result.get();
+				problem.set(install == null ? "the install never reached a verdict"
+					: "the install answered " + install.outcome() + " for a copy that is "
+						+ (newer ? "provably older" : "not provably older") + " than the snapshot; the cow is in "
+						+ chunkOf(helper.getLevel(), carried.get()));
+				return;
+			}
+			try {
+				var level = helper.getLevel();
+				var ready = held.at(level);
+				if (ready.problem() != null) problem.set(ready.problem());
+				if (ready.chunk() == null) return;
+				var chunk = ready.chunk().getPos();
+				if (snapshotBytes.get() == null) {
+					// One cow for the whole prologue, like the stand in the entity case: a chunk at this level never
+					// ticks its entities, so a second one would be a matter of how many tails the prologue took.
+					var source = standing.updateAndGet(existing -> existing != null && !existing.isRemoved() ? existing
+						: cow(level, chunk, held.ground(6, 6) + 1, 6));
+					carried.set(source.getUUID());
+					var staged = captureOrNull(level, ready.chunk(), List.of(source));
+					if (staged == null) return;
+					var settle = held.settle(staged, LIMITS);
+					if (settle != HeldChunk.Settle.READY) {
+						if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
+						return;
+					}
+					snapshotBytes.set(staged);
+					// The cow walks into the neighbouring chunk after the capture, so the level holds it there while the
+					// snapshot still carries it here: the state every refusal in run 53059787030 was in.
+					neighbour.set(new ChunkPos(chunk.x() + 1, chunk.z()));
+					source.setPos(neighbour.get().getMinBlockX() + 8.5, source.getY(),
+						neighbour.get().getMinBlockZ() + 8.5);
+					// More than one slot differs, which is what sends this to the general step rather than the one-slot
+					// one, and stone rather than gravel so no falling block keeps changing the chunk afterwards.
+					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, held.ground(4, 4) + 1,
+						chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
+					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, held.ground(11, 11) + 1,
+						chunk.getMinBlockZ() + 11), Blocks.STONE.defaultBlockState());
+				}
+				// The anchor of the chunk that holds the copy, a hundred ticks either side of the boundary this snapshot
+				// names, so the comparison has one unambiguous answer and the version never has to decide it.
+				var installed = new SnapshotEntityRestore.Boundary(level.getGameTime() + (newer ? -100L : 100L), 0L);
+				installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending,
+					position -> position.equals(neighbour.get())
+						? java.util.Optional.of(installed) : java.util.Optional.empty());
+				if (result.get() == null) return;
+				if (!newer) {
+					var held_copy = level.getEntity(carried.get());
+					stillHeld.set(held_copy != null && held_copy.chunkPosition().equals(neighbour.get()));
+					return;
+				}
+				if (!result.get().installed()) return;
+				// The identity has to resolve to the chunk the snapshot carries it in, and the manager registers the
+				// snapshot's copy on a later tick than the paused tail that created it, so this is asked every tail.
+				var moved = level.getEntity(carried.get());
+				if (moved == null || !moved.chunkPosition().equals(chunk)) return;
+				movedAt.set("after " + tails.incrementAndGet() + " tails at " + moved.chunkPosition());
+			} catch (RuntimeException failure) {
+				problem.set(describe(failure));
+			}
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var install = result.get();
+			helper.assertTrue(install != null, "the install never reached a verdict");
+			if (newer) {
+				helper.assertTrue(install.installed(), "the install refused a copy it could prove older: "
+					+ install.outcome() + " fields="
+					+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()));
+				helper.assertTrue(movedAt.get() != null,
+					"the cow never reached the chunk the snapshot carries it in; it is in "
+						+ chunkOf(helper.getLevel(), carried.get()));
+			} else {
+				helper.assertTrue(!install.installed(), "the install moved a copy it could not prove older");
+				// The general step reports its own section refusals as REFUSED_UNVERIFIED, which is the same outcome the
+				// client-gametest run named for this case: `snapshot refused chunk=1,0 reason=REFUSED_ENTITIES`.
+				helper.assertTrue(install.outcome() == SubServerSnapshotInstall.Outcome.REFUSED_UNVERIFIED,
+					"the refusal named another cause: " + install.outcome());
+				helper.assertTrue(Boolean.TRUE.equals(stillHeld.get()),
+					"the copy that was not provably older did not stay where it was; the cow is in "
+						+ chunkOf(helper.getLevel(), carried.get()));
+			}
+		});
+	}
+
+	/** A cow standing at this offset in the chunk, which the snapshot will carry as the chunk's own entity. */
+	private static net.minecraft.world.entity.Entity cow(ServerLevel level, ChunkPos chunk, int y, int offset) {
+		var cow = net.minecraft.world.entity.EntityTypes.COW.create(level,
+			net.minecraft.world.entity.EntitySpawnReason.STRUCTURE);
+		cow.setPos(chunk.getMinBlockX() + offset + 0.5, y, chunk.getMinBlockZ() + offset + 0.5);
+		level.addFreshEntity(cow);
+		return cow;
+	}
+
+	/** Where the level holds an identity now, for a message: the question the refusal itself asks. */
+	private static String chunkOf(ServerLevel level, UUID identity) {
+		if (identity == null) return "<no identity was carried>";
+		var found = level.getEntity(identity);
+		return found == null ? "<not tracked by the level>" : found.chunkPosition().toString();
 	}
 
 	/**
@@ -766,11 +909,19 @@ public final class SnapshotGeneralInstallGameTest {
 			java.util.List<? extends net.minecraft.world.entity.Entity> entities,
 			AtomicReference<SubServerSnapshotInstall.Result> result,
 			AtomicReference<SubServerSnapshotInstall.Pending> pending) {
+		installThenVerify(level, chunk, source, entities, result, pending, SnapshotEntityRestore.Anchors.NONE);
+	}
+
+	/** The same install, with the boundary this level installed each chunk at, for a copy held in another chunk. */
+	private static void installThenVerify(ServerLevel level, ChunkPos chunk, byte[] source,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities,
+			AtomicReference<SubServerSnapshotInstall.Result> result,
+			AtomicReference<SubServerSnapshotInstall.Pending> pending, SnapshotEntityRestore.Anchors anchors) {
 		if (result.get() != null) return;
 		if (pending.get() == null) {
 			var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk, GENERATION)),
 				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, entities,
-				new SubServerChunkRandoms());
+				new SubServerChunkRandoms(), anchors);
 			if (install.awaitsVerification()) {
 				pending.set(install.pending());
 				return;
