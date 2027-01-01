@@ -132,6 +132,11 @@ public final class ClientNetworkBridge {
 	private boolean handBackAfterAnswer;
 	private int handBackWaitTicks;
 	/**
+	 * Whether the ask that this handback would wait on reached the child at all. A question that never left is not
+	 * owed an answer, so the handback goes at once and says why rather than reporting an answer it did not get.
+	 */
+	private boolean handBackAskedNothing;
+	/**
 	 * Whether this session has already put the question it wants answered on the way out.
 	 *
 	 * <p>The leave is where it belongs, and the disconnect is the fallback for a connection that never leaves cleanly.
@@ -415,16 +420,18 @@ public final class ClientNetworkBridge {
 	}
 
 	/** One frame goes to the child, or nowhere when this client runs none; a failed write is a dropped frame. */
-	private void toChild(byte[] frame) {
+	private boolean toChild(byte[] frame) {
 		SubServerHandoverRelay.Link link = childLink;
 		if (link == null) {
 			CoWorldLog.debug("[subserver] no child to send a frame to");
-			return;
+			return false;
 		}
 		try {
 			link.send(frame);
+			return true;
 		} catch (java.io.IOException | RuntimeException exception) {
 			CoWorldLog.debug("[subserver] frame to the child failed reason={}", exception.getMessage());
+			return false;
 		}
 	}
 
@@ -511,6 +518,13 @@ public final class ClientNetworkBridge {
 		int sent = hashQuestions.ask(area, HashRelay.MAX_CHUNKS,
 			request -> toChild(HandoverRelay.frame(request)));
 		CoWorldLog.debug("[rejoin] asked child for cached chunks messages={} radius={}", sent, area.viewRadius());
+		if (sent == 0) {
+			// Nothing left, so nothing is owed: the child cannot answer a question it never received, and the handback
+			// must not wait out its window for a reply that was never asked for. The rejoin declares what the previous
+			// session answered, which is what it has.
+			handBackAskedNothing = true;
+			CoWorldLog.debug("[rejoin] cached chunks asked for nothing reason=no route");
+		}
 	}
 
 	/**
@@ -541,7 +555,18 @@ public final class ClientNetworkBridge {
 	 */
 	private boolean askOnTheWayOut() {
 		if (wayOutAsked) return hashQuestions.pending();
-		if (accepted == null || childLink == null) return false;
+		// Every ask decides this question afresh: whether it reached the child at all.
+		handBackAskedNothing = false;
+		if (accepted == null) return false;
+		if (childLink == null) {
+			// A session that should have a child and has none has nothing to ask and nothing to wait for. The digests the
+			// join asked for are kept: the child that answered them is gone, the world they were read from is the one this
+			// session staged, and the real server checks every declared hash before it trusts one.
+			wayOutAsked = true;
+			handBackAskedNothing = true;
+			CoWorldLog.debug("[rejoin] cached chunks asked for nothing reason=no route");
+			return false;
+		}
 		ActiveCacheArea area = areaNow();
 		if (area == null) return false;
 		wayOutAsked = true;
@@ -552,6 +577,12 @@ public final class ClientNetworkBridge {
 		lastAskedArea = area;
 		int sent = hashQuestions.ask(area, HashRelay.MAX_CHUNKS, request -> toChild(HandoverRelay.frame(request)));
 		CoWorldLog.debug("[rejoin] asked child for cached chunks messages={} radius={}", sent, area.viewRadius());
+		if (sent == 0) {
+			// Nothing reached the child, so nothing is owed: the handback goes at once and says why instead of waiting
+			// out a window for an answer to a question the child never received.
+			handBackAskedNothing = true;
+			CoWorldLog.debug("[rejoin] cached chunks asked for nothing reason=no route");
+		}
 		return hashQuestions.pending();
 	}
 
@@ -577,9 +608,27 @@ public final class ClientNetworkBridge {
 		if (!answered && ++handBackWaitTicks < HAND_BACK_ANSWER_TICKS) return;
 		handBackAfterAnswer = false;
 		hashQuestions.clear();
-		CoWorldLog.debug("[rejoin] handback went with the answer in hand answered={} waited={}", answered,
-			handBackWaitTicks);
+		reportHandBack(answered, handBackWaitTicks);
 		handBacks.onDisconnect();
+	}
+
+	/**
+	 * The handback goes now, without a wait. It says why when nothing was asked: a question that never left is not an
+	 * answer that came back, and the line has to name the difference.
+	 */
+	private void handBackNow() {
+		reportHandBack(false, 0);
+		handBacks.onDisconnect();
+	}
+
+	/** One line for the handback's decision, so a no-route handback is never silent. */
+	private void reportHandBack(boolean answered, int waited) {
+		if (handBackAskedNothing) {
+			handBackAskedNothing = false;
+			CoWorldLog.debug("[rejoin] handback went without asking the child reason=no route waited={}", waited);
+		} else {
+			CoWorldLog.debug("[rejoin] handback went with the answer in hand answered={} waited={}", answered, waited);
+		}
 	}
 
 	/** One dimension's answer from the child: what it can still produce may be declared, once all of it is in. */
@@ -1095,6 +1144,9 @@ public final class ClientNetworkBridge {
 				sessionId = payload.sessionId();
 				accepted = payload;
 				wayOutAsked = false;
+				// The no-route verdict belongs to one handback. Left set, the next session's good handback would be
+				// reported as a question that never left, and a real wait that ran out would be relabelled as legitimate.
+				handBackAskedNothing = false;
 				// A child already running serves the session it was launched for, and a child that is never told the
 				// new one refuses every snapshot of it as another session until the unit's prepare wait expires.
 				// A session accepted with no lane has no child to tell: the child a session gets is launched when the
@@ -1250,7 +1302,7 @@ public final class ClientNetworkBridge {
 				handBackAfterAnswer = true;
 				handBackWaitTicks = 0;
 			} else {
-				handBacks.onDisconnect();
+				handBackNow();
 			}
 			// The digests the answer on the way out names are kept: the next connection stages the world they were
 			// read from and declares them before the real server sends anything. A launch that runs a generated world

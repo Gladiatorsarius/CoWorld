@@ -137,6 +137,11 @@ public final class ClientChain {
 	 */
 	public static final String REJOIN_HAND_BACK_NO_ANSWER = "[rejoin] handback went with the answer in hand answered=false";
 	/**
+	 * The handback went without waiting, because the ask it would have waited on never reached the child. A question
+	 * that never left is not owed an answer, so this is a legitimate outcome rather than the timeout above.
+	 */
+	public static final String REJOIN_HAND_BACK_NO_ROUTE = "[rejoin] handback went without asking the child reason=no route";
+	/**
 	 * The real server settled what this client declared: how many of those chunks it keeps, replaces and cannot compare.
 	 * A reused chunk is never sent, so this line is the only proof that the rejoin kept it instead of sending it again.
 	 */

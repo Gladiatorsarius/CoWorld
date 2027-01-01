@@ -113,4 +113,39 @@ class ChildHashQuestionsTest {
 		assertTrue(questions.ask(area(OVERWORLD, 1), 1, asked::add) > 0);
 		assertThrows(IllegalArgumentException.class, () -> questions.ask(area(OVERWORLD, 1), 0, asked::add));
 	}
+	/**
+	 * A question that never reached the child is not owed an answer: the child cannot reply to a frame it never
+	 * received, and waiting for one turned a teardown race into a handback that waited out its whole window (run
+	 * 53124710495: five frames failed with `no child link`, the ask still reported `messages=5`, and the handback
+	 * reported `answered=false waited=300`).
+	 */
+	@Test
+	void aQuestionThatReachedNothingLeavesNothingOwed() {
+		int sent = questions.ask(area(OVERWORLD, 1), HashRelay.MAX_CHUNKS, request -> false);
+
+		assertEquals(0, sent, "no message went, so none counts as sent");
+		assertFalse(questions.pending(), "a question that never left is not waiting for an answer");
+	}
+
+	@Test
+	void aQuestionThatWentLeavesAnAnswerOwed() {
+		int sent = questions.ask(area(OVERWORLD, 1), HashRelay.MAX_CHUNKS, request -> true);
+
+		assertTrue(sent > 0, "the messages went");
+		assertTrue(questions.pending(), "a question that left is waiting for its answer");
+	}
+
+	@Test
+	void onlyTheMessagesThatWentAreCounted() {
+		var sent = new java.util.ArrayList<HashRelay.Request>();
+		int delivered = questions.ask(area(OVERWORLD, 1), HashRelay.MAX_CHUNKS, request -> {
+			sent.add(request);
+			// The first message goes, every one after it fails - a link that closes while the ask is going out.
+			return sent.size() == 1;
+		});
+
+		assertEquals(1, delivered, "one of the messages reached the child, so one is owed an answer");
+		assertTrue(questions.pending());
+	}
+
 }

@@ -49,6 +49,12 @@ public final class ClientSubServerLane {
 		}
 		this.heapMb = heapMb;
 		this.worldBootstrap = Objects.requireNonNull(worldBootstrap, "world bootstrap");
+		// A link that ends by itself never passes through handBack or close, so the bridge would keep writing into it.
+		// Clearing it here is what makes a question asked after the child died refuse instead of reporting five frames
+		// that reached nothing (run 53124710495: the child failed nineteen seconds before the disconnect asked).
+		// A hand-back clears the same link twice, here and in handBack/close, which is harmless: the bridge's install
+		// is a plain assignment and the second clear sets it to what it already is.
+		host.onLinkClosed(() -> installLink.accept(null));
 	}
 
 	/**
@@ -75,8 +81,24 @@ public final class ClientSubServerLane {
 		if (!host.start(plan)) {
 			return false;
 		}
-		installLink.accept(host::send);
+		installLink.accept(this::sendToChild);
 		return true;
+	}
+
+	/**
+	 * One frame to the child, refused when it is gone.
+	 *
+	 * <p>A child can end between the start returning and the install, and its close is reported before the install
+	 * runs: installing the host's own send then would leave the relay writing into a child that is no longer there,
+	 * which is the state the link-closed handler exists to prevent. Refusing here makes that window harmless whatever
+	 * order the two run in, and it names itself the same way the lifecycle does - "no child link" - instead of failing
+	 * once per frame with whatever the closed transport says.
+	 */
+	private void sendToChild(byte[] frame) throws IOException {
+		if (!host.running()) {
+			throw new IOException("no child link");
+		}
+		host.send(frame);
 	}
 
 	private static void closeQuietly(SubServerRuntime.Plan plan) {
@@ -87,15 +109,19 @@ public final class ClientSubServerLane {
 		}
 	}
 
-	/** Hands the unit back and drops the link, so a later handover message reports that no child runs. */
+	/**
+	 * Hands the unit back and drops the link, so a later handover message reports that no child runs.
+	 *
+	 * <p>The drop is not written here: the hand-back closes the link before it stops the child, and the close is what
+	 * reports the link gone. Clearing it twice made the second clear untestable - removing either one changed nothing a
+	 * test could see - so the link is cleared in one place and this method keeps the order that place relies on.
+	 */
 	public void handBack() {
-		installLink.accept(null);
 		host.handBack();
 	}
 
-	/** Stops the child and drops the link. */
+	/** Stops the child and drops the link, on the same path as a hand-back. */
 	public void close() {
-		installLink.accept(null);
 		host.close();
 	}
 

@@ -242,6 +242,41 @@ class ClientSubServerHostTest {
 	}
 
 	@Test
+	void aChildThatFailsOnItsOwnClosesTheInstalledLink() throws IOException {
+		// The bridge installs one link for the child's whole life and only the hand-back clears it. A child that fails by
+		// itself never passes through the hand-back, so the lane has to hear the link close here or it keeps writing
+		// into a child that is gone: run 53124710495 asked a dead child for cached chunks nineteen seconds after it died.
+		var closed = new java.util.concurrent.atomic.AtomicInteger();
+		HeldFrames link = new HeldFrames(SubServerLink.failureFrame(5));
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, link.in());
+		host.onLinkClosed(closed::incrementAndGet);
+
+		assertTrue(host.start(plan()));
+		link.release();
+		await(() -> closed.get() > 0, "the installed link is dropped when the child ends by itself", 5_000_000_000L);
+
+		host.close();
+	}
+
+	@Test
+	void aLinkCloseHandlerThatThrowsIsReportedAndTheChildStillStops() throws IOException {
+		// The close is reported from the lifecycle's own path, so a handler that throws there must not take the reader
+		// down with it: the link is gone either way and the child stops as it would have.
+		HeldFrames link = new HeldFrames(SubServerLink.failureFrame(5));
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, link.in());
+		host.onLinkClosed(() -> {
+			throw new IllegalStateException("the handler blew up");
+		});
+
+		assertTrue(host.start(plan()));
+		link.release();
+		await(() -> log.stream().anyMatch(line -> line.contains("link close not reported")),
+			"a throwing close handler is reported", 5_000_000_000L);
+
+		host.close();
+	}
+
+	@Test
 	void aCompletedCycleReachesTheCycleHandler() throws IOException {
 		List<byte[]> cycles = new java.util.concurrent.CopyOnWriteArrayList<>();
 		ClientSubServerHost host = host(FakeChild.announcing(1), true, linkWith(cycleFrame()));

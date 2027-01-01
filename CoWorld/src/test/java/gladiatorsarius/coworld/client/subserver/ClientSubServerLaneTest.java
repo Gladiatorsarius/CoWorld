@@ -92,6 +92,46 @@ class ClientSubServerLaneTest {
 	}
 
 	@Test
+	void aChildThatEndsByItselfDropsTheInstalledLink() throws IOException {
+		ClientSubServerLane lane = lane();
+		lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE);
+		awaitStage(lane.host(), SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		assertNotNull(installed.get());
+
+		// A child that ends on its own never passes through handBack or close, which used to be the only two places the
+		// link was cleared: run 53124710495 asked a child that had died nineteen seconds earlier.
+		lane.host().fail("the child ended by itself");
+
+		assertNull(installed.get(), "a child that ends by itself must leave no link behind");
+		lane.close();
+	}
+
+	@Test
+	void aChildThatEndsWhileItsLinkIsInstalledLeavesNoLink() throws IOException {
+		ClientSubServerHost host = host();
+		var links = new CopyOnWriteArrayList<SubServerHandoverRelay.Link>();
+		// The child ends in the window between the start returning and the install: its close is reported before the
+		// install runs, so the install is what would put a dead link back into the relay.
+		ClientSubServerLane lane = new ClientSubServerLane(host, link -> {
+			links.add(link);
+			if (link != null) {
+				host.fail("the child ended while its link was installed");
+			}
+		}, (manifest, cacheRoot, heapMb) -> plan(), temp, 512, (manifest, plan) -> { });
+
+		assertTrue(lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE));
+		assertTrue(links.size() >= 2, "the install is followed by the clear that takes it back");
+		assertNull(links.get(links.size() - 1), "a dead link must not stay installed");
+		// And the link the relay held before the clear refuses rather than writing into a child that is gone: the
+		// installed send is the lane's own, and it names the same reason the lifecycle does.
+		java.io.IOException refused = assertThrows(java.io.IOException.class,
+			() -> links.getFirst().send(new byte[]{1, 2, 3}));
+		assertEquals("no child link", refused.getMessage());
+		lane.close();
+	}
+
+
+	@Test
 	void closingDropsTheLinkAndStopsTheChild() throws IOException {
 		ClientSubServerLane lane = lane();
 		lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE);
