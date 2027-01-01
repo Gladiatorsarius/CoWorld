@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -212,6 +213,70 @@ class ReleaseAppTests(unittest.TestCase):
                       [dict(artifact, workflow_run=dict(artifact['workflow_run'], head_repository_id=1))]):
             with self.assertRaises(release.ReleaseError):
                 invoke([run], jobs, wrong)
+
+    def test_a_red_staged_run_is_re_run_once_whole_and_a_second_red_ends_the_chain(self):
+        def staged(attempt, conclusion, status='completed'):
+            return {'id': 19, 'run_attempt': attempt, 'conclusion': conclusion, 'status': status,
+                    'head_sha': self.sha, 'head_branch': release.stage_ref(self.base),
+                    'head_repository': {'full_name': REPO, 'id': release.REPO_ID}, 'event': 'push',
+                    'path': '.github/workflows/build.yml', 'actor': {'login': release.BOT_LOGIN, 'id': release.BOT_ID}}
+
+        release.RESCUED_RUNS.clear()
+        self.addCleanup(release.RESCUED_RUNS.clear)
+        # A red first attempt re-runs the WHOLE run: build alone uploads the attempt's artifact and
+        # the five required jobs are independent, so re-running one job could not produce an
+        # attempt-2 receipt at all.
+        with patch.object(release, 'api', side_effect=[[{'workflow_runs': [staged(1, 'failure')]}], None]) as api:
+            self.assertIsNone(release.stage_build(REPO, self.base, self.sha, rescue=True))
+        self.assertEqual(2, api.call_count)
+        self.assertEqual(('-X', 'POST', 'repos/Gladiatorsarius/CoWorld/actions/runs/19/rerun'), api.call_args[0])
+
+        # A poll that reads the same completed first attempt again waits; it never posts a second re-run.
+        with patch.object(release, 'api', side_effect=[[{'workflow_runs': [staged(1, 'failure')]}]]) as api:
+            self.assertIsNone(release.stage_build(REPO, self.base, self.sha, rescue=True))
+        self.assertEqual(1, api.call_count)
+
+        # A red second attempt ends the chain, with no third attempt.
+        with patch.object(release, 'api', side_effect=[[{'workflow_runs': [staged(2, 'failure')]}]]) as api:
+            with self.assertRaisesRegex(release.ReleaseError, 'second red'):
+                release.stage_build(REPO, self.base, self.sha, rescue=True)
+        self.assertEqual(1, api.call_count)
+
+        # A cancelled or timed-out run is not a red build and is never re-run.
+        for conclusion in ('cancelled', 'timed_out'):
+            release.RESCUED_RUNS.clear()
+            with patch.object(release, 'api', side_effect=[[{'workflow_runs': [staged(1, conclusion)]}]]) as api:
+                with self.assertRaises(release.ReleaseError):
+                    release.stage_build(REPO, self.base, self.sha, rescue=True)
+            self.assertEqual(1, api.call_count)
+
+        # The landing and drafting paths watch a run they must not re-run, so they raise instead of posting.
+        release.RESCUED_RUNS.clear()
+        with patch.object(release, 'api', side_effect=[[{'workflow_runs': [staged(1, 'failure')]}]]) as api:
+            with self.assertRaises(release.ReleaseError):
+                release.stage_build(REPO, self.base, self.sha)
+        self.assertEqual(1, api.call_count)
+
+        # A run still going after the re-run is waited for, not read as red.
+        with patch.object(release, 'api', side_effect=[[{'workflow_runs': [staged(2, None, 'in_progress')]}]]) as api:
+            self.assertIsNone(release.stage_build(REPO, self.base, self.sha, rescue=True))
+        self.assertEqual(1, api.call_count)
+
+    def test_only_the_check_job_may_re_run_and_its_wait_fits_inside_its_timeout(self):
+        workflow = (Path(__file__).resolve().parent.parent / 'workflows' / 'release.yml').read_text(encoding='utf-8')
+
+        def job(name, following):
+            return workflow.split(f'  {name}:', 1)[1].split(f'  {following}:', 1)[0]
+
+        check = job('check', 'land')
+        self.assertIn('actions: write', check)
+        minutes = int(re.search(r'timeout-minutes: (\d+)', check).group(1))
+        # The re-run is posted by the check job only; land and draft stay read-only and raise instead.
+        self.assertIn('actions: read', job('land', 'draft'))
+        self.assertNotIn('actions: write', job('draft', 'publish'))
+        # Two full staged runs of 560s, plus queue time and the polling's own API calls.
+        self.assertGreaterEqual(release.STAGE_WAIT_SECONDS, 2 * 560 + 60)
+        self.assertLess(release.STAGE_WAIT_SECONDS, minutes * 60)
 
     def test_landing_refuses_advanced_main_and_never_rebases_or_pushes_wrong_sha(self):
         args = ['land', REPO, self.base, self.sha, self.version]
