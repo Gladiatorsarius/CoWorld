@@ -1545,20 +1545,42 @@ public final class SubServerAgent {
 	 */
 	private SubServerHandBackStates.State captureHandBack(Identifier dimension, ChunkPos chunk, long completedTick) {
 		ServerLevel level = levelFor(dimension);
-		if (level == null || level.isHandlingTick() || level.getGameTime() != completedTick) return null;
-		var boundary = completedBoundary(dimension, chunk).filter(at -> at.completedTick() == completedTick);
-		if (boundary.isEmpty()) return null;
+		if (level == null) return refuseHandBack(chunk, completedTick, "no level for the dimension");
+		if (level.isHandlingTick()) return refuseHandBack(chunk, completedTick, "the level is handling a tick");
+		if (level.getGameTime() != completedTick) {
+			return refuseHandBack(chunk, completedTick, "the level's clock is not at the tick game_time=" + level.getGameTime());
+		}
+		var boundary = completedBoundary(dimension, chunk).orElse(null);
+		if (boundary == null || boundary.completedTick() != completedTick) {
+			// The one condition a reader cannot guess from the outside: a chunk whose driver refused to produce has no
+			// boundary at this tick, and then nothing about it can be handed back at all.
+			return refuseHandBack(chunk, completedTick, "the chunk's completed boundary is not at this tick boundary_tick="
+				+ (boundary == null ? "none" : Long.toString(boundary.completedTick())));
+		}
 		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
-		if (loaded == null) return null;
+		if (loaded == null) return refuseHandBack(chunk, completedTick, "the chunk is not resident");
 		try {
 			byte[] canonical = ChunkSnapshotCapture.captureAtTickTail(level, loaded, completedTick,
 				entitiesOf(level, chunk), randoms.partitions(dimension));
-			return new SubServerHandBackStates.State(canonical, boundary.get().version());
+			return new SubServerHandBackStates.State(canonical, boundary.version());
 		} catch (PublishedLightGate.Busy busy) {
-			return null;
+			return refuseHandBack(chunk, completedTick, "the engine holds the light publication gate");
 		} catch (RuntimeException refused) {
-			return null;
+			return refuseHandBack(chunk, completedTick, "the capture threw " + refused.getMessage());
 		}
+	}
+
+	/**
+	 * Says why one member's state could not be captured, and answers the null the hand-back reads as "not this tail".
+	 *
+	 * <p>Without it the caller only ever logs {@code the chunk cannot be captured at that tick}, which is true of five
+	 * different faults and hides which one is in play: run 53058503324 logged it 5157 times over ~60 chunks and could
+	 * not say whether the clock, a boundary, residency or the light gate was the reason.
+	 */
+	private static SubServerHandBackStates.State refuseHandBack(ChunkPos chunk, long completedTick, String reason) {
+		CoWorldLog.debug("[subserver] hand-back capture refused chunk={} tick={} reason={}",
+			chunk.x() + "," + chunk.z(), completedTick, reason);
+		return null;
 	}
 
 	/** The reply path for one frozen stop: the rules live there, so a test can drive them. */
