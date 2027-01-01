@@ -153,8 +153,9 @@ public final class BandTokens implements Function<BlockState, String> {
 
 	/**
 	 * Whether another name-value pair follows. Each pair ends at a comma or at the closing bracket and the next start
-	 * is that stop plus one, so the loop never sees start == end; the boundary mutant of this comparison is therefore
-	 * equivalent, and the gate excludes this method for that reason.
+	 * is that stop plus one, so a trailing comma does land both on the same offset; the loop then exits here and the
+	 * caller refuses the token, exactly as it refuses it one step later with the boundary flipped, so that mutant is
+	 * equivalent and the gate excludes this method for that reason.
 	 */
 	private static boolean hasAnotherPair(int start, int end) {
 		return start < end;

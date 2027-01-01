@@ -68,7 +68,8 @@ class BandTokensMalformedTest {
 
 	@Test
 	void aValueThePropertyDoesNotHaveIsRefused() {
-		assertNull(tokens.resolve("minecraft:stone[facing=sideways]"));
+		assertNotNull(tokens.resolve("minecraft:redstone_lamp[lit=true]"));
+		assertNull(tokens.resolve("minecraft:redstone_lamp[lit=yes]"));
 	}
 
 	@Test
