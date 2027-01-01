@@ -6,6 +6,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -42,6 +45,18 @@ class SnapshotAdapterTest {
 
 		assertThrows(AdapterManifestException.class, () -> SnapshotAdapter.requireCompleteRoots(manifest));
 		assertEquals(0, manifest.entries().size());
+	}
+
+	@Test
+	void theAdapterExposesTheManifestItWasBuiltFrom() {
+		var loaded = SnapshotAdapter.load();
+
+		assertTrue(loaded.isPresent(), "the shipped manifest has to load in a plain JVM");
+		var adapter = loaded.get();
+		assertNotNull(adapter.manifest(), "the adapter has to answer with the manifest it bound");
+		assertEquals(adapter.manifest().schemaId(), adapter.schemaId());
+		assertEquals(adapter.manifest().schemaVersion(), adapter.schemaVersion());
+		assertSame(adapter, SnapshotAdapter.load().orElseThrow(), "a second load has to answer the same adapter");
 	}
 
 	private static AdapterManifest manifest(Iterable<String> roots) {
