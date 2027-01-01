@@ -52,7 +52,12 @@ class ClientHandBacksTest {
 		explode = true;
 		backs.onDisconnect();
 
-		dispatched.getFirst().run();
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+			dispatched.getFirst().run();
+
+			// A hand-back that fails is reported, not swallowed.
+			assertEquals("WARN", log.only("[subserver] hand-back failed"));
+		}
 
 		assertEquals(1, handBacks);
 		assertTrue(backs.handedBack(), "a failed hand-back is not retried into a loop");

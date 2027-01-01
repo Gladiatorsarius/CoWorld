@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SubServerTransportTest {
 	private static final byte[] TOKEN = new byte[SubServerLink.TOKEN_BYTES];
@@ -65,9 +66,115 @@ class SubServerTransportTest {
 	}
 
 	@Test
+	void aTransportWithoutASocketHasNoTimeoutToReport() throws Exception {
+		ByteArrayOutputStream childIn = new ByteArrayOutputStream();
+		ByteArrayInputStream childOut = new ByteArrayInputStream(SubServerTransport.acceptBytes());
+
+		SubServerTransport transport = SubServerTransport.over(childOut, childIn, TOKEN);
+
+		assertEquals(-1, transport.socketTimeoutMillis());
+		transport.close();
+	}
+
+	@Test
+	void aRefusedHandshakeClosesTheSocketItOpened() throws Exception {
+		try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+			var closed = new java.util.concurrent.CompletableFuture<Boolean>();
+			var child = Thread.ofVirtual().start(() -> {
+				try (var accepted = server.accept()) {
+					accepted.setSoTimeout(3_000);
+					SubServerLink.readHello(accepted.getInputStream());
+					SubServerLink.writeRefuse(accepted.getOutputStream(), SubServerLink.REFUSE_TOKEN);
+					closed.complete(accepted.getInputStream().read() == -1);
+				} catch (Exception ignored) {
+					// The assertion below reports what happened.
+				}
+			});
+
+			assertThrows(SubServerLink.LinkException.class,
+				() -> SubServerTransport.connect(server.getLocalPort(), TOKEN, 3_000));
+
+			assertTrue(closed.get(2, java.util.concurrent.TimeUnit.SECONDS).booleanValue(),
+				"a refused handshake closes the socket it opened");
+			child.join();
+		}
+	}
+
+	@Test
 	void rejectsAnImpossiblePort() {
 		assertThrows(IllegalArgumentException.class, () -> SubServerTransport.connect(0, TOKEN, 1));
 		assertThrows(IllegalArgumentException.class, () -> SubServerTransport.connect(70_000, TOKEN, 1));
+		// The highest port is a real port, so it is not refused before the connect is even tried.
+		assertThrows(java.io.IOException.class, () -> SubServerTransport.connect(0xFFFF, TOKEN, 1));
+	}
+
+	@Test
+	void closingTheLinkClosesTheSocketTheChildIsOn() throws Exception {
+		try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+			var closed = new java.util.concurrent.CompletableFuture<Boolean>();
+			var child = Thread.ofVirtual().start(() -> {
+				try (var accepted = server.accept()) {
+					accepted.setSoTimeout(2_000);
+					SubServerLink.readHello(accepted.getInputStream());
+					SubServerLink.writeAccept(accepted.getOutputStream());
+					closed.complete(accepted.getInputStream().read() == -1);
+				} catch (Exception ignored) {
+					// The assertion below reports what happened.
+				}
+			});
+			SubServerTransport transport = SubServerTransport.connect(server.getLocalPort(), TOKEN, 2_000);
+
+			transport.close();
+
+			assertTrue(closed.get(2, java.util.concurrent.TimeUnit.SECONDS).booleanValue(),
+				"closing the link closes the socket the child is on");
+			child.join();
+		}
+	}
+
+	@Test
+	void theHandshakeTimeoutIsNotTheLinksReadTimeout() throws Exception {
+		try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+			var child = Thread.ofVirtual().start(() -> {
+				try (var accepted = server.accept()) {
+					SubServerLink.writeAccept(accepted.getOutputStream());
+					Thread.sleep(400);
+					SubServerLink.writeFrame(accepted.getOutputStream(), new byte[]{4, 5, 6});
+					Thread.sleep(1_000);
+				} catch (Exception ignored) {
+					// The test is over either way.
+				}
+			});
+			// The budget covers the handshake only: a frame that arrives after it still comes through the link.
+			SubServerTransport transport = SubServerTransport.connect(server.getLocalPort(), TOKEN, 200);
+
+			assertArrayEquals(new byte[]{4, 5, 6}, transport.receive(),
+				"the handshake's timeout does not outlive the handshake");
+			transport.close();
+			child.join();
+		}
+	}
+
+	@Test
+	void aConnectedLinkHasNoReadTimeoutAndClosesItsSocket() throws Exception {
+		try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+			var child = Thread.ofVirtual().start(() -> {
+				try (var accepted = server.accept()) {
+					SubServerLink.writeAccept(accepted.getOutputStream());
+					Thread.sleep(1_500);
+				} catch (Exception ignored) {
+					// The test is over either way.
+				}
+			});
+			SubServerTransport transport = SubServerTransport.connect(server.getLocalPort(), TOKEN, 2_000);
+			// The handshake timeout is not the link's timeout: a connected link waits indefinitely.
+			assertEquals(0, transport.socketTimeoutMillis());
+
+			transport.close();
+
+			assertEquals(-1, transport.socketTimeoutMillis(), "a closed link has no socket left to report on");
+			child.join();
+		}
 	}
 
 	private static byte[] concat(byte[] first, byte[] second) {

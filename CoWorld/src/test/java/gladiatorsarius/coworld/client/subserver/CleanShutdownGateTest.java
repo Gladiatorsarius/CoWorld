@@ -17,6 +17,67 @@ class CleanShutdownGateTest {
 	private final List<String> ran = new ArrayList<>();
 	private final List<String> sent = new ArrayList<>();
 
+	@Test
+	void aHeldCloseIsReportedWhenDebugIsOn() {
+		var gate = gate(true, 5);
+		gladiatorsarius.coworld.client.log.CoWorldLog.configure("debug");
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+			assertTrue(gate.holdClose(close("disconnect")));
+
+			assertEquals("INFO", log.only("[disconnect] holding the close"));
+		} finally {
+			gladiatorsarius.coworld.client.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aLeaveWhoseAskFailsRunsTheCloseAndSaysWhy() {
+		var gate = new CleanShutdownGate(new CleanShutdown(5), () -> true, () -> {
+			throw new IllegalStateException("no channel");
+		});
+		gladiatorsarius.coworld.client.log.CoWorldLog.configure("debug");
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+			assertTrue(gate.holdClose(close("disconnect")));
+
+			assertEquals("INFO", log.only("[disconnect] leaving not sent"));
+		} finally {
+			gladiatorsarius.coworld.client.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aSecondCloseJoinsTheSameWaitWithoutAskingAgain() {
+		var gate = gate(true, 5);
+
+		assertTrue(gate.holdClose(close("first")));
+		assertTrue(gate.holdClose(close("second")));
+
+		assertEquals(List.of("leaving"), sent, "the real server is told once");
+		assertTrue(ran.isEmpty(), "both closes wait for the answer");
+	}
+
+	@Test
+	void aTickEndsTheWaitAtTheTimeoutAndRunsTheHeldClose() {
+		CleanShutdownGate.install(gate(true, 1));
+		assertTrue(CleanShutdownGate.hold(close("disconnect")));
+
+		CleanShutdownGate.tick();
+
+		assertEquals(List.of("disconnect"), ran, "the timeout ends the wait and the held close runs");
+		assertFalse(CleanShutdownGate.holding());
+	}
+
+	@Test
+	void withNoGateInstalledNothingIsHeldRepliedOrTicked() {
+		CleanShutdownGate.uninstall();
+
+		assertFalse(CleanShutdownGate.replied());
+		assertFalse(CleanShutdownGate.holding());
+		assertFalse(CleanShutdownGate.abandon());
+		assertFalse(CleanShutdownGate.hold(close("disconnect")));
+		CleanShutdownGate.tick();
+	}
+
 	private Runnable close(String name) {
 		return () -> ran.add(name);
 	}
@@ -50,6 +111,22 @@ class CleanShutdownGateTest {
 
 		assertTrue(gate.holdClose(close("second")), "a second close is held too");
 		assertEquals(List.of("leaving"), sent, "and does not ask a second time");
+	}
+
+	@Test
+	void aCloseTheHeldCloseMakesIsNotHeldAgain() {
+		var gate = gate(true, 5);
+		gate.holdClose(() -> {
+			ran.add("held");
+			// A close the held close triggers runs while the wait is being released, so it must not start a second
+			// wait: the caller closes at once.
+			assertFalse(gate.holdClose(() -> ran.add("nested")),
+				"a close made from inside the held close is the caller's, not a new wait");
+		});
+
+		assertTrue(gate.endWait());
+
+		assertEquals(List.of("held"), ran, "the nested close is the caller's and nothing waits for it");
 	}
 
 	@Test
