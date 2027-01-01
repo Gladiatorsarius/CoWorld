@@ -229,11 +229,12 @@ class ClientSubServerHostTest {
 	@Test
 	void aReportedFailureReachesTheFailureHandler() throws IOException {
 		List<Integer> reasons = new java.util.concurrent.CopyOnWriteArrayList<>();
-		ClientSubServerHost host = host(FakeChild.announcing(1), true,
-			linkWith(SubServerLink.failureFrame(2)));
+		HeldFrames link = new HeldFrames(SubServerLink.failureFrame(2));
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, link.in());
 		host.onFailure(reasons::add);
 
 		assertTrue(host.start(plan()));
+		link.release();
 		await(() -> !reasons.isEmpty(), "the real server is told why the child stopped", 5_000_000_000L);
 
 		assertEquals(List.of(2), reasons, "the real server is told why the child stopped");
@@ -527,6 +528,60 @@ class ClientSubServerHostTest {
 			host.session(new java.util.UUID(0L, 0xAA));
 		}
 		return host;
+	}
+
+	/**
+	 * A link that carries the accept and then holds the child's frames until the test releases them.
+	 *
+	 * <p>A child that reports a failure the moment its link is up races the launch: the reader can consume the frame and
+	 * fail the lifecycle before {@code launch} reaches its own stage check, and the start then throws "sub-server
+	 * stopped during launch" instead of returning. That is the flake that killed two chains on main - an IOException on
+	 * the start line, one test of thousands, gone when the same test runs alone. Holding the frames makes the launch's
+	 * outcome the test's decision instead of the scheduler's, and it is why the harness budgets were never the cause.
+	 */
+	private static final class HeldFrames {
+		private final java.util.concurrent.CountDownLatch released = new java.util.concurrent.CountDownLatch(1);
+		private final InputStream in;
+
+		HeldFrames(byte[]... frames) {
+			ByteArrayOutputStream tail = new ByteArrayOutputStream();
+			for (byte[] frame : frames) {
+				try {
+					SubServerLink.writeFrame(tail, frame);
+				} catch (IOException exception) {
+					throw new AssertionError(exception);
+				}
+			}
+			byte[] held = tail.toByteArray();
+			InputStream afterRelease = new InputStream() {
+				private int index;
+
+				@Override
+				public int read() throws IOException {
+					try {
+						released.await();
+					} catch (InterruptedException interrupted) {
+						Thread.currentThread().interrupt();
+						throw new IOException("the held frames were never released", interrupted);
+					}
+					if (index < held.length) {
+						return held[index++] & 0xFF;
+					}
+					java.util.concurrent.locks.LockSupport.park();
+					return -1;
+				}
+			};
+			this.in = new java.io.SequenceInputStream(
+				new java.io.ByteArrayInputStream(SubServerTransport.acceptBytes()), afterRelease);
+		}
+
+		InputStream in() {
+			return in;
+		}
+
+		void release() {
+			released.countDown();
+		}
 	}
 
 	private static InputStream linkWith(byte[]... frames) {
