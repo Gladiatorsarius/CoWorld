@@ -21,6 +21,18 @@ BUMPS = {'feat': 2, 'fix': 1, 'perf': 1}
 BOT_ID = 373504462
 BOT_LOGIN = 'coworld-release[bot]'
 REPO_ID = 1466975169
+# The wait must cover two full staged builds, because a red run is re-run once. Sizing on
+# the slowest staged build seen (504s) leaves no margin, so it is sized on 560s each: two of
+# those plus the re-run is 1120s, and the check job's own timeout is 25 minutes, which leaves
+# room for the job's setup and for a build slower than anything measured yet.
+STAGE_WAIT_INTERVAL = 10
+# Two full staged runs of 560s, plus the queue time each one waits in before it starts and
+# the API calls the polling makes, is about 1300s. The check job's timeout is 25 minutes,
+# which leaves room for the job's own setup and for a build slower than anything measured.
+STAGE_WAIT_SECONDS = 1300
+# Run ids this process has already re-run once, so a poll that still reads the completed
+# first attempt cannot post a second re-run.
+RESCUED_RUNS = set()
 MAIN_SAFETY_RULESET = 28349203
 MAIN_SAFETY = {
     'deletion': None,
@@ -251,7 +263,7 @@ def api(*args, token=None):
     return json.loads(command('gh', 'api', *args, env=env))
 
 
-def stage_build(repo, base, commit, *, pilot_branch=None):
+def stage_build(repo, base, commit, *, pilot_branch=None, rescue=False):
     branch = pilot_branch or stage_ref(base)
     endpoint = f'repos/{repo}/actions'
     pages = api('--paginate', '--slurp', f'{endpoint}/workflows/build.yml/runs?head_sha={commit}&branch={branch}&event=push&per_page=100')
@@ -272,8 +284,29 @@ def stage_build(repo, base, commit, *, pilot_branch=None):
     if run.get('status') != 'completed':
         return None
     run_id, attempt = run.get('id'), run.get('run_attempt')
-    if not (type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0 and run.get('conclusion') == 'success'):
-        raise ReleaseError('the exact staged build has not succeeded; re-run all five jobs before retrying')
+    if not (type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0):
+        raise ReleaseError('the exact staged build has no usable run identity')
+    if run.get('conclusion') != 'success':
+        # One rescue, and only where the caller is watching a run it can afford to wait for
+        # again: the whole run is re-run, not its failed jobs, because build.yml's five
+        # required jobs are independent and `build` alone uploads
+        # Release-candidate-{run_attempt}. Re-running one job would leave the other four on
+        # the old attempt and no artifact on the new one, so the attempt-2 receipt would
+        # contradict itself. Only a plain failure is rescued: a cancelled or timed-out run
+        # is not a red build.
+        if not rescue:
+            raise ReleaseError('the staged build has not succeeded; only the waiting check may re-run it')
+        if run.get('conclusion') != 'failure':
+            raise ReleaseError('the staged build ended ' + str(run.get('conclusion')) + ', which is not a red build to re-run')
+        if attempt > 1:
+            raise ReleaseError('the staged build failed again after its one re-run; a second red ends the chain')
+        if run_id in RESCUED_RUNS:
+            # The poll can read the completed first attempt again before the re-run starts.
+            # The flag is set before the call, so this cannot fire a second one.
+            return None
+        RESCUED_RUNS.add(run_id)
+        api('-X', 'POST', f'{endpoint}/runs/{run_id}/rerun')
+        return None
     attempt_endpoint = f'{endpoint}/runs/{run_id}/attempts/{attempt}'
     attempt_run = api(attempt_endpoint)
     if (not matches(attempt_run) or attempt_run.get('id') != run_id or attempt_run.get('run_attempt') != attempt
@@ -603,10 +636,11 @@ def main(args):
         base, sha = values
         if not SHA.fullmatch(base) or not SHA.fullmatch(sha):
             raise ReleaseError('invalid staged build input')
-        for _ in range(90):
-            if stage_build(repo, base, sha) is not None:
+        deadline = time.monotonic() + STAGE_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            if stage_build(repo, base, sha, rescue=True) is not None:
                 return
-            time.sleep(10)
+            time.sleep(STAGE_WAIT_INTERVAL)
         raise ReleaseError('exact staged commit checks timed out')
     elif mode == 'land':
         base, sha, version = values
