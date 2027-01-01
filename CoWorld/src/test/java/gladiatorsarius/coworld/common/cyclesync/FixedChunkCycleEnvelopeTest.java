@@ -156,4 +156,12 @@ class FixedChunkCycleEnvelopeTest {
 		var limited = new CycleEnvelopeCodec(new CycleEnvelopeCodec.Limits(envelopeBytes, 2, 2, 0, 2, 64, recordBytes));
 		return FixedChunkCycleEnvelope.encode(limited, 19, FIXED_ACTIVE, PREVIOUS, MIXED, List.of(A_RECORD, C_RECORD));
 	}
+
+	@Test
+	void theFirstSequenceIsAccepted() {
+		var decoded = CODEC.decode(FixedChunkCycleEnvelope.encode(CODEC, 1, FIXED_ACTIVE, PREVIOUS, MIXED,
+			List.of(A_RECORD, C_RECORD)));
+
+		assertEquals(1, decoded.header().sequence());
+	}
 }

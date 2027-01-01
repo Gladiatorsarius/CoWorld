@@ -38,7 +38,7 @@ public final class BatchCompression {
 		deflater.reset();
 		deflater.setInput(batch);
 		deflater.finish();
-		var out = new ByteArrayOutputStream(Math.max(32, batch.length / 2));
+		var out = new ByteArrayOutputStream();
 		byte[] chunk = new byte[CHUNK];
 		while (!deflater.finished()) {
 			int written = deflater.deflate(chunk);
@@ -59,7 +59,7 @@ public final class BatchCompression {
 		Inflater inflater = INFLATER.get();
 		inflater.reset();
 		inflater.setInput(compressed);
-		var out = new ByteArrayOutputStream(Math.min(Math.max(32, compressed.length * 2), maxBytes));
+		var out = new ByteArrayOutputStream();
 		byte[] chunk = new byte[CHUNK];
 		int total = 0;
 		try {

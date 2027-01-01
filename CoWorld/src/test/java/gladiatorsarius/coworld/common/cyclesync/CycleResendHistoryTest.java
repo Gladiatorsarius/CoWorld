@@ -37,4 +37,33 @@ class CycleResendHistoryTest {
 		assertArrayEquals(new byte[]{1, 2}, batch.encoded());
 		assertFalse(history.retain(1, new byte[]{9}, 1, 102));
 	}
+
+	@Test
+	void aLimitOfOneIsAllowedAndABatchThatExactlyFillsTheBudgetIsKept() {
+		var history = new CycleResendHistory(1, 1);
+		assertTrue(history.retain(1, new byte[]{1}, 1, 100));
+		assertArrayEquals(new byte[]{1}, history.resend(1, 1, 100).orElseThrow().getFirst().encoded());
+		assertThrows(IllegalArgumentException.class, () -> new CycleResendHistory(0, 1));
+		assertThrows(IllegalArgumentException.class, () -> new CycleResendHistory(1, 0));
+	}
+
+	@Test
+	void aBatchThatExactlyFillsTheRemainingBudgetEvictsNothing() {
+		var history = new CycleResendHistory(100, 5);
+		history.retain(1, new byte[]{1, 2}, 3, 100);
+		assertTrue(history.retain(2, new byte[]{3}, 2, 100), "a batch that fits the rest of the budget was refused");
+
+		assertEquals(2, history.resend(1, 2, 100).orElseThrow().size(), "an exact fit evicted a batch it did not need to");
+	}
+
+	@Test
+	void aZeroTickIsAcceptedAndCannotRewindTheClock() {
+		var history = new CycleResendHistory(5, 10);
+		history.retain(1, new byte[]{1}, 1, 100);
+
+		history.advanceClock(0);
+
+		assertArrayEquals(new byte[]{1}, history.resend(1, 1, 100).orElseThrow().getFirst().encoded());
+		assertThrows(IllegalArgumentException.class, () -> history.advanceClock(-1));
+	}
 }

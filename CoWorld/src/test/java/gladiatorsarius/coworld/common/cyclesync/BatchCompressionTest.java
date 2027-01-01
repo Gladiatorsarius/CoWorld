@@ -74,4 +74,12 @@ class BatchCompressionTest {
 	void theLevelIsTheFastOne() {
 		assertEquals(java.util.zip.Deflater.BEST_SPEED, BatchCompression.LEVEL);
 	}
+
+	@Test
+	void aBoundOfOneAllowsAOneByteBatch() {
+		var compressed = BatchCompression.compress(new byte[] {7});
+
+		assertArrayEquals(new byte[] {7}, BatchCompression.decompress(compressed, 1));
+		assertThrows(IllegalArgumentException.class, () -> BatchCompression.decompress(compressed, 0));
+	}
 }
