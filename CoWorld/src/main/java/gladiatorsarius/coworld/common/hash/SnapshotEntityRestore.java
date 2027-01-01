@@ -41,6 +41,9 @@ import java.util.UUID;
  * <p>Server thread only, at a paused tail.
  */
 public final class SnapshotEntityRestore {
+	/** How many identities one diagnostic line names, which keeps the line readable in a log. */
+	private static final int LOGGED_IDS = 8;
+
 	/** What one entity replacement did. Only {@link #REPLACED} means the chunk's entity set is the snapshot's. */
 	public enum Outcome {
 		REPLACED,
@@ -418,6 +421,17 @@ public final class SnapshotEntityRestore {
 		// of a surplus set is known.
 		var statusAtRemoval = chunkStatus(level, position);
 		var uncarriedAtRemoval = uncarried(level, position, memberIds);
+		// The count refusal compares a count with a set, so the two sides cannot be told apart from the count alone:
+		// the entities this chunk holds that the snapshot does not carry, and the identities the removal step is about
+		// to take out, are both logged here. An uncarried identity that is not in the removal set was never removed; one
+		// that is in both was handed to the removal and is still there, which is the level refusing to let go of it.
+		var uncarriedIdsAtRemoval = uncarriedIds(level, position, memberIds);
+		var removalIds = new ArrayList<String>();
+		for (Entity member : leaving) {
+			if (removalIds.size() == LOGGED_IDS) break;
+			removalIds.add(String.valueOf(member.getUUID()));
+		}
+		var removalSize = leaving.size();
 		try {
 			for (Entity leaving_entity : leaving) removed.add(leaving_entity.getUUID());
 			EntityRestoreCore.removeDeepestFirst(leaving);
@@ -427,8 +441,9 @@ public final class SnapshotEntityRestore {
 			var statusAfterAdds = chunkStatus(level, position);
 			if (uncarriedAtRemoval > 0 || uncarriedAtSweep > 0 || uncarriedAfterAdds > 0) {
 				CoWorldLog.info("[install] uncarried entities chunk={} removal_read={} sweep={} after_adds={}"
-					+ " status={} status_after={}", position.x() + "," + position.z(), uncarriedAtRemoval,
-					uncarriedAtSweep, uncarriedAfterAdds, statusAtRemoval, statusAfterAdds);
+					+ " status={} status_after={} removal={} removal_ids={} uncarried_ids={}",
+					position.x() + "," + position.z(), uncarriedAtRemoval, uncarriedAtSweep, uncarriedAfterAdds,
+					statusAtRemoval, statusAfterAdds, removalSize, removalIds, uncarriedIdsAtRemoval);
 			} else {
 				CoWorldLog.debug("[install] uncarried entities chunk={} removal_read=0 sweep=0 after_adds=0 status={}"
 					+ " status_after={}", position.x() + "," + position.z(), statusAtRemoval, statusAfterAdds);
@@ -466,6 +481,24 @@ public final class SnapshotEntityRestore {
 			if (!memberIds.contains(candidate.getUUID())) count++;
 		}
 		return count;
+	}
+
+	/**
+	 * The identities of the chunk's entities this snapshot does not carry, up to what one log line holds.
+	 *
+	 * <p>Diagnostic only: the count refusal names a count on one side and a set on the other, and which entities the
+	 * uncarried count is made of is what decides whether the removal step ever held them.
+	 */
+	private static List<String> uncarriedIds(ServerLevel level, ChunkPos position, Set<UUID> memberIds) {
+		var ids = new ArrayList<String>();
+		for (Entity candidate : level.getEntities(EntityTypeTest.forClass(Entity.class),
+				entity -> !entity.isRemoved() && entity.chunkPosition().equals(position)
+					&& !(entity instanceof net.minecraft.world.entity.player.Player))) {
+			if (memberIds.contains(candidate.getUUID())) continue;
+			if (ids.size() == LOGGED_IDS) break;
+			ids.add(String.valueOf(candidate.getUUID()));
+		}
+		return ids;
 	}
 
 	/** The status this chunk reports for itself, which is the value that leads the entity manager's own record of it. */
