@@ -19,6 +19,15 @@ class SustainedPingCounterTest {
 	}
 
 	@Test
+	void aZeroCapCountsEveryPositiveSample() {
+		SustainedPingCounter counter = new SustainedPingCounter(0, 100, INTERVAL);
+
+		counter.record(1);
+
+		assertEquals(INTERVAL, counter.ticksAbove());
+	}
+
+	@Test
 	void samplesAboveTheCapAddOneIntervalEach() {
 		SustainedPingCounter counter = new SustainedPingCounter(70, 100, INTERVAL);
 
