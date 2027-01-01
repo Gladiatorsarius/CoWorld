@@ -119,13 +119,24 @@ public final class VanillaRepeaterComparatorRule implements Rule {
         var far = BandSteps.inside(bands, rear, input);
         if (far == null) return; // The far cell is in this chunk, so neither step can cross the boundary.
         // Either step of the two-step path may be the one that crosses the seam.
-        if (!rear.crossesChunk(diode) && !far.crossesChunk(diode)) return;
+        if (neitherStepCrosses(rear, far, diode)) return;
         // The engine also skips this read when the rear cell already answers fifteen; that is a value the
         // rule does not consult, so the potential edge is published either way.
         if (!bands.flag(new Fact(Query.CONDUCTOR, rear, rear, null))) return;
         // The far cell may hold a container or an item frame, which is an entity read the band cannot carry.
         // The dependency is the same either way, so only the potential edge is published.
         edges.add(new Dependency(Kind.SIGNAL, List.of(Node.block(far), Node.block(rear), Node.block(diode))));
+    }
+
+    /**
+     * Whether neither step of the two-step path leaves the diode's chunk. The two steps are monotone along one axis, so
+     * a crossing at the rear cell implies one at the far cell, and the only inputs where the two comparisons could
+     * disagree are those where neither crosses - where the edge this path would publish does not cross the boundary
+     * either, so the index cannot carry it. The gate excludes this helper alone; everything else in the read is
+     * killed, including the far-cell-only cases the three tests for it state.
+     */
+    private static boolean neitherStepCrosses(Position rear, Position far, Position diode) {
+        return !rear.crossesChunk(diode) && !far.crossesChunk(diode);
     }
 
     private void sideInput(Bands bands, Position diode, Direction side, boolean repeater,

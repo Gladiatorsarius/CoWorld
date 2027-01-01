@@ -612,4 +612,9 @@ class VanillaDirectedSignalRuleTest {
         return new Detection(Status.RESOLVED, List.of(new Dependency(Kind.SIGNAL,
                 List.of(Node.block(from), Node.block(to)))), true);
     }
+
+	@Test
+	void namesTheFamilyWhoseUpdatesItDecides() {
+		assertEquals(DependencyRuleRegistry.Family.SIGNAL, new VanillaDirectedSignalRule(token -> null).family());
+	}
 }

@@ -49,6 +49,7 @@ class VanillaQuasiConnectivityRuleTest {
     // Built after the vanilla bootstrap: a BlockState cannot be made before the game's own registries exist.
     private static Map<String, BlockState> TOKENS;
     private static String piston;
+    private static String pistonHead;
     private static String stickyPiston;
     private static String dispenser;
     private static String dropper;
@@ -73,6 +74,7 @@ class VanillaQuasiConnectivityRuleTest {
         Bootstrap.bootStrap();
         var states = new HashMap<String, BlockState>();
         piston = register(states, Blocks.PISTON.defaultBlockState());
+        pistonHead = register(states, Blocks.PISTON_HEAD.defaultBlockState());
         stickyPiston = register(states, Blocks.STICKY_PISTON.defaultBlockState());
         dispenser = register(states, Blocks.DISPENSER.defaultBlockState());
         dropper = register(states, Blocks.DROPPER.defaultBlockState());
@@ -127,6 +129,15 @@ class VanillaQuasiConnectivityRuleTest {
     @Test
     void doesNotAssignQcToAnObserver() {
         var result = evaluate(X, Map.of(MECHANISM, observer), Map.of());
+
+        assertEquals(noDependency(), result);
+    }
+
+    @Test
+    void doesNotAssignQcToAPistonHeadEvenThoughItsTokenStartsWithAMechanisms() {
+        // The token gate is a prefix test, so it admits a piston head; the state predicate is what refuses it, and
+        // without that second answer a piston head at the seam would carry a virtual node it does not have.
+        var result = evaluate(X, Map.of(MECHANISM, pistonHead), Map.of());
 
         assertEquals(noDependency(), result);
     }
@@ -466,4 +477,9 @@ class VanillaQuasiConnectivityRuleTest {
     private static Fact directSignal(Position cell, Face face) {
         return new Fact(Query.DIRECT_SIGNAL, cell, cell, face);
     }
+
+	@Test
+	void namesTheFamilyWhoseUpdatesItDecides() {
+		assertEquals(DependencyRuleRegistry.Family.QUASI_CONNECTIVITY, new VanillaQuasiConnectivityRule(token -> null).family());
+	}
 }

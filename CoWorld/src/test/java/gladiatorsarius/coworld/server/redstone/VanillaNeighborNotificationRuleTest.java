@@ -201,4 +201,9 @@ class VanillaNeighborNotificationRuleTest {
     private static Dependency update(Position sender, Position receiver) {
         return new Dependency(Kind.UPDATE, List.of(Node.block(sender), Node.block(receiver)));
     }
+
+	@Test
+	void namesTheFamilyWhoseUpdatesItDecides() {
+		assertEquals(DependencyRuleRegistry.Family.UPDATES_OBSERVERS, new VanillaNeighborNotificationRule(token -> null).family());
+	}
 }

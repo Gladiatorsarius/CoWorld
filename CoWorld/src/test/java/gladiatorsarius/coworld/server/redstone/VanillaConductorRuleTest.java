@@ -567,4 +567,9 @@ class VanillaConductorRuleTest {
     private static BlockState diode(Block block, Direction facing) {
         return block.defaultBlockState().setValue(DiodeBlock.FACING, facing);
     }
+
+	@Test
+	void namesTheFamilyWhoseUpdatesItDecides() {
+		assertEquals(DependencyRuleRegistry.Family.CONDUCTORS, new VanillaConductorRule(token -> null).family());
+	}
 }
