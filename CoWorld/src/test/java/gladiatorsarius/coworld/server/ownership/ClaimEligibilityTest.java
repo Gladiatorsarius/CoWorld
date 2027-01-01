@@ -213,6 +213,35 @@ class ClaimEligibilityTest {
         assertEquals("the destination is no longer a candidate", destinationLeft.refusal(offer(1)),
             "the child that won the round is not a candidate any more");
 
+        // With nobody else in the candidate list, "no candidate is the destination" is also what a guard that never
+        // compared sessions at all would answer - the empty list hides the comparison. One stranger in the list makes
+        // the guard answer the question it is written to answer.
+        var stranger = UUID.randomUUID();
+        var othersOnly = new ClaimEligibility(emptyTopology, ledger, arbiter, () -> new Facts() {
+            @Override
+            public List<Claimant> candidates() {
+                return List.of(new Claimant(stranger, PLAYER, NEAR, 8, true, true));
+            }
+
+            @Override
+            public boolean caughtUp(UUID sessionId, TransferUnit unit) {
+                return true;
+            }
+
+            @Override
+            public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
+                return false;
+            }
+
+            @Override
+            public Position ownerPosition(UUID sessionId) {
+                return NEAR;
+            }
+        });
+        othersOnly.remember(List.of(new Won(offer(1), sample())));
+        assertEquals("the destination is no longer a candidate", othersOnly.refusal(offer(1)),
+            "a candidate list full of other children still refuses a destination that is not among them");
+
         var tracked = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
         resolveBothSides(tracked);
         var pinned = new ClaimEligibility(tracked, ledger, arbiter, () -> factsWithSession(true));
@@ -465,6 +494,25 @@ class ClaimEligibilityTest {
 
     private static Offer offer(long id) {
         return new Offer(id, UNIT, RealServer.INSTANCE, new SubServer(SESSION), Map.of(A, 1L, B, 1L), 100);
+    }
+
+    @Test
+    void nothingRefusesAnEligibleWinAndItReportsTheMembersItWon() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var won = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12),
+            ClaimEligibilityTest::claiming);
+        eligibility.remember(List.of(won));
+
+        assertNull(eligibility.refusal(won.offer()),
+            "a destination that is still a candidate, with its away evidence intact and its members free, "
+                + "is refused by nothing - a guard that fires here refuses every claim");
+        assertEquals(List.copyOf(UNIT.chunks()), ClaimEligibility.members(won),
+            "the members a caller may report are the won unit's own, not an empty list");
     }
 
     private static Sample sample() {
