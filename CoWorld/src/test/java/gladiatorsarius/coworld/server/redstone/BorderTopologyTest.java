@@ -257,7 +257,9 @@ class BorderTopologyTest {
             generations.put(A, 1L);
             owned.ownershipMoved(DIMENSION, A);
 
-            assertEquals("DEBUG", capture.only("[redstone] ownership answer behind the stamp"));
+            // CoWorldLog.debug emits at INFO: the level is gated by the configured debug switch, not by the event
+            // level, which is what keeps a debug line visible without depending on the backend's own filtering.
+            assertEquals("INFO", capture.only("[redstone] ownership answer behind the stamp"));
             var line = capture.lines().getFirst().message();
             assertTrue(line.contains("dimension=" + DIMENSION), line);
             assertTrue(line.contains("chunk=" + A.x() + "," + A.z()), line);
@@ -276,6 +278,32 @@ class BorderTopologyTest {
             owned.ownershipMoved(DIMENSION, A);
             assertEquals(2, capture.lines().size(), "a re-stamp starts a new episode, and it is reported: "
                 + capture.lines());
+        } finally {
+            gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
+        }
+    }
+
+    @Test
+    void reportsAgainWhenAChunkIsTrackedAgainAfterBeingRetired() {
+        var generations = new java.util.HashMap<Chunk, Long>();
+        var owned = ownedBy(generations);
+        generations.put(A, 2L);
+        owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            generations.put(A, 1L);
+            owned.ownershipMoved(DIMENSION, A);
+            assertEquals(1, capture.lines().size(), "the first episode is reported: " + capture.lines());
+
+            // A retired chunk is not tracked, so the episode it was in goes with it: tracked again, the same answer
+            // is a new episode and is reported again.
+            owned.retire(DIMENSION, A);
+            owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+            generations.put(A, 0L);
+            owned.ownershipMoved(DIMENSION, A);
+
+            assertEquals(2, capture.lines().size(), "a chunk tracked again is a new episode: " + capture.lines());
         } finally {
             gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
         }
