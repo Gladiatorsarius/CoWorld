@@ -233,6 +233,16 @@ class BorderTopologyTest {
 
         assertEquals(observed, owned.ownershipMoved(DIMENSION, A),
             "the graph keeps the newer stamp, so a revision below it would leave the two disagreeing");
+        assertEquals(observed, owned.ownershipMoved(DIMENSION, A),
+            "a repeated answer behind the stamp keeps it too, and is reported once rather than on every ask");
+
+        generations.put(A, 3L);
+        var moved = owned.ownershipMoved(DIMENSION, A);
+        assertEquals(3L, moved.generation(), "an answer ahead of the stamp is a move and re-stamps the chunk");
+
+        generations.put(A, 2L);
+        assertEquals(moved, owned.ownershipMoved(DIMENSION, A),
+            "a new episode behind the new stamp keeps the newer one as well");
     }
 
     private static Summary band(Boundary boundary, Chunk chunk, Revision revision) {
