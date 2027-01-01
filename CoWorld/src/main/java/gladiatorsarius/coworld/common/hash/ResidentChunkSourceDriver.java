@@ -101,15 +101,23 @@ public final class ResidentChunkSourceDriver {
 		boolean accepted = false;
 		try {
 			Output output;
-			if (pending.track == null) {
-				var started = ResidentChunkSourceTrack.startAtTickTail(level, pending.chunk, pending.scope,
-					pending.selected, pending.first, entities, pending.partitions, limits, () -> current(pending));
-				pending.track = started.track();
-				output = new Baseline(pending.scope, started);
-			} else {
-				var change = pending.track.captureNextAtTickTail(logical, entities);
-				output = change.isPresent() ? new Changed(change.orElseThrow())
-					: new CheckedUnchanged(pending.scope, pending.track.boundary());
+			try {
+				if (pending.track == null) {
+					var started = ResidentChunkSourceTrack.startAtTickTail(level, pending.chunk, pending.scope,
+						pending.selected, pending.first, entities, pending.partitions, limits, () -> current(pending));
+					pending.track = started.track();
+					output = new Baseline(pending.scope, started);
+				} else {
+					var change = pending.track.captureNextAtTickTail(logical, entities);
+					output = change.isPresent() ? new Changed(change.orElseThrow())
+						: new CheckedUnchanged(pending.scope, pending.track.boundary());
+				}
+			} catch (ResidentChunkSourceTrack.SourceExpired expired) {
+				// The track says the capture was not authorized and cannot say which of the conditions failed, because it
+				// only holds a boolean. The reason is what the next run needs: a child that owns a unit and never
+				// simulates it turns on exactly which one expired (run 53192450985: every cycle capture dropped with the
+				// one message, no chunk tracking line, and no way to tell an unloaded chunk from a replaced attempt).
+				throw new ResidentChunkSourceTrack.SourceExpired(expired.getMessage() + ": " + expiry(pending));
 			}
 			accepted = pending.sink.accept(attempt, output) && current(pending);
 			return accepted;
@@ -139,6 +147,22 @@ public final class ResidentChunkSourceDriver {
 
 	private boolean current(Pending pending) {
 		return resident(pending) && pending.current.getAsBoolean() && resident(pending);
+	}
+
+	/**
+	 * Which condition refused the capture, named. It is the same check {@link #current(Pending)} makes, in the order it
+	 * makes it, so the reason describes the condition that actually failed.
+	 */
+	private String expiry(Pending pending) {
+		if (active != pending) return "another attempt is active for this chunk";
+		if (level.getServer().getLevel(level.dimension()) != level) return "the level is not this server's";
+		if (pending.chunk.getLevel() != level) return "the chunk belongs to another level";
+		var pos = pending.chunk.getPos();
+		if (level.getChunkSource().getChunkNow(pos.x(), pos.z()) != pending.chunk) {
+			return "the chunk is not loaded or was replaced";
+		}
+		if (!pending.current.getAsBoolean()) return "the caller's authority says no";
+		return "no condition is failing now";
 	}
 
 	private boolean resident(Pending pending) {
