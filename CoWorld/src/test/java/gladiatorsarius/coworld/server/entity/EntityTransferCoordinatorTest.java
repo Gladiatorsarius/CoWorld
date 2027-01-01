@@ -814,15 +814,37 @@ class EntityTransferCoordinatorTest {
 		var roster = new Roster().at(LEAD, 1, 1).riding(LEAD, player);
 		roster.players.add(player);
 		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
 		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
-
 		try (var capture = CapturedLog.attach("CoWorldServer")) {
 			coordinator.tick(OVERWORLD, 41, roster, committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
 
 			assertEquals(List.of("INFO [entity] group not sent dimension=minecraft:overworld lead=" + LEAD
 				+ " reason=player passenger"), capture.lines().stream().map(Object::toString).toList(),
 				"the reason a group was not sent was not reported");
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
 		}
 	}
 
+
+	@Test
+	void aSentGroupReportsWhatItSent() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED),
+				states(true));
+
+			assertEquals(List.of("INFO [entity] group sent dimension=minecraft:overworld lead=" + LEAD
+				+ " members=2 tick=41 attempt=1"), capture.lines().stream().map(Object::toString).toList(),
+				"what was sent was not reported");
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
 }
