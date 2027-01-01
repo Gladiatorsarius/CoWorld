@@ -162,6 +162,79 @@ class BorderTopologyTest {
         return topology.observe(DIMENSION, MIN_Y, HEIGHT, chunk);
     }
 
+    /** A topology whose revisions are stamped from these generations, the way the server stamps them from its ledger. */
+    private BorderTopology ownedBy(Map<Chunk, Long> generations) {
+        var owned = new BorderTopology(registry(Coverage.COMPLETE, bands -> cross(bands.boundary())));
+        owned.generation((dimension, chunk) -> generations.getOrDefault(chunk, 0L));
+        return owned;
+    }
+
+    @Test
+    void stampsEveryRevisionWithTheGenerationTheOwnershipAnswers() {
+        var generations = new java.util.HashMap<Chunk, Long>();
+        var owned = ownedBy(generations);
+        generations.put(A, 3L);
+
+        assertEquals(3L, owned.observe(DIMENSION, MIN_Y, HEIGHT, A).generation(),
+            "a chunk that starts being tracked is stamped with the generation it is held at");
+
+        generations.put(A, 4L);
+        assertEquals(4L, owned.revise(DIMENSION, A).generation(),
+            "a block change reads the generation too, so the capture after it is read under the same owner");
+    }
+
+    @Test
+    void reStampsAChunkWhoseOwnerMovedAndDropsWhatItsBandsDecided() {
+        var generations = new java.util.HashMap<Chunk, Long>();
+        var owned = ownedBy(generations);
+        var first = owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        var second = owned.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        owned.accept(band(EAST, A, first));
+        assertEquals(Status.RESOLVED, owned.accept(band(EAST, B, second)));
+
+        generations.put(A, 1L);
+        var moved = owned.ownershipMoved(DIMENSION, A);
+
+        assertEquals(1L, moved.generation());
+        assertNull(owned.summary(DIMENSION, EAST, A), "a band read under the previous owner is not evidence now");
+        assertEquals(Status.MISSING, owned.status(DIMENSION, EAST), "its boundary waits for both sides again");
+        assertNotNull(owned.summary(DIMENSION, EAST, B), "the side that did not move keeps its band");
+    }
+
+    @Test
+    void answersAChunkWhoseOwnerDidNotMoveUnchanged() {
+        var generations = new java.util.HashMap<Chunk, Long>();
+        var owned = ownedBy(generations);
+        owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        var second = owned.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        generations.put(A, 1L);
+        var moved = owned.ownershipMoved(DIMENSION, A);
+        owned.accept(band(EAST, A, moved));
+        owned.accept(band(EAST, B, second));
+
+        assertEquals(moved, owned.ownershipMoved(DIMENSION, A),
+            "a chunk the ledger still holds at this generation pays no revision for the ask");
+        assertEquals(Status.RESOLVED, owned.status(DIMENSION, EAST), "the evidence it just accepted stays");
+    }
+
+    @Test
+    void answersNoRevisionForAChunkItDoesNotTrack() {
+        assertNull(topology.ownershipMoved(DIMENSION, A));
+    }
+
+    @Test
+    void keepsTheNewerStampWhenTheAnswerWouldMoveItBackwards() {
+        var generations = new java.util.HashMap<Chunk, Long>();
+        var owned = ownedBy(generations);
+        generations.put(A, 2L);
+        var observed = owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+
+        generations.put(A, 1L);
+
+        assertEquals(observed, owned.ownershipMoved(DIMENSION, A),
+            "the graph keeps the newer stamp, so a revision below it would leave the two disagreeing");
+    }
+
     private static Summary band(Boundary boundary, Chunk chunk, Revision revision) {
         return new Summary(DIMENSION, boundary, chunk, revision, ID, MIN_Y, MIN_Y + HEIGHT, Map.of());
     }

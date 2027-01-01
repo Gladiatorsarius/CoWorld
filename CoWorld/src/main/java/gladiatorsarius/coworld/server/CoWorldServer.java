@@ -1444,6 +1444,21 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * The generation the ledger holds one chunk at, which every topology revision of it is stamped with: a band read
+	 * under the previous owner is not evidence about the state this server would read now, so the revision a capture
+	 * is taken at has to name the generation the ledger granted. Without a ledger - offloading disabled, or a
+	 * sub-server process - no chunk has ever moved, so every chunk is at generation zero.
+	 */
+	private static long ownershipGeneration(String dimension,
+			gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk chunk) {
+		var spine = ownership;
+		if (spine == null) return 0L;
+		var key = Identifier.tryParse(dimension);
+		if (key == null) return 0L;
+		return spine.ledger().ownership(key, new ChunkPos(chunk.x(), chunk.z())).generation();
+	}
+
+	/**
 	 * The live facts a hand-back's stop-time rule reads: the old owner's player chunk, and whether an unmodded player
 	 * stands in a member. Both are sampled when the stop is decided, never cached across ticks.
 	 */
@@ -2383,6 +2398,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		// A chunk a unit of this server simulates is a seam this server cannot read: its band is not captured
 		// here, so the graph must not read an untracked neighbour it owns as the edge of the tracked region.
 		topology.ownedElsewhere(CoWorldServer::ownedByAUnit);
+		// A band read while another owner simulated the chunk is not evidence about the state this server would read
+		// now, so every revision carries the generation the ledger holds the chunk at.
+		topology.generation(CoWorldServer::ownershipGeneration);
 		return new BorderBandCaptureDriver(topology, rules);
 	}
 

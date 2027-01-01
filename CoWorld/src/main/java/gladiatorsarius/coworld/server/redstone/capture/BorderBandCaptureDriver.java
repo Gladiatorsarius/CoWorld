@@ -419,6 +419,24 @@ public final class BorderBandCaptureDriver {
         return level != null && level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) != null;
     }
 
+    /**
+     * The revision a side is read at, with a chunk whose committed ownership moved re-stamped first.
+     *
+     * <p>A revision is per chunk, so a re-stamp drops this chunk's side of all four of its boundaries, not only the
+     * one this visit is reading. Every one of them is marked, exactly as a block change marks them: a boundary left
+     * with a dropped side and no mark never resolves again, because nothing about it changed to mark it later. The
+     * mark this visit takes for its own boundary is spent on the next pass, which finds both sides held and reads
+     * nothing.
+     */
+    private Revision restamped(String dimension, Chunk chunk) {
+        var before = topology.revision(dimension, chunk);
+        var revision = topology.ownershipMoved(dimension, chunk);
+        if (before != null && !before.equals(revision)) {
+            markDirty(dimension, chunk);
+        }
+        return revision;
+    }
+
     private Outcome visit(MinecraftServer server, Tracked tracked, int budget) {
         var dimension = tracked.dimension();
         var boundary = tracked.boundary();
@@ -435,7 +453,11 @@ public final class BorderBandCaptureDriver {
                 complete = false;
                 break;
             }
-            var revision = topology.revision(dimension, chunk);
+            // Ownership moving is not a block change, so nothing in the level marked this boundary for it. The stamp
+            // is taken before the read: a side whose chunk moved owner is re-read at the generation the ledger holds
+            // it at, instead of this visit accepting the band the previous owner left here and handing it to a
+            // decision that compares that generation with the ledger's.
+            var revision = restamped(dimension, chunk);
             if (revision == null) {
                 // Not tracked yet, so this side cannot be read. The visit is not done: the boundary waits for
                 // that side to be tracked instead of being dropped with no verdict at all.

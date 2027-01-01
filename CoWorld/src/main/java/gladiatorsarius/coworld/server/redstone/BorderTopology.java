@@ -30,6 +30,10 @@ import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
  * is dropped rather than evaluated, because a band of a chunk this server does not hold cannot be proven
  * current. A boundary is evaluated only once both of its sides have a current summary.
  *
+ * <p>A revision also carries the generation the ownership ledger holds its chunk at, so a band read under the
+ * previous owner is refused by the same rule that refuses one from before a reload: a chunk that moved owner starts
+ * a new generation, and every summary of it from before the move stops matching.
+ *
  * <p>One instance is confined to the server thread that captures and evaluates bands.
  */
 public final class BorderTopology {
@@ -123,6 +127,28 @@ public final class BorderTopology {
         return ownedElsewhere.test(dimension, chunk);
     }
 
+    /**
+     * The committed ownership generation of a chunk this server tracks, asked per dimension. A generation is one
+     * owner's own history of a chunk, so the generation a revision carries is the one every summary of it is read
+     * under.
+     */
+    private java.util.function.ToLongBiFunction<String, Chunk> ownershipGeneration = (dimension, chunk) -> 0L;
+
+    /**
+     * Installs the generation answer every revision is stamped with: the generation the ownership ledger holds a chunk
+     * at. Without one every chunk stays at generation zero, which is what a server that never hands a chunk over
+     * holds. A chunk that moves owner starts a new generation here in the same step the ledger grants it, so a band
+     * read under the previous owner is never evidence about the state the chunk's next owner would read.
+     */
+    public void generation(java.util.function.ToLongBiFunction<String, Chunk> oracle) {
+        this.ownershipGeneration = Objects.requireNonNull(oracle);
+    }
+
+    /** The generation a new revision of this chunk is stamped with, as the installed oracle answers it. */
+    private long generationOf(String dimension, Chunk chunk) {
+        return ownershipGeneration.applyAsLong(dimension, chunk);
+    }
+
     private static final class DimensionStore {
         private final BorderBandIndex index;
         private final RedstoneSetGraph graph;
@@ -162,7 +188,7 @@ public final class BorderTopology {
         if (tracked != null) {
             return tracked;
         }
-        var revision = new Revision(0, ++store.version);
+        var revision = new Revision(generationOf(dimension, chunk), ++store.version);
         store.revisions.put(chunk, revision);
         store.sides.put(chunk, Sides.of(chunk));
         store.graph.observe(chunk, revision);
@@ -210,7 +236,41 @@ public final class BorderTopology {
         if (sides == null) {
             return null;
         }
-        var revision = new Revision(0, ++store.version);
+        return restamp(store, chunk, sides, generationOf(dimension, chunk));
+    }
+
+    /**
+     * Re-stamps a tracked chunk at the generation the ownership ledger holds it at now, and drops the evidence that
+     * was read under the previous one. Ownership moving is not a block change: nothing inside the level marks a
+     * boundary for it, so a caller has to ask before it reads a band. A summary captured while another owner
+     * simulated the chunk describes that owner's state, not the one this server would read now, so the summaries and
+     * statuses of every boundary it takes part in go with the generation they were read at.
+     *
+     * <p>Idempotent: a chunk the ledger still holds at the generation its revision carries is answered unchanged, so a
+     * caller may ask before every capture without paying a revision for it. An answer that would move the stamp
+     * backwards is answered the same way, because the graph keeps the newer stamp and a revision below it would leave
+     * the store and the graph disagreeing about the same chunk. A revision does not change the tracked set, so the
+     * cached boundary list of the claim round survives it, exactly as {@link #revise} leaves it.
+     *
+     * @return the revision the chunk is at now, or null when this dimension does not track it
+     */
+    public Revision ownershipMoved(String dimension, Chunk chunk) {
+        var store = dimensions.get(dimension);
+        var sides = store == null ? null : store.sides.get(chunk);
+        if (sides == null) {
+            return null;
+        }
+        var current = store.revisions.get(chunk);
+        long generation = generationOf(dimension, chunk);
+        if (current != null && generation <= current.generation()) {
+            return current;
+        }
+        return restamp(store, chunk, sides, generation);
+    }
+
+    /** One new revision for a tracked chunk, with every summary and status its four sides decided dropped with it. */
+    private Revision restamp(DimensionStore store, Chunk chunk, Sides sides, long generation) {
+        var revision = new Revision(generation, ++store.version);
         store.revisions.put(chunk, revision);
         store.graph.observe(chunk, revision);
         for (var band : sides.bands()) {
