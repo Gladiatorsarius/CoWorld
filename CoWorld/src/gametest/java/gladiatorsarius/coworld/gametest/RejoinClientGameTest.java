@@ -100,6 +100,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			int askedBefore = capture.count(ClientChain.REJOIN_ASKED);
 			int answeredBefore = capture.count(ClientChain.REJOIN_ANSWERED);
 			int gaveUpBefore = capture.count(ClientChain.REJOIN_HAND_BACK_NO_ANSWER);
+			int noRouteBefore = capture.count(ClientChain.REJOIN_HAND_BACK_NO_ROUTE);
 			int declaredBefore = capture.count(ClientChain.REJOIN_DECLARED);
 			ClientChain.leave(context);
 			// The question belongs to the session that is ending, not to the one that follows it: this child is the only
@@ -113,17 +114,23 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			// The answer needs a child that is still running to give it. A child that handed back and died before the
 			// leave leaves the question unanswerable, and that is a different failure from a question that was asked and
 			// ignored: it is named here rather than waited out, because the wait would report the ask as the fault.
-			awaitWayOutAnswer(context, capture, answeredBefore, gaveUpBefore);
-			String onTheWayOut = capture.lastContaining(ClientChain.REJOIN_ANSWERED);
-			if (count(onTheWayOut, "chunks") <= 0) {
-				throw new AssertionError("rejoin: the child produced none of the chunks the session before it held ("
-					+ onTheWayOut + "), so a rejoin after it can reuse nothing and the real server sends every chunk"
-					+ " again. The child's own log is " + ClientChain.childLog());
+			awaitWayOutAnswer(context, capture, answeredBefore, gaveUpBefore, noRouteBefore);
+			// A question that never reached the child is not owed an answer, so the rejoin keeps what the previous
+			// session answered instead of a fresh one. That path has no chunks line to read and no wait to prove; the
+			// handback line naming it is the proof it was taken, and the declaration below is what carries the rejoin.
+			boolean noRoute = capture.count(ClientChain.REJOIN_HAND_BACK_NO_ROUTE) > noRouteBefore;
+			if (!noRoute) {
+				String onTheWayOut = capture.lastContaining(ClientChain.REJOIN_ANSWERED);
+				if (count(onTheWayOut, "chunks") <= 0) {
+					throw new AssertionError("rejoin: the child produced none of the chunks the session before it held ("
+						+ onTheWayOut + "), so a rejoin after it can reuse nothing and the real server sends every chunk"
+						+ " again. The child's own log is " + ClientChain.childLog());
+				}
+				ClientChain.await(context, capture, List.of(ClientChain.REJOIN_HAND_BACK_ANSWER), List.of(),
+					ClientChain.CHILD_TIMEOUT_TICKS,
+					"rejoin: the handback did not wait for the answer it asked for, so the child may have been stopped"
+						+ " before it said what it holds");
 			}
-			ClientChain.await(context, capture, List.of(ClientChain.REJOIN_HAND_BACK_ANSWER), List.of(),
-				ClientChain.CHILD_TIMEOUT_TICKS,
-				"rejoin: the handback did not wait for the answer it asked for, so the child may have been stopped before"
-					+ " it said what it holds");
 			ClientChain.join(context, capture);
 			// The child this join runs is the only thing that still holds the chunks of the session before it, and it is
 			// launched from the cache the rejoin declared. A rejoin that launches no child has nothing to ask, so a
@@ -236,9 +243,13 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 	 * and this step reports it as one instead of timing out as though the question had never been put.
 	 */
 	private static void awaitWayOutAnswer(ClientGameTestContext context, ClientChain.Capture capture, int answeredBefore,
-			int gaveUpBefore) {
+			int gaveUpBefore, int noRouteBefore) {
 		for (int waited = 0; waited <= ClientChain.CHILD_TIMEOUT_TICKS; waited += 10) {
 			if (capture.count(ClientChain.REJOIN_ANSWERED) > answeredBefore) return;
+			// The ask reached nothing, so no answer was ever owed: the child's link was already closed when the frames
+			// went out. The rejoin declares what the previous session answered, and that is the state the chain is in -
+			// not a fault, and not a wait.
+			if (capture.count(ClientChain.REJOIN_HAND_BACK_NO_ROUTE) > noRouteBefore) return;
 			// The handback stops the child once its bound is spent, so an answer after that is not coming: the step
 			// fails here with the cause rather than waiting out a child that is already gone.
 			if (capture.count(ClientChain.REJOIN_HAND_BACK_NO_ANSWER) > gaveUpBefore) {

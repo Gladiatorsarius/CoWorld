@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * The questions a client asks its own child about the chunks it cached, and when the answers are all in.
@@ -33,10 +33,17 @@ public final class ChildHashQuestions {
 	/**
 	 * Ask the child about every chunk of the area.
 	 *
+	 * <p>The caller says whether each message actually went. A question that never left is not owed an answer: the
+	 * child cannot reply to a frame it never received, and waiting for one turned a teardown race into a handback that
+	 * waited out its whole window (run 53124710495: five frames failed with `no child link` and the ask still reported
+	 * `messages=5`, then `answered=false waited=300`). So only delivered messages are counted as outstanding, and a
+	 * question that reached nothing leaves nothing pending.
+	 *
 	 * @param perMessage how many chunks one message may name, from 1 to {@link HashRelay#MAX_CHUNKS}
-	 * @return how many messages were sent
+	 * @param send hands one message over, and answers whether it went
+	 * @return how many messages actually went
 	 */
-	public int ask(ActiveCacheArea area, int perMessage, Consumer<HashRelay.Request> send) {
+	public int ask(ActiveCacheArea area, int perMessage, Predicate<HashRelay.Request> send) {
 		Objects.requireNonNull(area, "area");
 		Objects.requireNonNull(send, "send");
 		if (perMessage < 1 || perMessage > HashRelay.MAX_CHUNKS) {
@@ -49,14 +56,13 @@ public final class ChildHashQuestions {
 		for (ChunkPos position : positions) {
 			batch.add(new HashRelay.Ask(position.x(), position.z()));
 			if (batch.size() < perMessage) continue;
-			send.accept(new HashRelay.Request(area.dimension(), List.copyOf(batch)));
-			sent++;
+			if (send.test(new HashRelay.Request(area.dimension(), List.copyOf(batch)))) sent++;
 			batch = new ArrayList<>(perMessage);
 		}
 		if (!batch.isEmpty()) {
-			send.accept(new HashRelay.Request(area.dimension(), List.copyOf(batch)));
-			sent++;
+			if (send.test(new HashRelay.Request(area.dimension(), List.copyOf(batch)))) sent++;
 		}
+		if (sent == 0) return 0;
 		outstanding.merge(area.dimension(), sent, Integer::sum);
 		return sent;
 	}
