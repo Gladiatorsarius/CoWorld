@@ -471,9 +471,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					serverPropertiesFile(server.getServerDirectory()), config.subserverPropertyCarry())
 				: java.util.Map.of();
 			if (sessions != null) {
-				snapshotSessions = new SnapshotSessions(server, sessions, (session, dimension) ->
-					handovers == null ? java.util.List.of()
-						: handovers.preparing(new OwnershipLedger.SubServer(session), dimension));
+				snapshotSessions = new SnapshotSessions(server, sessions, this::declaredBeforeView);
 				var snapshotMarks = new ServerChunkMarks();
 				ServerChunkMarks.install(snapshotMarks);
 				chunkCaptures = new ServerChunkCaptures(
@@ -2345,9 +2343,34 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		}
 	}
 
+	/**
+	 * The chunks a session is waiting on and cannot get any other way, ahead of its view square: the unit it is
+	 * preparing, and every chunk it declared it still holds.
+	 *
+	 * <p>A declared chunk settles only from a capture this server sends for it - {@code RejoinHashExchange.settle}
+	 * answers nothing without one - so a declaration waits on the plan exactly as a preparation does. Leaving those chunks
+	 * in view order made a rejoin's declaration settle at the speed of the square: run 53063696483 declared 53 chunks,
+	 * settled 10 in the second it arrived, and the other 43 never settled inside the test's window, while main's green run
+	 * settled every declaration completely and at once. A client that has just rejoined is waiting on every one of them,
+	 * which is the same reason a preparing unit goes first.
+	 */
+	private java.util.List<net.minecraft.world.level.ChunkPos> declaredBeforeView(UUID session, Identifier dimension) {
+		var preparing = handovers == null ? java.util.List.<net.minecraft.world.level.ChunkPos>of()
+			: handovers.preparing(new OwnershipLedger.SubServer(session), dimension);
+		var exchange = rejoinHashes;
+		if (exchange == null) return preparing;
+		var declared = exchange.declared(session, dimension);
+		if (declared.isEmpty()) return preparing;
+		var ordered = new java.util.ArrayList<net.minecraft.world.level.ChunkPos>(preparing.size() + declared.size());
+		ordered.addAll(preparing);
+		for (var position : declared) {
+			if (!ordered.contains(position)) ordered.add(position);
+		}
+		return java.util.List.copyOf(ordered);
+	}
+
 	/** The border capture of this server, or null when no dependency-rule registry could be built. */
-	private static BorderBandCaptureDriver borderCapture() {
-		var registry = RedstoneRuleGate.registry();
+	private static BorderBandCaptureDriver borderCapture() {		var registry = RedstoneRuleGate.registry();
 		var rules = RedstoneRuleGate.rules();
 		if (registry == null || rules == null) return null;
 		var topology = new BorderTopology(registry);
