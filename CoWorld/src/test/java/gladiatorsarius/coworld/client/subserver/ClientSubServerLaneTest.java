@@ -122,6 +122,11 @@ class ClientSubServerLaneTest {
 		assertTrue(lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE));
 		assertTrue(links.size() >= 2, "the install is followed by the clear that takes it back");
 		assertNull(links.get(links.size() - 1), "a dead link must not stay installed");
+		// And the link the relay held before the clear refuses rather than writing into a child that is gone: the
+		// installed send is the lane's own, and it names the same reason the lifecycle does.
+		java.io.IOException refused = assertThrows(java.io.IOException.class,
+			() -> links.getFirst().send(new byte[]{1, 2, 3}));
+		assertEquals("no child link", refused.getMessage());
 		lane.close();
 	}
 

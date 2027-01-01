@@ -81,14 +81,24 @@ public final class ClientSubServerLane {
 		if (!host.start(plan)) {
 			return false;
 		}
-		if (!host.running()) {
-			// A child can end between the start returning and this line, and its close is reported before the install
-			// runs: installing then would put a link to a child that is gone back into the relay, which is the very
-			// state the link-closed handler exists to prevent. Nothing is installed, so nothing has to be taken back.
-			return false;
-		}
-		installLink.accept(host::send);
+		installLink.accept(this::sendToChild);
 		return true;
+	}
+
+	/**
+	 * One frame to the child, refused when it is gone.
+	 *
+	 * <p>A child can end between the start returning and the install, and its close is reported before the install
+	 * runs: installing the host's own send then would leave the relay writing into a child that is no longer there,
+	 * which is the state the link-closed handler exists to prevent. Refusing here makes that window harmless whatever
+	 * order the two run in, and it names itself the same way the lifecycle does - "no child link" - instead of failing
+	 * once per frame with whatever the closed transport says.
+	 */
+	private void sendToChild(byte[] frame) throws IOException {
+		if (!host.running()) {
+			throw new IOException("no child link");
+		}
+		host.send(frame);
 	}
 
 	private static void closeQuietly(SubServerRuntime.Plan plan) {
