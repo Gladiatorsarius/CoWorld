@@ -590,11 +590,9 @@ public final class SnapshotGeneralInstallGameTest {
 	 * The defensive filter at its own seam: the replace step is handed a caller's list that contains the destination's
 	 * own player, and must neither remove nor replace that player.
 	 *
-	 * <p>This cannot be proven through an install: the install's pre-step capture copies the caller's list verbatim and
-	 * a capture writes every entity it is given through the adapter's save, which refuses a player row, so a
-	 * player-bearing install argument fails before the replace step runs. So
-	 * the step is called directly, at the paused tail it requires, with a snapshot that carries one non-player entity and
-	 * a list that carries that entity and the player.
+	 * <p>This cannot be proven through an install: the install filters its own argument at the entry, so the replace step
+	 * is never handed a player and its filter would go unexercised. So the step is called directly, at the paused tail it
+	 * requires, with a snapshot that carries one non-player entity and a list that carries that entity and the player.
 	 */
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theReplaceStepKeepsTheDestinationsPlayerOutOfWhatLeaves(GameTestHelper helper) {
