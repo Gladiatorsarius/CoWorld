@@ -78,7 +78,6 @@ class PlayerPositionRelayTest {
 			"a player unfrozen and frozen again could not be moved by an earlier tick");
 	}
 
-	/** One position for this player, from that session, at that tick. */
 	@Test
 	void rememberedCountsThePlayersHeldAndClearDropsThem() {
 		freeze.freeze(PLAYER, SESSION, 1L);
@@ -91,6 +90,7 @@ class PlayerPositionRelayTest {
 		assertEquals(0, relay.remembered(), "a cleared relay still holds a player");
 	}
 
+	/** One position for this player, from that session, at that tick. */
 	private static PlayerPosition position(UUID session, long tick) {
 		return new PlayerPosition(session, PLAYER, tick, 0.0, 64.0, 0.0, 0.0f, 0.0f);
 	}

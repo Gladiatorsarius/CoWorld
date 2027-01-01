@@ -40,6 +40,15 @@ class ChildPositionPublisherTest {
 	}
 
 	@Test
+	void anotherSessionsPositionIsRefused() {
+		var publisher = new ChildPositionPublisher(SESSION, PLAYER);
+		var otherSession = new PlayerPosition(new UUID(0, 504), PLAYER, 7L, 0.0, 0.0, 0.0, 0.0f, 0.0f);
+
+		assertThrows(IllegalArgumentException.class, () -> publisher.publish(otherSession, position -> { }));
+		assertTrue(publisher.nextTick(7L), "a refused publish still took the tick");
+	}
+
+	@Test
 	void itNamesTheSessionAndPlayerItSpeaksFor() {
 		var publisher = new ChildPositionPublisher(SESSION, PLAYER);
 

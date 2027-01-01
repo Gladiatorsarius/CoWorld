@@ -2,10 +2,10 @@ package gladiatorsarius.coworld.server.playerborder;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
-import net.minecraft.resources.Identifier;
-import net.minecraft.world.level.ChunkPos;
 import gladiatorsarius.coworld.logcapture.CapturedLog;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

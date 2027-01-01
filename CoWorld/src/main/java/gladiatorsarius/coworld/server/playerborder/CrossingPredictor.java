@@ -94,6 +94,7 @@ public final class CrossingPredictor {
         return null;
     }
 
+    /** The chunk is the one the coordinate is in and the direction is Integer.compare's -1 or 1, never 0 or a delta. */
     private static double time(double coordinate, double velocity, int chunk, int direction) {
         long edge = 16L * (direction == 1 ? chunk + 1L : chunk);
         return (edge - coordinate) / velocity;

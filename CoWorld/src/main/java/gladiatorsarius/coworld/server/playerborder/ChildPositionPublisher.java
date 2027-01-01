@@ -45,6 +45,9 @@ public final class ChildPositionPublisher {
 		if (!position.playerId().equals(playerId)) {
 			throw new IllegalArgumentException("a child publishes only the player it simulates");
 		}
+		if (!position.sessionId().equals(sessionId)) {
+			throw new IllegalArgumentException("a child publishes only for the session it speaks for");
+		}
 		if (!nextTick(position.tick())) return false;
 		sends.position(position);
 		return true;
