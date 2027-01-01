@@ -87,6 +87,19 @@ public final class ChildChunkHashes {
 	 * rather than a setting because a child that spends its tick here stops simulating its own chunks.
 	 */
 	public static final long CAPTURE_BUDGET_NANOS = 2_000_000L;
+	/**
+	 * How long one answer may stay open before it is sent with what it has, in wall time.
+	 *
+	 * <p>The client waits {@link RejoinPackets#ANSWER_WAIT_TICKS} of its own ticks (about fifteen seconds at twenty a
+	 * second) and then hands back without an answer. The child sends nothing until every chunk it was asked about is
+	 * answered or given up, so an answer that is still waiting when the client's window closes is not a slow answer, it
+	 * is no answer at all: the client declares nothing and the real server sends every chunk again, after a fifteen
+	 * second stall (run 53147338590: eight handbacks at `answered=false waited=300` while the child held questions it
+	 * could not resolve). Sending at four fifths of that window makes silence impossible and costs only the chunks that
+	 * had not been proven yet - an answer with three chunks is reuse the client can act on, and an empty one is the
+	 * floor this never goes below.
+	 */
+	public static final long ANSWER_DEADLINE_NANOS = 12_000_000_000L;
 
 	/** What the child knows about a chunk it was asked for. */
 	public enum Presence {
@@ -144,6 +157,8 @@ public final class ChildChunkHashes {
 	private static final class Answer {
 		private final List<HashRelay.Held> chunks = new ArrayList<>();
 		private final List<ChunkPos> waiting = new ArrayList<>();
+		/** When this answer was first asked for, in wall time, so a deadline is on the answer and not on one chunk. */
+		private long openedAtNanos;
 		/** Asked for, but the child does not know yet whether the chunk exists, and the tick it was asked at. */
 		private final Map<ChunkPos, Long> unprobed = new LinkedHashMap<>();
 		/** When each unprobed chunk was asked for, in wall time, so a restarted tick count cannot keep it forever. */
@@ -180,8 +195,15 @@ public final class ChildChunkHashes {
 	 * 	past {@link #MAX_HELD}, is left out of the answer rather than held
 	 */
 	public int accept(HashRelay.Request request, long tick) {
+		return accept(request, tick, System::nanoTime);
+	}
+
+	/** Takes a question with the clock the answer's deadline runs on, so a test can reach that deadline. */
+	int accept(HashRelay.Request request, long tick, LongSupplier clock) {
 		Objects.requireNonNull(request, "request");
+		Objects.requireNonNull(clock, "clock");
 		Answer answer = answers.computeIfAbsent(request.dimension(), ignored -> new Answer());
+		if (answer.openedAtNanos == 0) answer.openedAtNanos = clock.getAsLong();
 		Map<ChunkPos, Held> holding = held.computeIfAbsent(request.dimension(), ignored -> new HashMap<>());
 		int accepted = 0;
 		int absent = 0;
@@ -292,6 +314,29 @@ public final class ChildChunkHashes {
 			if (answer == null) continue;
 			Map<ChunkPos, Held> holding = held.get(dimension);
 			if (holding == null) continue;
+			if (clock.getAsLong() - answer.openedAtNanos >= ANSWER_DEADLINE_NANOS) {
+				// The client's window is nearly spent: send what was proven rather than nothing at all. Everything still
+				// waiting is released and left out, which is what an absent chunk gets - the real server sends it.
+				int dropped = 0;
+				for (ChunkPos position : new ArrayList<>(answer.waiting)) {
+					source.release(dimension, position);
+					holding.remove(position);
+					dropped++;
+				}
+				answer.waiting.clear();
+				for (ChunkPos position : new ArrayList<>(answer.unprobed.keySet())) {
+					source.forget(dimension, position);
+					dropped++;
+				}
+				answer.unprobed.clear();
+				answer.askedAtNanos.clear();
+				CoWorldLog.debug("[rejoin] child hash answer closed reason=deadline chunks={} dropped={}",
+					answer.chunks.size(), dropped);
+				sends.send(new HashRelay.Reply(dimension, answer.chunks));
+				answers.remove(dimension);
+				held.remove(dimension);
+				continue;
+			}
 			// A chunk the child was asked about but does not know yet is resolved first: it is never loaded until the
 			// answer is in, so it holds nothing while it waits.
 			for (var asked : new ArrayList<>(answer.unprobed.entrySet())) {

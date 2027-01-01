@@ -73,6 +73,7 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 	private final Levels levels;
 	private final Entities entities;
 	private final SubServerChunkRandoms randoms;
+	private final Installed installed;
 	private final CanonicalReader.Limits limits;
 	private final Scan scan;
 	/**
@@ -102,9 +103,32 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 			net.minecraft.nbt.StreamTagVisitor visitor);
 	}
 
+	/**
+	 * Whether this child installed a chunk and verified it, which is the question the region files cannot answer for a
+	 * child that has not saved yet.
+	 *
+	 * <p>The install recaptures a chunk before it anchors it, so an anchor is the proof that the content this child
+	 * holds is the content the server sent - not a chunk the child generated, and not one whose install is still in
+	 * flight. Answering from the files alone made a child that had just received its world answer "absent" for every
+	 * chunk it was asked about, which is an empty answer however honest it is (run 53147338590: `asked=64 held=0
+	 * present=0 absent=0 unknown=64` four times, one second after `Loading 0 persistent chunks...`, and the client
+	 * waited out its whole window).
+	 */
+	interface Installed {
+		boolean verified(Identifier dimension, ChunkPos position);
+
+		/** A child that records nothing installed: every question goes to the files. */
+		Installed NONE = (dimension, position) -> false;
+	}
+
 	public ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
 			CanonicalReader.Limits limits) {
-		this(levels, entities, randoms, limits, (dimension, position, visitor) -> {
+		this(levels, entities, randoms, Installed.NONE, limits);
+	}
+
+	public ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms, Installed installed,
+			CanonicalReader.Limits limits) {
+		this(levels, entities, randoms, installed, limits, (dimension, position, visitor) -> {
 			ServerLevel level = levels.level(dimension);
 			if (level == null) return null;
 			return level.getChunkSource().chunkScanner().scanChunk(position, visitor);
@@ -113,14 +137,25 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 
 	ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
 			CanonicalReader.Limits limits, Scan scan) {
-		this(levels, entities, randoms, limits, scan, System::nanoTime);
+		this(levels, entities, randoms, Installed.NONE, limits, scan);
+	}
+
+	ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms, Installed installed,
+			CanonicalReader.Limits limits, Scan scan) {
+		this(levels, entities, randoms, installed, limits, scan, System::nanoTime);
 	}
 
 	ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms,
 			CanonicalReader.Limits limits, Scan scan, java.util.function.LongSupplier clock) {
+		this(levels, entities, randoms, Installed.NONE, limits, scan, clock);
+	}
+
+	ChildChunkSource(Levels levels, Entities entities, SubServerChunkRandoms randoms, Installed installed,
+			CanonicalReader.Limits limits, Scan scan, java.util.function.LongSupplier clock) {
 		this.levels = Objects.requireNonNull(levels, "levels");
 		this.entities = Objects.requireNonNull(entities, "entities");
 		this.randoms = Objects.requireNonNull(randoms, "randoms");
+		this.installed = Objects.requireNonNull(installed, "installed");
 		this.limits = Objects.requireNonNull(limits, "limits");
 		this.scan = Objects.requireNonNull(scan, "scan");
 		this.clock = Objects.requireNonNull(clock, "clock");
@@ -149,6 +184,12 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		Key key = Key.of(dimension, position);
 		ChildChunkHashes.Presence answered = answers.get(key);
 		if (answered != null) return answerable(dimension, position, answered);
+		// A chunk this child installed and verified is one it can still produce, whether or not it has been written to
+		// the files yet: the question is what the child holds, not what it has saved. The files are asked only for the
+		// chunks this child did not install, which is what a chunk from its own generated world is.
+		if (installed.verified(dimension, position)) {
+			return answerable(dimension, position, ChildChunkHashes.Presence.PRESENT);
+		}
 		if (answers.size() >= MAX_ANSWERS) answers.clear();
 		if (!asking.add(key)) {
 			Long since = askingSince.get(key);
