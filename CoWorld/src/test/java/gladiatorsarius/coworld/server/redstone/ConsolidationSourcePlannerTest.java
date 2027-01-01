@@ -30,6 +30,7 @@ import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServe
 import static gladiatorsarius.coworld.server.redstone.BorderBandIndex.*;
 import static gladiatorsarius.coworld.server.redstone.BorderRuleFixtures.*;
 import static gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Coverage.COMPLETE;
+import static gladiatorsarius.coworld.server.redstone.RedstoneSetGraph.*;
 import static gladiatorsarius.coworld.server.redstone.TopologyChangeDecision.Outcome.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -66,6 +67,22 @@ class ConsolidationSourcePlannerTest {
                 Map.of(pos(D), 2L))), plan.consolidations());
         assertEquals(Set.of(A), graph.component(A).chunks());
         assertEquals(before, ledger.view(full, 14));
+    }
+
+    @Test
+    void theCornerEntryPointRefusesAProposalTheGraphHasNotStaged() {
+        var revisions = Map.of(A, FIRST_OWNER, B, FIRST_OWNER, C, FIRST_OWNER);
+        var graph = graph(revisions, Set.of(AB, BC));
+        var decision = new TopologyChangeDecision(WORLD, graph, ledger, 4);
+        var first = new BorderProposal(AB, summary(AB, AB.first(), revisions.get(AB.first()), true),
+                band(AB, AB.second(), revisions.get(AB.second())));
+        var second = new BorderProposal(BC, summary(BC, BC.first(), revisions.get(BC.first()), true),
+                band(BC, BC.second(), revisions.get(BC.second())));
+
+        var plan = ConsolidationSourcePlanner.plan(decision, first, second, revisions, 5);
+
+        assertEquals(STALE_SAMPLE, plan.outcome());
+        assertTrue(plan.consolidations().isEmpty());
     }
 
     @Test
