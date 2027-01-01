@@ -33,6 +33,7 @@ import java.util.stream.Collectors;
 import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -56,24 +57,37 @@ class ConsolidationRetryCompositionTest {
     private static final Chunk WEST = new Chunk(0, 0);
     private static final Chunk EAST = new Chunk(1, 0);
     private static final Boundary BORDER = new Boundary(WEST, EAST);
+    private static final Chunk FAR = new Chunk(2, 0);
+    private static final Boundary FAR_BORDER = new Boundary(EAST, FAR);
     private static final Position WEST_PIN = new Position(15, 0, 8);
     private static final Position EAST_PIN = new Position(16, 0, 8);
+    private static final Position FAR_PIN = new Position(32, 0, 8);
     private static final Dependency CROSSING = new Dependency(Kind.UPDATE,
             List.of(Node.block(WEST_PIN), Node.block(EAST_PIN)));
+    private static final Dependency CROSSING_FAR = new Dependency(Kind.UPDATE,
+            List.of(Node.block(EAST_PIN), Node.block(FAR_PIN)));
     private static final String LINK = "test:link";
     private static final long TICK = 100;
     private static final SubServer ALICE = new SubServer(new UUID(0, 1));
 
     private final OwnershipLedger ledger = new OwnershipLedger(10);
-    private final BorderTopology topology = new BorderTopology(TestRuleSets.complete(ID, bands ->
-            BORDER.equals(bands.boundary()) && LINK.equals(bands.stateAt(WEST_PIN)) ? List.of(CROSSING) : List.of()));
+    private final BorderTopology topology = new BorderTopology(TestRuleSets.complete(ID, bands -> {
+        if (BORDER.equals(bands.boundary()) && LINK.equals(bands.stateAt(WEST_PIN))) {
+            return List.of(CROSSING);
+        }
+        if (FAR_BORDER.equals(bands.boundary()) && LINK.equals(bands.stateAt(EAST_PIN))) {
+            return List.of(CROSSING_FAR);
+        }
+        return List.of();
+    }));
     private final ConsolidationDriver consolidation = new ConsolidationDriver(ledger, 4);
     private final AtomicInteger recaptures = new AtomicInteger();
     private boolean linked;
+    private boolean farLinked;
     private final BorderBandCaptureDriver driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
             (server, request, tokens) -> Optional.of(new Summary(request.dimension(), request.boundary(),
                     request.chunk(), request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT,
-                    request.chunk().equals(WEST) && linked ? Map.of(WEST_PIN, LINK) : Map.of())));
+                    bandStates(request.chunk()))));
 
     @Test
     void aRefusedChangeIsClassifiedAgainOnceItsBandsAreReadAtTheNewGeneration() {
@@ -127,6 +141,50 @@ class ConsolidationRetryCompositionTest {
         assertEquals(1, consolidation.holds().size(), "the set the change named is held again");
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
         assertEquals(0, recaptures.get(), "no band was read to get there");
+    }
+
+    /** What one captured side carries: the link a border's rule reads, when that border is meant to conduct. */
+    private Map<Position, String> bandStates(Chunk chunk) {
+        if (chunk.equals(WEST) && linked) {
+            return Map.of(WEST_PIN, LINK);
+        }
+        if (chunk.equals(EAST) && farLinked) {
+            return Map.of(EAST_PIN, LINK);
+        }
+        return Map.of();
+    }
+
+    @Test
+    void aSetThatGrewPastItsHoldIsReservedWhenTheReservationClears() {
+        wire();
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, FAR);
+        track();
+        linked = true;
+        driver.tick(null);
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER));
+
+        // EAST changes hands, so the set the first border joins spans owners and is held as it is.
+        offloadEastToAlice();
+        driver.tick(null);
+        consolidation.boundaryChanged(topology, DIMENSION, BORDER, band(BORDER, WEST), band(BORDER, EAST), TICK);
+        assertEquals(1, consolidation.holds().size());
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
+
+        // The second border starts conducting: the resulting set is all three chunks, and EAST is reserved, so the
+        // classifier names nothing and the change is remembered instead.
+        farLinked = true;
+        topology.revise(DIMENSION, FAR);
+        driver.markDirty(DIMENSION, FAR);
+        driver.tick(null);
+        assertEquals(1, consolidation.holds().size(), "the hold is still the one it was");
+
+        // The reservation ends at the ledger's own deadline, and the retry that follows names the grown set.
+        consolidation.tick(TICK + 10_000);
+
+        assertEquals(1, consolidation.holds().size(), "one reservation, for the set the change produced");
+        assertNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()), "the unit the old hold covered is not it");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST, FAR).chunks()),
+            "the set the change produced is reserved whole");
     }
 
     private void wire() {
