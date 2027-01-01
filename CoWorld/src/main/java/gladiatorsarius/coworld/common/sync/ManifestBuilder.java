@@ -238,7 +238,13 @@ public final class ManifestBuilder {
 					 Map<String, String> aliases, Map<Path, Stamp> stamps, EntryBudget budget)
 		throws IOException {
 		String path = base.relativize(file).toString().replace('\\', '/');
-		CoWorldPackets.validateManifestPath(path);
+		try {
+			CoWorldPackets.validateManifestPath(path);
+		} catch (IllegalArgumentException exception) {
+			// A path the manifest format refuses is an unsupported entry, not a crash: the builder's
+			// contract is that every refusal leaves build as a SyncFailure carrying a wire reason.
+			throw new UnsupportedEntryException(exception.getMessage() + ": " + path, exception);
+		}
 		budget.add(path);
 		String key = rootKind + ":" + CoWorldPackets.platformAliasKey(path);
 		if (aliases.putIfAbsent(key, path) != null) {
