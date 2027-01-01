@@ -107,6 +107,26 @@ class ClientSubServerLaneTest {
 	}
 
 	@Test
+	void aChildThatEndsWhileItsLinkIsInstalledLeavesNoLink() throws IOException {
+		ClientSubServerHost host = host();
+		var links = new CopyOnWriteArrayList<SubServerHandoverRelay.Link>();
+		// The child ends in the window between the start returning and the install: its close is reported before the
+		// install runs, so the install is what would put a dead link back into the relay.
+		ClientSubServerLane lane = new ClientSubServerLane(host, link -> {
+			links.add(link);
+			if (link != null) {
+				host.fail("the child ended while its link was installed");
+			}
+		}, (manifest, cacheRoot, heapMb) -> plan(), temp, 512, (manifest, plan) -> { });
+
+		assertFalse(lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE),
+			"a child that is gone by the time its link is installed is a refused launch");
+		assertTrue(links.size() >= 2, "the install is followed by the clear that takes it back");
+		assertNull(links.get(links.size() - 1), "a dead link must not stay installed");
+		lane.close();
+	}
+
+	@Test
 	void closingDropsTheLinkAndStopsTheChild() throws IOException {
 		ClientSubServerLane lane = lane();
 		lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE);

@@ -257,6 +257,22 @@ class ClientSubServerHostTest {
 	}
 
 	@Test
+	void aLinkCloseHandlerThatThrowsIsReportedAndTheChildStillStops() throws IOException {
+		// The close is reported from the lifecycle's own path, so a handler that throws there must not take the reader
+		// down with it: the link is gone either way and the child stops as it would have.
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, linkWith(SubServerLink.failureFrame(5)));
+		host.onLinkClosed(() -> {
+			throw new IllegalStateException("the handler blew up");
+		});
+
+		assertTrue(host.start(plan()));
+		await(() -> log.stream().anyMatch(line -> line.contains("link close not reported")),
+			"a throwing close handler is reported", 5_000_000_000L);
+
+		host.close();
+	}
+
+	@Test
 	void aCompletedCycleReachesTheCycleHandler() throws IOException {
 		List<byte[]> cycles = new java.util.concurrent.CopyOnWriteArrayList<>();
 		ClientSubServerHost host = host(FakeChild.announcing(1), true, linkWith(cycleFrame()));
