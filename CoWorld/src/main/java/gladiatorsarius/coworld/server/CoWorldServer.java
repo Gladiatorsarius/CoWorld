@@ -189,6 +189,14 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	}
 
 	/**
+	 * The movement trigger of this server, for a game test that has to prove the production wiring: the sample a
+	 * disconnect drops and the seeds a rejoin must not name, taken through the instance the tick loop itself samples.
+	 */
+	public static MovementClaims movementTrigger() {
+		return movementClaims;
+	}
+
+	/**
 	 * The owners a game test claims its chunk at, and the player an action for that chunk is sent to. Both are null on
 	 * a shipped server, which reads its own ledger and its own session view instead.
 	 */
@@ -718,6 +726,10 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (crossingsView != null) crossingsView.forget(listener.player.getUUID());
 			var positionsView = playerPositions;
 			if (positionsView != null) positionsView.forget(listener.player.getUUID());
+			// The movement trigger's last sample goes with them too: without this a rejoin at another chunk reads as a
+			// crossing, so the join ranks two chunks as movement seeds ahead of the join trigger, and the trigger keeps
+			// counting a player who left.
+			movementClaims.forget(listener.player.getUUID());
 			var reverts = predictionReverts;
 			if (reverts != null) reverts.forgetPlayer(listener.player.getUUID());
 			HandshakeHandler handler = HANDSHAKES.remove(listener.player);

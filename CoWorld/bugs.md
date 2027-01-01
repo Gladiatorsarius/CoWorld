@@ -69,3 +69,10 @@
 - **Cause:** The bridge guarded replies with its tracked generation and sent through the client's ambient connection. It did not carry the originating play listener's identity through payload handling and retirement.
 - **Fix:** Bind each attempt and its sends to the listener's original sender, retire only the matching play lifetime, and use the existing client tick to detect a lost or replaced listener.
 - **Test:** Controlled client bridge tests cover two successive listeners sharing a session UUID, an old disconnect, queued work dropped at disconnect, and a play-to-configuration switch without a play disconnect callback. No live client or server run was performed.
+
+## A player who left stayed in the movement trigger's sample
+
+- **Bug:** A player who disconnected and rejoined at another chunk was read as having crossed from where they logged out, so the rejoin ranked two chunks as movement seeds ahead of the join trigger, and the trigger's own count kept naming players who had left.
+- **Cause:** The DISCONNECT handler forgets the player in every other tracker that samples them - the pending drops, the border view, the crossing history, the position relay and the prediction reverts - and not in `MovementClaims`. `MovementClaims.forget` exists for exactly that case and its javadoc states it, "so a later join is a join and not a movement from where they stood before", but nothing in `src/main`, `src/client` or `src/gametest` called it.
+- **Fix:** The handler drops the trigger's sample beside the other five, so a player who leaves is forgotten the moment their connection ends and their next sample is a join.
+- **Test:** `MovementTriggerDisconnectGameTest` joins a player over a real listener, samples them through the trigger the tick loop samples, disconnects them through the event the server registered, and rejoins them six chunks away: the trigger no longer tracks them and the rejoin names no seeds. The unit side is `MovementClaimsTest.forgettingAPlayerMakesTheirNextSightingAJoin`. The game test was not run locally - this machine has 1 GB of memory and a game test asks for 2 G - so the game-test job is what proves it.
