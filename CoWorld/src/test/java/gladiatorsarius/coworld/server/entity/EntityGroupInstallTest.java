@@ -132,4 +132,36 @@ class EntityGroupInstallTest {
 		assertThrows(IllegalArgumentException.class, () -> EntityGroupInstall.install(new FakeSlots(),
 			List.of(member(LEAD, LEAD_STATE), member(LEAD, LEAD_STATE))));
 	}
+
+	@Test
+	void anInstallThatThrowsIsReportedAsFailedAndNotAsInstalled() {
+		var slots = new FakeSlots();
+		var members = List.of(new Member(LEAD, new byte[]{1}));
+		slots.failCreate = true;
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED, EntityGroupInstall.install(slots, members,
+			slots.admit(members)), "an install that threw was reported as installed");
+	}
+
+	@Test
+	void anAdmitAndInstallThatThrowsIsReportedAsFailed() {
+		var slots = new FakeSlots();
+		slots.failCreate = true;
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED,
+			EntityGroupInstall.install(slots, List.of(new Member(LEAD, new byte[]{1}))),
+			"an install that threw inside the call was reported as installed");
+	}
+
+	@Test
+	void anInstallOfAlreadyAdmittedStatesPutsEveryMemberInTheLevel() {
+		var slots = new FakeSlots();
+		var members = List.of(new Member(LEAD, new byte[]{1}), new Member(PASSENGER, new byte[]{2}));
+
+		assertEquals(EntityGroupInstall.Outcome.INSTALLED,
+			EntityGroupInstall.install(slots, members, slots.admit(members)),
+			"an install of admitted states was not reported as installed");
+		assertTrue(slots.holds(LEAD) && slots.holds(PASSENGER),
+			"the members of an admitted install are not in the level");
+	}
 }
