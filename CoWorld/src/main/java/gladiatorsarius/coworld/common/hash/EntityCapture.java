@@ -49,6 +49,8 @@ import java.util.function.Function;
  */
 public final class EntityCapture {
 	static final int SITE = 7;
+	/** The fluid-state update a created entity has not made: its own site, because it is the restore's need. */
+	static final int FLUID_SITE = 11;
 	static final int NAVIGATION_SITE = 10;
 	static final Comparator<UUID> UNSIGNED_UUID = (left, right) -> {
 		int byMost = Long.compareUnsigned(left.getMostSignificantBits(), right.getMostSignificantBits());
@@ -58,6 +60,7 @@ public final class EntityCapture {
 
 	private static FieldAccessor firstTick;
 	private static FieldAccessor speedModifier;
+	private static AdapterAccessor.MethodAccessor updateFluidInteraction;
 	private static FieldAccessor navigationPath;
 	private static FieldAccessor mobTarget;
 	private static FieldAccessor creeperSwell;
@@ -83,6 +86,8 @@ public final class EntityCapture {
 		creeperOldSwell = AdapterAccessor.field(SITE, Creeper.class, "oldSwell", int.class);
 		speedModifier = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "speedModifier", double.class);
 		navigationPath = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "path", Path.class);
+		updateFluidInteraction = AdapterAccessor.method(FLUID_SITE, Entity.class, "updateFluidInteraction",
+			boolean.class);
 		verified = true;
 	}
 
@@ -262,6 +267,24 @@ public final class EntityCapture {
 			full.add(attribute);
 		}
 		data.put("attributes", full);
+	}
+
+	/**
+	 * Give a created entity the fluid state its own first tick would compute, so state derived from its surroundings is
+	 * what the world says rather than the entity's default.
+	 *
+	 * <p>A zombie's drowning tracker is the case this exists for: it counts the ticks a zombie's eye has spent in water,
+	 * saves that count, and writes its not-afflicted value whenever the eye is not in water - so an entity that has not
+	 * computed its fluid state saves the count as absent. An entity created into water has not computed it, because that
+	 * is work its own first tick does, and the count the snapshot carried is lost - the install then refuses a correct
+	 * chunk for {@code InWaterTime expected=0 captured=-1} (run 53158621130).
+	 * The update is the one {@code Entity.baseTick} makes, called here before the entity is added and before anything
+	 * compares it, and it fixes every field derived from the entity's surroundings the same way.
+	 */
+	public static void refreshFluidState(Entity entity) {
+		ensureVerified();
+		updateFluidInteraction.invoke(entity);
+		entity.updateSwimming();
 	}
 
 	static void normalizeSavedAttributes(CompoundTag data) {
