@@ -233,6 +233,98 @@ class BorderTopologyTest {
 
         assertEquals(observed, owned.ownershipMoved(DIMENSION, A),
             "the graph keeps the newer stamp, so a revision below it would leave the two disagreeing");
+        assertEquals(observed, owned.ownershipMoved(DIMENSION, A),
+            "a repeated answer behind the stamp keeps it too, and is reported once rather than on every ask");
+
+        generations.put(A, 3L);
+        var moved = owned.ownershipMoved(DIMENSION, A);
+        assertEquals(3L, moved.generation(), "an answer ahead of the stamp is a move and re-stamps the chunk");
+
+        generations.put(A, 2L);
+        assertEquals(moved, owned.ownershipMoved(DIMENSION, A),
+            "a new episode behind the new stamp keeps the newer one as well");
+    }
+
+    @Test
+    void reportsAnAnswerBehindTheStampOnceAndAgainAfterAReStamp() {
+        var generations = new java.util.HashMap<Chunk, Long>();
+        var owned = ownedBy(generations);
+        generations.put(A, 2L);
+        owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            generations.put(A, 1L);
+            owned.ownershipMoved(DIMENSION, A);
+
+            // CoWorldLog.debug emits at INFO: the level is gated by the configured debug switch, not by the event
+            // level, which is what keeps a debug line visible without depending on the backend's own filtering.
+            assertEquals("INFO", capture.only("[redstone] ownership answer behind the stamp"));
+            var line = capture.lines().getFirst().message();
+            assertTrue(line.contains("dimension=" + DIMENSION), line);
+            assertTrue(line.contains("chunk=" + A.x() + "," + A.z()), line);
+            assertTrue(line.contains("stamp=2"), line);
+            assertTrue(line.contains("answer=1"), line);
+
+            owned.ownershipMoved(DIMENSION, A);
+            assertEquals(1, capture.lines().size(), "the same episode is not reported twice: " + capture.lines());
+
+            generations.put(A, 3L);
+            owned.ownershipMoved(DIMENSION, A);
+            assertEquals(1, capture.lines().size(), "an answer ahead of the stamp is a move, not a refusal: "
+                + capture.lines());
+
+            generations.put(A, 2L);
+            owned.ownershipMoved(DIMENSION, A);
+            assertEquals(2, capture.lines().size(), "a re-stamp starts a new episode, and it is reported: "
+                + capture.lines());
+        } finally {
+            gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
+        }
+    }
+
+    @Test
+    void reportsAgainWhenAChunkIsTrackedAgainAfterBeingRetired() {
+        var generations = new java.util.HashMap<Chunk, Long>();
+        var owned = ownedBy(generations);
+        generations.put(A, 2L);
+        owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            generations.put(A, 1L);
+            owned.ownershipMoved(DIMENSION, A);
+            assertEquals(1, capture.lines().size(), "the first episode is reported: " + capture.lines());
+
+            // A retired chunk is not tracked, so the episode it was in goes with it: tracked again, the same answer
+            // is a new episode and is reported again.
+            owned.retire(DIMENSION, A);
+            owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+            generations.put(A, 0L);
+            owned.ownershipMoved(DIMENSION, A);
+
+            assertEquals(2, capture.lines().size(), "a chunk tracked again is a new episode: " + capture.lines());
+        } finally {
+            gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
+        }
+    }
+
+    @Test
+    void reportsNothingWhenTheAnswerIsAheadOfTheStamp() {
+        var generations = new java.util.HashMap<Chunk, Long>();
+        var owned = ownedBy(generations);
+        owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            generations.put(A, 1L);
+            owned.ownershipMoved(DIMENSION, A);
+
+            assertEquals(0, capture.lines().size(), "nothing was behind the stamp, so nothing is reported: "
+                + capture.lines());
+        } finally {
+            gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
+        }
     }
 
     private static Summary band(Boundary boundary, Chunk chunk, Revision revision) {
