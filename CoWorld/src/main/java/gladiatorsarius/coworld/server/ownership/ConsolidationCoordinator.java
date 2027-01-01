@@ -178,7 +178,8 @@ public final class ConsolidationCoordinator {
         if (session == null || dimension == null || chunk == null) return Optional.empty();
         for (var endpoint : endpoints.values()) {
             var offer = endpoint.source().offer();
-            if (!(offer.source() instanceof SubServer source) || !source.sessionId().equals(session)) continue;
+            var source = (SubServer) offer.source();
+            if (!source.sessionId().equals(session)) continue;
             if (!offer.unit().dimension().equals(dimension) || !offer.unit().chunks().contains(chunk)) continue;
             var recorded = offer.sourceGenerations().get(chunk);
             if (recorded == null || recorded != generation) continue;
@@ -198,8 +199,8 @@ public final class ConsolidationCoordinator {
         if (offer == null || chunk == null) return false;
         var endpoint = endpoints.get(offer.id());
         if (endpoint == null) return false;
-        var attempt = attempts.get(endpoint.group().hold());
-        if (attempt == null) return false;
+        var attempt = Objects.requireNonNull(attempts.get(endpoint.group().hold()),
+            "an exposed endpoint always has its attempt");
         var members = attempt.installed.computeIfAbsent(offer.id(), ignored -> new HashSet<>());
         members.add(chunk);
         if (!members.containsAll(offer.unit().chunks())) return true;
@@ -207,7 +208,7 @@ public final class ConsolidationCoordinator {
         // inventing one is exactly what it refuses. The members stay installed and the hold waits for its expiry.
         var stopped = attempt.stopped.get(offer.id());
         if (stopped == null) return true;
-        if (!(offer.source() instanceof SubServer source)) return true;
+        var source = (SubServer) offer.source();
         if (!ledger.recordConsolidationInstalled(endpoint, stopped, now)) {
             CoWorldLog.debug("[redstone] consolidation install refused attempt={} session={}", offer.id(),
                 source.sessionId());
@@ -226,7 +227,7 @@ public final class ConsolidationCoordinator {
         if (!ledger.commitConsolidation(attempt.group, new ConsolidationAttempts.NativeCommit(plan), now)) return;
         long generation = attempt.group.destination().generation();
         for (var entry : attempt.group.sources().entrySet()) {
-            if (!(entry.getKey() instanceof SubServer source)) continue;
+            var source = (SubServer) entry.getKey();
             peers.deliver(source, new HandoverPackets.Commit(entry.getValue().offer().id(),
                 HandoverPackets.OwnerRef.REAL_SERVER, generation));
         }
@@ -244,7 +245,7 @@ public final class ConsolidationCoordinator {
         if (endpointsToStop.isEmpty()) return;
         for (var endpoint : endpointsToStop.get()) {
             var offer = endpoint.source().offer();
-            if (!(offer.source() instanceof SubServer source)) continue;
+            var source = (SubServer) offer.source();
             peers.deliver(source, new HandoverPackets.Stop(offer.id(), offer.unit()));
             CoWorldLog.debug("[redstone] consolidation stop requested attempt={} session={} chunks={}",
                 offer.id(), source.sessionId(), offer.unit().chunks().size());
@@ -324,7 +325,7 @@ public final class ConsolidationCoordinator {
 
     private void dispatch(Attempt attempt, Cancellation cancellation) {
         var abort = cancellation.abort();
-        if (!(cancellation.endpoint().source().offer().source() instanceof SubServer source)) return;
+        var source = (SubServer) cancellation.endpoint().source().offer().source();
         if (!attempt.told.add(abort.offer().id())) return;
         peers.deliver(source, new HandoverPackets.Abort(abort.offer().id(), abort.cancelStop(),
             abort.stopped().map(ConsolidationCoordinator::wireFinalState).orElse(null)));
