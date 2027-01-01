@@ -40,6 +40,7 @@ import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
 import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import org.junit.jupiter.api.Test;
 
 class ClaimEligibilityTest {
@@ -509,5 +510,34 @@ class ClaimEligibilityTest {
                 return new Position(WORLD, 8, 8);
             }
         };
+    }
+
+    @Test
+    void theOccupiedReleaseReportsTheDistanceItMeasured() {
+        var ledger = new OwnershipLedger(100);
+        var old = new SubServer(UUID.fromString("00000000-0000-0000-0000-0000000000cc"));
+        var incoming = new SubServer(UUID.fromString("00000000-0000-0000-0000-0000000000dd"));
+        var transfer = ledger.offer(UNIT, RealServer.INSTANCE, old, 100).orElseThrow();
+        var boundary = new OwnershipLedger.Boundary(Map.of(A, new Frontier(100, 1), B, new Frontier(100, 1)));
+        var finalBoundary = new OwnershipLedger.Boundary(Map.of(A, new Frontier(102, 2), B, new Frontier(102, 2)));
+        var stopped = new OwnershipLedger.FinalState(Map.of(A, 101L, B, 101L), finalBoundary,
+            UUID.fromString("00000000-0000-0000-0000-0000000000ee"));
+        assertTrue(ledger.ready(transfer, old, boundary, 100));
+        assertTrue(ledger.requestStop(transfer, true, 100));
+        assertTrue(ledger.sourceStopped(transfer, RealServer.INSTANCE, stopped, 101));
+        assertTrue(ledger.destinationInstalled(transfer, old, stopped, 102).isPresent());
+        assertTrue(ledger.offer(UNIT, old, incoming, 103).isPresent());
+        var eligibility = new ClaimEligibility(emptyTopology, ledger, new ClaimArbiter(4, 12), () -> null);
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = CapturedLog.attach("CoWorldServer")) {
+            assertTrue(eligibility.occupiedMembersReleased(UNIT, occupied(new Position(WORLD, 14 * 16 + 8, 8))));
+
+            assertEquals(java.util.List.of("INFO [ownership] occupied release distance=14 threshold=12 members=2"),
+                capture.lines().stream().map(Object::toString).toList(),
+                "the release did not report the distance it measured: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
     }
 }
