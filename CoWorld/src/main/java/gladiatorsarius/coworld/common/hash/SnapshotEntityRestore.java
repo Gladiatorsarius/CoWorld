@@ -402,6 +402,32 @@ public final class SnapshotEntityRestore {
 		try {
 			for (Entity leaving_entity : leaving) removed.add(leaving_entity.getUUID());
 			EntityRestoreCore.removeDeepestFirst(leaving);
+			// The removal set is built from a read of the level, and an entity the destination's own world added at a
+			// paused tail is not visible to that read until the entity manager processes the add - the same window this
+			// method compensates for on the add side with `created`. An entity that becomes visible inside it is the
+			// destination's and not this snapshot's, so it leaves here rather than being counted by the comparison that
+			// follows and refusing a correct install (run 53134528615: 15 item entities, constant across five refusals
+			// thirty seconds apart, `from_install=false removed=false findable=true`).
+			//
+			// The sweep is by construction and not by timing: whatever is in the chunk now and not in this snapshot
+			// leaves, whether the manager had it a moment ago or not. A member the snapshot carries is left to the add
+			// below, and a copy this step already discarded is not in the level to be found.
+			var arrivedDuringTheReplace = new ArrayList<Entity>();
+			for (Entity candidate : level.getEntities(EntityTypeTest.forClass(Entity.class),
+					entity -> !entity.isRemoved() && entity.chunkPosition().equals(position)
+						&& !(entity instanceof net.minecraft.world.entity.player.Player))) {
+				if (memberIds.contains(candidate.getUUID())) continue;
+				arrivedDuringTheReplace.add(candidate);
+			}
+			if (!arrivedDuringTheReplace.isEmpty()) {
+				CoWorldLog.info("[install] entities arrived during the replace chunk={} count={}",
+					position.x() + "," + position.z(), arrivedDuringTheReplace.size());
+				for (Entity late : arrivedDuringTheReplace) {
+					CoWorldLog.debug("[install] entity arrived during the replace chunk={} uuid={} type={}",
+						position.x() + "," + position.z(), late.getUUID(), String.valueOf(late.getType()));
+				}
+				EntityRestoreCore.removeDeepestFirst(arrivedDuringTheReplace);
+			}
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
 			var created = new ArrayList<Entity>();
 			for (var member : loaded.values()) created.add(member.entity());
