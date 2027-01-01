@@ -526,16 +526,28 @@ class ClaimEligibilityTest {
         var plain = won.sample();
         var ahead = new HashMap<>(plain.members());
         var member = ahead.keySet().iterator().next();
-        ahead.put(member, new MemberSample(new Revision(0, 99), false));
+        // The revision the topology actually holds for that member, one version further on. A hardcoded revision
+        // would only be "ahead" while the shared world clock happened to be behind it, which makes the test depend
+        // on which other tests ran first in the same JVM.
+        var current = topology.revision(WORLD.toString(), new BorderBandIndex.Chunk(member.x(), member.z()));
+        assertNotNull(current, "the topology must hold a revision for the member this test moves ahead of it");
+        ahead.put(member, new MemberSample(new Revision(current.generation(), current.version() + 1), false));
         var uncorroborated = new Sample(plain.tick(), plain.unit(), ahead, plain.ownerPositions(),
             plain.candidates(), plain.caughtUpSessions(), plain.awaySessions());
         var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12),
             ClaimEligibilityTest::claiming);
         eligibility.remember(List.of(new Won(won.offer(), uncorroborated)));
 
-        assertEquals("member " + member.x() + "," + member.z() + " no longer rechecks", eligibility.refusal(won.offer()),
-            "a member whose sampled state the topology cannot corroborate refuses the handover, and the refusal "
-                + "names the member rather than reporting a destination or an occupied pin");
+        var refusal = eligibility.refusal(won.offer());
+        assertNotNull(refusal, "a member the topology cannot corroborate must refuse the handover");
+        assertTrue(refusal.startsWith("member ") && refusal.endsWith(" no longer rechecks"),
+            "the refusal names the member it could not corroborate rather than a destination or an occupied pin: "
+                + refusal);
+        // Which member the recheck reaches first depends on the component's chunk order, so the test does not pin the
+        // coordinates: it pins that the named member is one of the unit's own.
+        var named = refusal.substring("member ".length(), refusal.length() - " no longer rechecks".length());
+        assertTrue(plain.unit().chunks().stream().anyMatch(chunk -> named.equals(chunk.x() + "," + chunk.z())),
+            "the member the refusal names is not one of the unit's: " + named);
     }
 
     private static Sample sample() {
