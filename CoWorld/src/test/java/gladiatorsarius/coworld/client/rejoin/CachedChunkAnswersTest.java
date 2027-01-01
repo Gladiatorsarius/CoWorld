@@ -131,4 +131,46 @@ class CachedChunkAnswersTest {
 		return new java.util.UUID(0L, 1L);
 	}
 
+	/**
+	 * A declaration belongs to the session that sent it. A waiting set that outlived its session would count chunks this
+	 * connection never declared, and a chunk that is neither answered nor held would slip through the accounting on the
+	 * strength of an earlier join's leftovers.
+	 */
+	@Test
+	void aNewSessionsDeclarationStartsTheWaitingSetAgain() {
+		var other = new ChunkPos(CHUNK.x() + 1, CHUNK.z());
+		digests.received(OVERWORLD, CHUNK, digest(1));
+		digests.installed(OVERWORLD, CHUNK);
+		digests.received(OVERWORLD, other, digest(2));
+		digests.installed(OVERWORLD, other);
+		answers.declared(new RejoinPackets.ChunkHashes(new java.util.UUID(0L, 1L), OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)),
+				new RejoinPackets.Entry(other.x(), other.z(), digest(2)))));
+		assertEquals(2, answers.keptLazy(OVERWORLD), "both chunks of the first session's declaration are waiting");
+
+		answers.declared(new RejoinPackets.ChunkHashes(new java.util.UUID(0L, 2L), OVERWORLD,
+			List.of(new RejoinPackets.Entry(other.x(), other.z(), digest(2)))));
+
+		assertEquals(1, answers.keptLazy(OVERWORLD),
+			"the new session declared one chunk, so the earlier session's unanswered chunk is not counted");
+	}
+
+	@Test
+	void theMessagesOfOneSessionAddToTheSameWaitingSet() {
+		var other = new ChunkPos(CHUNK.x() + 1, CHUNK.z());
+		digests.received(OVERWORLD, CHUNK, digest(1));
+		digests.installed(OVERWORLD, CHUNK);
+		digests.received(OVERWORLD, other, digest(2));
+		digests.installed(OVERWORLD, other);
+		var session = new java.util.UUID(0L, 7L);
+
+		answers.declared(new RejoinPackets.ChunkHashes(session, OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)))));
+		answers.declared(new RejoinPackets.ChunkHashes(session, OVERWORLD,
+			List.of(new RejoinPackets.Entry(other.x(), other.z(), digest(2)))));
+
+		assertEquals(2, answers.keptLazy(OVERWORLD),
+			"a wide view distance sends one declaration as several messages, and they belong to one set");
+	}
+
 }

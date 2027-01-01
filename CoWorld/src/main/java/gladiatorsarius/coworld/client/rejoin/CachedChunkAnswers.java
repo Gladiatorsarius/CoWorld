@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.common.protocol.RejoinPackets;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -54,15 +55,27 @@ public final class CachedChunkAnswers {
 	 * what this set is for.
 	 */
 	private final java.util.Map<Identifier, java.util.Set<ChunkPos>> declared = new java.util.HashMap<>();
+	/**
+	 * The session each dimension's waiting set belongs to. A declaration belongs to the session that sent it, and a set
+	 * that outlived its session would count chunks this connection never declared: leftovers from an earlier join would
+	 * pad the kept count until a chunk that is neither answered nor held slipped through the accounting.
+	 */
+	private final java.util.Map<Identifier, UUID> declaredBy = new java.util.HashMap<>();
 
 	public CachedChunkAnswers(CachedChunkDigests digests) {
 		this.digests = Objects.requireNonNull(digests, "digests");
 	}
 
-	/** One declaration message went out: these chunks are waiting for the server's verdict. */
+	/**
+	 * One declaration message went out: these chunks are waiting for the server's verdict. The first message of a new
+	 * session starts the dimension's set again, and the messages that follow it in the same session add to it, because a
+	 * wide view distance sends a declaration as several messages.
+	 */
 	public void declared(RejoinPackets.ChunkHashes hashes) {
 		Objects.requireNonNull(hashes, "hashes");
 		var waiting = declared.computeIfAbsent(hashes.dimension(), ignored -> new java.util.HashSet<>());
+		var previous = declaredBy.put(hashes.dimension(), hashes.sessionId());
+		if (!hashes.sessionId().equals(previous)) waiting.clear();
 		for (RejoinPackets.Entry entry : hashes.entries()) {
 			waiting.add(new ChunkPos(entry.x(), entry.z()));
 		}
