@@ -82,25 +82,52 @@ public final class MobTargetLookupGameTest {
 				}
 				resolved.set(true);
 
-				// Two: the target is another member of the same attempt, staged but not yet added to the level. The
-				// lookup is the staged list, exactly what the chunk restore builds while it creates its members.
-				var staged = List.of(restored);
-				var second = EntityRestoreCore.create(level, new java.util.UUID(0L, 0x5150L), type,
-					EntityRestoreCore.withoutPassengers(data),
-					lookupId -> {
-						for (Entity member : staged) {
-							if (member.getUUID().equals(lookupId)) return member;
-						}
-						return null;
-					});
-				if (second.isEmpty()) {
-					problem.set("a staged member was not resolved");
+				// Two: the target is another member of the same attempt, staged and not added to the level. Both mobs
+				// are real, because a member's saved data names its own identity and the restore refuses to create a
+				// member under an identity its data does not claim: a member forged with a made-up uuid comes back
+				// empty here for that reason, not because of its target.
+				var companion = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.STRUCTURE);
+				if (!(companion instanceof Mob companionMob)) {
+					problem.set("the level took no companion");
 					return;
 				}
-				// Three: a target nothing holds still declines, which is the rule the fix must not lose.
+				companionMob.setPos(spot.getX() + 2.5, spot.getY(), spot.getZ() + 0.5);
+				if (!level.addFreshEntity(companionMob)) {
+					problem.set("the level refused the companion");
+					return;
+				}
+				// The companion chases the restored copy, which is in no level: its saved target names a member of the
+				// attempt, which is exactly the reference the staged lookup has to answer.
+				companionMob.setTarget(restoredMob);
+				var companionData = EntityStateBytes.decode(EntityStateBytes.capture(companionMob), LIMITS);
+				var companionId = companionMob.getUUID();
+				var companionType = BuiltInRegistries.ENTITY_TYPE.getKey(companionMob.getType());
+				companionMob.discard();
+				var stagedCompanion = EntityRestoreCore.stage(level, companionId, companionType,
+					EntityRestoreCore.withoutPassengers(companionData));
+				if (stagedCompanion.isEmpty()) {
+					problem.set("the companion could not be staged");
+					return;
+				}
+				EntityRestoreCore.applyOverlay(companionData, stagedCompanion.get(), lookupId -> {
+					for (Entity member : List.of(restored, stagedCompanion.get())) {
+						if (member.getUUID().equals(lookupId)) return member;
+					}
+					return level.getEntity(lookupId);
+				});
+				if (!(stagedCompanion.get() instanceof Mob companionRestored)
+					|| companionRestored.getTarget() != restoredMob) {
+					problem.set("a staged member was not resolved: target="
+						+ (stagedCompanion.get() instanceof Mob companionRestoredMob
+							? String.valueOf(companionRestoredMob.getTarget()) : "not a mob"));
+					return;
+				}
+				// Three: a target nothing holds still declines, which is the rule the fix must not lose. The member
+				// keeps its own identity here, so an empty answer is the target's refusal and not the identity's: an
+				// identity the data does not claim comes back as nothing, and only the target raises.
 				try {
-					EntityRestoreCore.create(level, new java.util.UUID(0L, 0x5151L), type,
-						EntityRestoreCore.withoutPassengers(data), lookupId -> null);
+					EntityRestoreCore.create(level, id, type, EntityRestoreCore.withoutPassengers(data),
+						lookupId -> null);
 					problem.set("a target nothing holds was accepted");
 					return;
 				} catch (IllegalStateException refused) {
