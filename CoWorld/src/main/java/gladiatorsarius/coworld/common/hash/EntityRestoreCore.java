@@ -292,16 +292,15 @@ public final class EntityRestoreCore {
 					throw new IllegalStateException("level refused a snapshot entity " + identity(member.entity())
 						+ (known == null ? " known but not findable" : " findable as " + known.chunkPosition()));
 				}
-				// The pair of lines this and the engine's own `UUID of added entity already exists` warning make: a
-				// warning with no added line before it in the same tick is not this install's add, and one with an
-				// added line beside it is an add that landed where the level's lookup cannot see it.
-				// The lookup is only worth paying when the line will be written: CoWorldLog.debug evaluates its
-				// arguments eagerly, and this runs for every member an install adds.
-				if (CoWorldLog.isDebugEnabled()) {
-					CoWorldLog.debug("[install] entity added uuid={} type={} chunk={} tracked={}",
+				// An add the level accepts but its own identity lookup cannot find is the anomaly this path can produce
+				// and nothing else reports: the chunk holds the member, the chunk reports entity ticking, and
+				// `level.getEntity` answers null - which is what a caller reads as "the member is gone". Only that case is
+				// loud: the line for a normal add would be one per member per install.
+				if (level.getEntity(member.entity().getUUID()) != member.entity()) {
+					CoWorldLog.info("[install] entity added but not findable uuid={} type={} chunk={} loaded={}",
 						member.entity().getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(member.entity().getType()),
 						member.entity().chunkPosition().x() + "," + member.entity().chunkPosition().z(),
-						level.getEntity(member.entity().getUUID()) == member.entity());
+						level.areEntitiesLoaded(member.entity().chunkPosition().pack()));
 				}
 				added.put(entry.getKey(), member.entity());
 				iterator.remove();
