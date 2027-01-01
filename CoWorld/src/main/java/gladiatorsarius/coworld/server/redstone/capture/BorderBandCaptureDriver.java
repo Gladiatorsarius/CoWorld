@@ -140,6 +140,13 @@ public final class BorderBandCaptureDriver {
     private final Map<Tracked, Set<SideKey>> warnedThrows = new HashMap<>();
     /** Boundaries refused while the other side was not resident, waiting for that one readiness event. */
     private final Set<Tracked> waiting = new LinkedHashSet<>();
+    /**
+     * Boundaries a moved chunk marked, until one of them has been read again. The topology reports a connectivity
+     * change once, so a set that came to sit under two owners through handovers alone is invisible to it: this is what
+     * remembers that a boundary's next verdict belongs to a move, and the read that produces it is when the set can be
+     * decided. Bounded by the queue, because a visit drops the entry whether or not the boundary resolved.
+     */
+    private final Set<Tracked> movedBoundaries = new LinkedHashSet<>();
     private final ChunkReadiness readiness;
     /**
      * What this driver has seen since the server started: chunks it was told to track, boundaries it queued, and
@@ -202,6 +209,7 @@ public final class BorderBandCaptureDriver {
             var tracked = new Tracked(dimension, boundary);
             queue.remove(tracked);
             logged.remove(tracked);
+            movedBoundaries.remove(tracked);
             forgetBoundaryThrows(tracked);
         }
     }
@@ -226,13 +234,17 @@ public final class BorderBandCaptureDriver {
 
     /** Queues one boundary, when both of its sides are tracked. */
     public void markDirty(String dimension, Boundary boundary) {
-        if (topology.revision(dimension, boundary.first()) != null
-                && topology.revision(dimension, boundary.second()) != null) {
-            if (queue.add(new Tracked(dimension, boundary))) {
-                queuedTotal++;
-                topology.noteQueued(dimension, boundary);
-            }
+        if (queued(dimension, boundary)) {
+            queuedTotal++;
+            topology.noteQueued(dimension, boundary);
         }
+    }
+
+    /** Whether this boundary is in the queue now, which needs both of its sides tracked. */
+    private boolean queued(String dimension, Boundary boundary) {
+        return topology.revision(dimension, boundary.first()) != null
+                && topology.revision(dimension, boundary.second()) != null
+                && queue.add(new Tracked(dimension, boundary));
     }
 
     /** Advances one tracked chunk's revision, so a capture of its bands is not skipped as already held. */
@@ -429,6 +441,17 @@ public final class BorderBandCaptureDriver {
      * so a pass compares it instead of asking the ledger about every tracked chunk.
      */
     private java.util.function.LongSupplier commits = () -> 0L;
+    /**
+     * Where a boundary that was marked by an ownership move reports the set it belongs to, once it has been read at
+     * the new generation. Without this the set a move left spanning owners is never decided, because nothing about the
+     * boundary's connectivity changed for the topology to report.
+     */
+    private java.util.function.BiConsumer<String, Chunk> ownershipMoved = (dimension, chunk) -> { };
+
+    /** Installs where a moved set is reported: the consolidation driver's own entry, wired at server start. */
+    public void ownershipMoved(java.util.function.BiConsumer<String, Chunk> ownershipMoved) {
+        this.ownershipMoved = Objects.requireNonNull(ownershipMoved);
+    }
     /** The count the last pass saw, so a commit since then is noticed once. */
     private long commitsSeen;
 
@@ -480,7 +503,18 @@ public final class BorderBandCaptureDriver {
         var before = topology.revision(dimension, chunk);
         var revision = topology.ownershipMoved(dimension, chunk);
         if (before != null && !before.equals(revision)) {
-            markDirty(dimension, chunk);
+            var sides = topology.boundaries(dimension, chunk);
+            if (sides != null) {
+                for (var boundary : sides) {
+                    var entry = new Tracked(dimension, boundary);
+                    markDirty(dimension, boundary);
+                    if (queue.contains(entry)) {
+                        // A boundary already queued for a block change is a visit this move will be reported from
+                        // too: the read that follows belongs to the move either way.
+                        movedBoundaries.add(entry);
+                    }
+                }
+            }
         }
         return revision;
     }
@@ -557,6 +591,12 @@ public final class BorderBandCaptureDriver {
             }
         }
         var status = topology.status(dimension, boundary);
+        if (movedBoundaries.remove(tracked) && status == Status.RESOLVED) {
+            // The move that marked this boundary has been read at the generation the ledger holds, and the verdict is
+            // the one it already had, so nothing in the level reports the set it belongs to. Report it here, where the
+            // evidence is current: either side names the whole component the driver decides on.
+            ownershipMoved.accept(dimension, boundary.first());
+        }
         if (status != Status.RESOLVED) {
             notResolvedTotal++;
             if (reportedStatuses.add(status)) {
