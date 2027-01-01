@@ -2401,7 +2401,17 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		// A band read while another owner simulated the chunk is not evidence about the state this server would read
 		// now, so every revision carries the generation the ledger holds the chunk at.
 		topology.generation(CoWorldServer::ownershipGeneration);
-		return new BorderBandCaptureDriver(topology, rules);
+		var driver = new BorderBandCaptureDriver(topology, rules);
+		// Ownership moves without a block changing, so the pass watches the ledger's own commit count and re-stamps the
+		// chunks whose generation it moved, instead of waiting for something in the level to mark their boundaries.
+		driver.commits(CoWorldServer::ownershipCommits);
+		return driver;
+	}
+
+	/** How many times committed ownership has moved, which is zero for a server that never handed a chunk over. */
+	private static long ownershipCommits() {
+		var spine = ownership;
+		return spine == null ? 0L : spine.ledger().commits();
 	}
 
 	/**

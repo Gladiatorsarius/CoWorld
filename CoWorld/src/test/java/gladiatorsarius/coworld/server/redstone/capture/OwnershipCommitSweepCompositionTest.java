@@ -1,0 +1,126 @@
+package gladiatorsarius.coworld.server.redstone.capture;
+
+import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.FinalState;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Frontier;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
+import gladiatorsarius.coworld.server.redstone.BorderTopology;
+import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
+import gladiatorsarius.coworld.server.redstone.TestRuleSets;
+import gladiatorsarius.coworld.server.redstone.VanillaRuleRegistry;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * A chunk whose committed generation moved is re-stamped by the capture pass itself, without anything in the level
+ * marking its boundaries.
+ *
+ * <p>Ownership moves without a block changing: a handover commits, or a session's chunks come home when it disconnects,
+ * and nothing marks a boundary for it. Before the sweep the topology kept the band the previous owner left, every
+ * decision about that chunk was refused as a stale sample, and a chunk whose boundaries nothing else marked kept that
+ * stale revision for the life of the server.
+ */
+class OwnershipCommitSweepCompositionTest {
+    private static final String DIMENSION = "test:world";
+    private static final Identifier WORLD = Identifier.parse(DIMENSION);
+    private static final int MIN_Y = -64;
+    private static final int HEIGHT = 384;
+    private static final Identity ID = new Identity("test-game", "test-mods", 1);
+    private static final Chunk WEST = new Chunk(0, 0);
+    private static final Chunk EAST = new Chunk(1, 0);
+    private static final Boundary BORDER = new Boundary(WEST, EAST);
+    private static final long TICK = 100;
+    private static final SubServer ALICE = new SubServer(new UUID(0, 1));
+
+    private final OwnershipLedger ledger = new OwnershipLedger(10);
+    private final BorderTopology topology = new BorderTopology(TestRuleSets.complete(ID, bands -> List.of()));
+    private final BorderBandCaptureDriver driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
+            (server, request, tokens) -> Optional.of(new Summary(request.dimension(), request.boundary(),
+                    request.chunk(), request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT, Map.of())));
+
+    @Test
+    void aCommittedHandoverReStampsAndQueuesAChunkNothingMarked() {
+        wire();
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, WEST);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, EAST);
+        driver.tick(null);
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER));
+        var tracked = topology.revision(DIMENSION, EAST);
+        assertNotNull(tracked);
+        assertEquals(0L, tracked.generation(), "the chunk was tracked before it ever moved");
+
+        offloadEastToAlice();
+        driver.tick(null);
+
+        assertEquals(1L, topology.revision(DIMENSION, EAST).generation(),
+            "the pass re-stamped the chunk the ledger moved, with nothing in the level marking it");
+        var reread = topology.summary(DIMENSION, BORDER, EAST);
+        assertNotNull(reread, "the boundary the re-stamp dropped was queued and read again");
+        assertEquals(1L, reread.revision().generation(), "the band was read at the generation the ledger granted");
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER));
+    }
+
+    @Test
+    void aPassWithNothingCommittedReStampsNothing() {
+        wire();
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, WEST);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, EAST);
+        driver.tick(null);
+        var before = topology.revision(DIMENSION, EAST);
+
+        driver.tick(null);
+        driver.tick(null);
+
+        assertEquals(before, topology.revision(DIMENSION, EAST), "an unchanged commit count costs no revision");
+    }
+
+    private void wire() {
+        topology.ownedElsewhere((dimension, chunk) ->
+                ledger.ownership(WORLD, new ChunkPos(chunk.x(), chunk.z())).owner() instanceof SubServer);
+        topology.generation((dimension, chunk) ->
+                ledger.ownership(WORLD, new ChunkPos(chunk.x(), chunk.z())).generation());
+        driver.commits(ledger::commits);
+    }
+
+    private void offloadEastToAlice() {
+        var unit = unit(EAST);
+        var offer = ledger.offer(unit, INSTANCE, ALICE, TICK).orElseThrow();
+        assertTrue(ledger.ready(offer, ALICE, boundary(unit, 0), TICK + 1));
+        assertTrue(ledger.requestStop(offer, true, TICK + 2));
+        var stopped = new FinalState(Map.of(pos(EAST), 0L), boundary(unit, 1), new UUID(0, offer.id()));
+        assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, TICK + 3));
+        ledger.destinationInstalled(offer, ALICE, stopped, TICK + 3).orElseThrow();
+    }
+
+    private static OwnershipLedger.Boundary boundary(TransferUnit unit, long completed) {
+        return new OwnershipLedger.Boundary(unit.chunks().stream()
+                .collect(Collectors.toMap(position -> position, position -> new Frontier(completed, completed))));
+    }
+
+    private static TransferUnit unit(Chunk... chunks) {
+        return new TransferUnit(WORLD, Set.of(chunks).stream().map(OwnershipCommitSweepCompositionTest::pos)
+                .collect(Collectors.toSet()));
+    }
+
+    private static ChunkPos pos(Chunk chunk) {
+        return new ChunkPos(chunk.x(), chunk.z());
+    }
+}

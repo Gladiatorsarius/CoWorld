@@ -275,6 +275,7 @@ public final class BorderBandCaptureDriver {
      */
     public void tick(MinecraftServer server) {
         ticks++;
+        sweepOwnership();
         retryWaiting(server);
         int budget = CAPTURES_PER_TICK;
         int captured = 0;
@@ -417,6 +418,48 @@ public final class BorderBandCaptureDriver {
         }
         var level = level(server, dimension);
         return level != null && level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) != null;
+    }
+
+    /**
+     * Where the ledger's own count of committed ownership moves comes from. The number only changes when a commit does,
+     * so a pass compares it instead of asking the ledger about every tracked chunk.
+     */
+    private java.util.function.LongSupplier commits = () -> 0L;
+    /** The count the last pass saw, so a commit since then is noticed once. */
+    private long commitsSeen;
+
+    /**
+     * Installs the commit counter the pass watches: ownership can move with no block changing, so this is the one signal
+     * that says a tracked chunk's committed generation may no longer be the one its bands were read under.
+     */
+    public void commits(java.util.function.LongSupplier commits) {
+        this.commits = Objects.requireNonNull(commits);
+        this.commitsSeen = commits.getAsLong();
+    }
+
+    /**
+     * Re-stamps every tracked chunk whose committed generation moved since the last pass, and marks the boundaries that
+     * re-stamp dropped.
+     *
+     * <p>Ownership moves without a block changing - a handover of a chunk nothing is building in, a session's chunks
+     * coming home when it disconnects - and nothing in the level marks a boundary for that. Without this pass the
+     * topology keeps the band the previous owner left and every decision about that chunk is refused as a stale sample,
+     * and a chunk whose boundaries nothing else marks keeps that stale revision for the life of the server.
+     *
+     * <p>Bounded by the commits themselves: a pass over the tracked set runs once per committed ownership move, not once
+     * per tick, and a chunk whose generation did not move pays two map lookups.
+     */
+    private void sweepOwnership() {
+        long commits = this.commits.getAsLong();
+        if (commits == commitsSeen) {
+            return;
+        }
+        commitsSeen = commits;
+        for (var dimension : topology.dimensions()) {
+            for (var chunk : topology.trackedChunks(dimension)) {
+                restamped(dimension, chunk);
+            }
+        }
     }
 
     /**
