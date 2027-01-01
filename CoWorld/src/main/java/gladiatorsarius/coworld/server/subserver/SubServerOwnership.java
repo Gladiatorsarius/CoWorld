@@ -48,9 +48,15 @@ public final class SubServerOwnership {
 	 * separate snapshots. The claim on those chunks is gone while the unit itself stays owned, so nothing is unloaded
 	 * and a hand-back still knows whose the unit is.
 	 */
-	private final Set<Chunk> disowned = ConcurrentHashMap.newKeySet();
-	/** The first generation the real server named below the claim, per chunk, so one snapshot is not enough to drop it. */
-	private final Map<Chunk, Long> contradicted = new ConcurrentHashMap<>();
+	private final Map<Chunk, Long> disowned = new ConcurrentHashMap<>();
+	/**
+	 * The first capture the real server named below the claim, per chunk. Two *distinct* captures taken after the claim
+	 * are what drop it: one capture can be queued and drained twice, and a capture taken before the claim can still be
+	 * in flight when the commit lands.
+	 */
+	private final Map<Chunk, Capture> contradicted = new ConcurrentHashMap<>();
+	/** One capture's boundary: the completed tick and version a snapshot names. */
+	private record Capture(long tick, long version) { }
 	/** One chunk of one dimension, as the ownership maps key it. */
 	private record Chunk(Identifier dimension, ChunkPos position) {
 		private Chunk {
@@ -175,7 +181,7 @@ public final class SubServerOwnership {
 	 */
 	public OptionalLong generationOf(Identifier dimension, ChunkPos chunk) {
 		if (dimension == null || chunk == null) return OptionalLong.empty();
-		if (disowned.contains(new Chunk(dimension, chunk))) return OptionalLong.empty();
+		if (disowned.containsKey(new Chunk(dimension, chunk))) return OptionalLong.empty();
 		for (var entry : owned.entrySet()) {
 			if (entry.getKey().dimension().equals(dimension) && entry.getKey().chunks().contains(chunk)) {
 				return OptionalLong.of(entry.getValue());
@@ -189,33 +195,54 @@ public final class SubServerOwnership {
 	 *
 	 * <p>That is the one thing a claim cannot survive: a child outlives the real server process it took the unit from,
 	 * and the server that follows it has never committed the chunk, so it stamps every snapshot of it at generation
-	 * zero and refuses nothing - the child refuses all of them, forever, and the unit that chunk belongs to never
-	 * prepares (run 53193900319: chunk -10,-38, snapshot_generation=0 owned_generation=1, eleven times).
+	 * zero and the child refuses all of them, forever (run 53193900319: chunk -10,-38, snapshot_generation=0
+	 * owned_generation=1, eleven times).
 	 *
-	 * <p>Two snapshots are needed to drop the claim. A snapshot captured before the commit can still be in flight when
-	 * the commit lands - a multi-frame state can finish after it - and one frame that was already on its way must not
-	 * take away a claim the real server has just granted. A server that really is ahead of the child keeps naming the
-	 * older generation, so the second snapshot is the one that settles it.
+	 * <p>Two things are needed before the claim goes, because neither a repeat nor a straggler is evidence. A capture
+	 * taken at or before the claim's own boundary can still be in flight when the commit lands - a multi-frame state can
+	 * finish after it - so only a capture taken after the claim counts. And one capture can be queued and drained twice,
+	 * or arrive again after a refusal, so the two have to be different boundaries. A claim stripped by either would
+	 * never come back, silently.
 	 *
-	 * <p>Only the chunk goes. The unit stays owned, so its tickets stay held and the chunk is not unloaded: whatever
-	 * this child has not written yet is still written by its own save cadence, and a hand-back still knows the unit is
-	 * this child's and carries the chunk's state with it.
+	 * <p>Only the chunk goes. The unit stays owned, so its tickets stay held, the chunk is not unloaded, {@link #owns}
+	 * still answers for it - an abandoned install of a committed chunk is still this child's failure to report - and a
+	 * hand-back still knows the unit is this child's and carries the chunk's state with it.
 	 *
+	 * @param namedGeneration the generation the snapshot names
+	 * @param captureTick     the completed tick that snapshot was captured at
+	 * @param captureVersion  the version that capture carries
+	 * @param claimTick       the completed tick this child's own claim installed the chunk at, or {@link Long#MIN_VALUE}
 	 * @return true when this call dropped the claim
 	 */
-	public boolean contradicted(Identifier dimension, ChunkPos chunk, long namedGeneration) {
+	public boolean contradicted(Identifier dimension, ChunkPos chunk, long namedGeneration, long captureTick,
+			long captureVersion, long claimTick) {
 		if (dimension == null || chunk == null) return false;
 		var key = new Chunk(dimension, chunk);
-		if (disowned.contains(key)) return false;
+		if (disowned.containsKey(key)) return false;
 		var held = generationOf(dimension, chunk);
 		if (held.isEmpty() || namedGeneration >= held.getAsLong()) {
 			contradicted.remove(key);
 			return false;
 		}
-		if (contradicted.putIfAbsent(key, namedGeneration) == null) return false;
+		if (claimTick == Long.MIN_VALUE || captureTick <= claimTick) return false;
+		var capture = new Capture(captureTick, captureVersion);
+		var first = contradicted.putIfAbsent(key, capture);
+		if (first == null || first.equals(capture)) return false;
 		contradicted.remove(key);
-		disowned.add(key);
+		// The generation the real server named is kept with the drop: the chunk is installed at that generation and no
+		// other, so a snapshot the server sends for it is authorized while a stale one at any other generation is not.
+		disowned.put(key, namedGeneration);
 		return true;
+	}
+
+	/**
+	 * The generation the real server named for a chunk whose claim it contradicted, or empty when it contradicted none.
+	 * The chunk is the real server's again, so a snapshot of it is installed at that generation and no other.
+	 */
+	public OptionalLong disownedAt(Identifier dimension, ChunkPos chunk) {
+		if (dimension == null || chunk == null) return OptionalLong.empty();
+		Long named = disowned.get(new Chunk(dimension, chunk));
+		return named == null ? OptionalLong.empty() : OptionalLong.of(named);
 	}
 
 	/**
@@ -227,7 +254,14 @@ public final class SubServerOwnership {
 	 * committed unit that was a tick away from publishing its first cycle.
 	 */
 	public boolean owns(Identifier dimension, ChunkPos chunk) {
-		return generationOf(dimension, chunk).isPresent();
+		if (dimension == null || chunk == null) return false;
+		// A chunk whose claim the real server contradicted is still part of a unit this child owns: the drop is about
+		// who may install there, not about whose failure a committed chunk's bad verification is (SubServerAgent.abandon
+		// reports it on this answer).
+		for (var unit : owned.keySet()) {
+			if (unit.dimension().equals(dimension) && unit.chunks().contains(chunk)) return true;
+		}
+		return false;
 	}
 
 	/** Every unit this child currently owns. */

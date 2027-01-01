@@ -286,6 +286,10 @@ public final class SubServerSnapshotInstall {
 			@Override
 			public boolean authorizes(Identifier dimension, ChunkPos chunk, long generation) {
 				if (ownership.generationOf(dimension, chunk).orElse(Long.MIN_VALUE) == generation) return true;
+				// A chunk whose claim the real server contradicted is the real server's again, and the generation it
+				// named is the one its own state is installed at. Without this the install that follows the drop would
+				// refuse the very snapshot that dropped it, and the chunk would be left neither owned nor offered.
+				if (ownership.disownedAt(dimension, chunk).orElse(Long.MIN_VALUE) == generation) return true;
 				var session = ownership.session();
 				return session.isPresent() && offers.authorizedAttempt(session.get(), chunk, generation).isPresent();
 			}
@@ -915,21 +919,28 @@ public final class SubServerSnapshotInstall {
 						snapshot.x() + "," + snapshot.z(), "not offered to this child");
 					return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 				}
-				// A claim the real server contradicts is dropped, on the second snapshot that names an older generation
-				// for it: see SubServerOwnership.contradicted. Without this a child that outlived the server process it
-				// took the unit from refuses every snapshot of that chunk forever, and the unit never prepares.
-				if (held != Long.MIN_VALUE && snapshot.generation() < held
-						&& ownership.contradicted(snapshot.dimension(), position, snapshot.generation())) {
-					CoWorldLog.info("[subserver] claim dropped chunk={} reason={} snapshot_generation={}"
-							+ " owned_generation={}", snapshot.x() + "," + snapshot.z(),
-						"the real server named an older generation for it", snapshot.generation(), held);
+				var claim = versions.installedAnchor(snapshot.dimension(), position).orElse(null);
+				boolean contradicted = held != Long.MIN_VALUE && snapshot.generation() < held
+					&& ownership.contradicted(snapshot.dimension(), position, snapshot.generation(),
+						snapshot.completedTick(), snapshot.version(),
+						claim == null ? Long.MIN_VALUE : claim.completedTick());
+				if (!contradicted) {
+					CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} snapshot_generation={}"
+							+ " owned_generation={} offered_generation={}",
+						snapshot.x() + "," + snapshot.z(), "not authorized at this generation", snapshot.generation(),
+						held == Long.MIN_VALUE ? "none" : Long.toString(held),
+						offered.isPresent() ? Long.toString(offered.getAsLong()) : "none");
+					return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 				}
-				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} snapshot_generation={}"
-						+ " owned_generation={} offered_generation={}",
-					snapshot.x() + "," + snapshot.z(), "not authorized at this generation", snapshot.generation(),
-					held == Long.MIN_VALUE ? "none" : Long.toString(held),
-					offered.isPresent() ? Long.toString(offered.getAsLong()) : "none");
-				return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
+				// The real server holds this chunk at a generation older than the claim, which is a server process that
+				// never committed it - this child outlived the one that did. Its own state is what belongs here now, so
+				// the snapshot is installed at the generation it names rather than refused. Refusing it left the chunk
+				// neither owned nor offered, and the unit it belongs to could never prepare again (a refusal that only
+				// dropped the claim turned every later snapshot into "not offered to this child").
+				CoWorldLog.info("[subserver] claim dropped chunk={} reason={} snapshot_generation={} owned_generation={}",
+					snapshot.x() + "," + snapshot.z(),
+					"the real server holds this chunk at an older generation, so its own state is installed",
+					snapshot.generation(), held);
 			}
 			if (superseded(snapshot, position)) {
 				// The queue can hold a snapshot that was already taken by an earlier drain when a newer one arrived, so
