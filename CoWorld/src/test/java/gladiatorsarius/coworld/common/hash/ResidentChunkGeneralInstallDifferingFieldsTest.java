@@ -120,6 +120,26 @@ class ResidentChunkGeneralInstallDifferingFieldsTest {
 	}
 
 	@Test
+	void anExtraSectionOnOneSideOnlyIsNamed() {
+		// A root that carries the extra compound on one side and not the other is a difference in its own right, not
+		// an empty comparison of two absent sections.
+		var withExtra = snapshot(new byte[] {1, 2, 3}, true, true);
+
+		var named = ResidentChunkGeneralInstall.differingFields(rootWithoutExtra(), withExtra, LIMITS);
+
+		assertTrue(named.contains("extra on one side only"),
+			"an extra section on one side only was not named: " + named);
+	}
+
+	private static byte[] rootWithoutExtra() {
+		var writer = new CanonicalWriter().rootCompound();
+		writer.putInt("chunk_x", 4);
+		writer.putInt("chunk_z", 5);
+		writer.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
+		return writer.end().toByteArray();
+	}
+
+	@Test
 	void aRootKeyTheSnapshotLacksIsNamed() {
 		var wanted = snapshot(new byte[] {1}, true, false);
 		var after = snapshot(new byte[] {1}, true, true);
