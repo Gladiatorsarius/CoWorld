@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import gladiatorsarius.coworld.common.sync.CachePins;
 import gladiatorsarius.coworld.common.sync.CachePublisher;
+import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -173,6 +174,20 @@ final class CacheEvictorTest {
 		Path file = directory(identity).resolve(path);
 		Files.createDirectories(file.getParent());
 		Files.write(file, new byte[bytes]);
+	}
+
+	@Test
+	void rootIsTheOneTheEvictorWasBuiltWith() throws Exception {
+		CacheEvictor evictor = CacheEvictor.create(root, ALLOWANCE, pins);
+
+		assertEquals(root, evictor.root());
+	}
+
+	@Test
+	void aZeroAllowanceIsNotANegativeOne() {
+		SyncFailure stored = assertThrows(SyncFailure.class, () -> CacheEvictor.create(root, 0, pins));
+		assertFalse(stored.getMessage().contains("negative"));
+		assertThrows(IllegalArgumentException.class, () -> CacheEvictor.create(root, -1, pins));
 	}
 
 	private static SyncIdentity identity(String value) {
