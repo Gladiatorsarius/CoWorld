@@ -458,7 +458,7 @@ public final class HandoverPackets {
 	 * intake, which then refuses them. The child reports the room here and the client holds its relays while the
 	 * room is zero, so nothing is refused for being early and nothing is dropped.
 	 */
-	public record IntakeRoom(int capacity, int waiting) implements CustomPacketPayload {
+	public record IntakeRoom(int capacity, int waiting, long consumed) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_intake_room");
 		public static final Type<IntakeRoom> TYPE = new Type<>(ID);
 		public static final StreamCodec<FriendlyByteBuf, IntakeRoom> CODEC =
@@ -467,6 +467,12 @@ public final class HandoverPackets {
 		public IntakeRoom {
 			if (capacity <= 0) throw new IllegalArgumentException("invalid intake capacity");
 			if (waiting < 0 || waiting > capacity) throw new IllegalArgumentException("invalid intake waiting count");
+			if (consumed < 0) throw new IllegalArgumentException("invalid intake consumed count");
+		}
+
+		/** A report from a child that counts nothing it has read, which is what the room alone says. */
+		public IntakeRoom(int capacity, int waiting) {
+			this(capacity, waiting, 0L);
 		}
 
 		/** How many more snapshots the child can take before it refuses one. */
@@ -482,10 +488,11 @@ public final class HandoverPackets {
 		private static void encode(FriendlyByteBuf buf, IntakeRoom value) {
 			buf.writeVarInt(value.capacity);
 			buf.writeVarInt(value.waiting);
+			buf.writeVarLong(value.consumed);
 		}
 
 		private static IntakeRoom decode(FriendlyByteBuf buf) {
-			return new IntakeRoom(buf.readVarInt(), buf.readVarInt());
+			return new IntakeRoom(buf.readVarInt(), buf.readVarInt(), buf.readVarLong());
 		}
 	}
 

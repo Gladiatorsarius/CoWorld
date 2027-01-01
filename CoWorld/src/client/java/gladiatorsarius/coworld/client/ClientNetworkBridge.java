@@ -26,6 +26,7 @@ import gladiatorsarius.coworld.client.config.ClientSettings;
 import gladiatorsarius.coworld.client.handshake.HelloSender;
 import gladiatorsarius.coworld.client.handshake.SimulationDistanceSender;
 import gladiatorsarius.coworld.client.sync.ClientSyncBridge;
+import gladiatorsarius.coworld.client.subserver.IntakeCredit;
 import gladiatorsarius.coworld.client.subserver.SnapshotHold;
 import gladiatorsarius.coworld.client.subserver.SubServerHandoverRelay;
 import java.io.IOException;
@@ -112,9 +113,13 @@ public final class ClientNetworkBridge {
 	 * older one for its own chunk, so nothing is dropped that was not superseded.
 	 */
 	private final SnapshotHold snapshotHold = new SnapshotHold(SNAPSHOT_HOLD_CAPACITY);
-	/** The room report the current batch is paid by, and how much of it has been spent. */
-	private long lastRoomReport = -1L;
-	private int sentSinceRoomReport;
+	/**
+	 * Snapshot frames this client has put on the link to the child now running. The child counts the frames it has
+	 * read and the difference is what is still unread in the pipe; {@link IntakeCredit} is the only place that number
+	 * is turned into a permission to send.
+	 */
+	private final java.util.concurrent.atomic.AtomicLong framesSent =
+		new java.util.concurrent.atomic.AtomicLong();
 	/** How many chunks' worth of snapshots this client holds while the child's intake has no room. */
 	private static final int SNAPSHOT_HOLD_CAPACITY = 256;
 	/**
@@ -351,6 +356,7 @@ public final class ClientNetworkBridge {
 			return;
 		}
 		int room = relay == null ? -1 : relay.intakeRoom();
+		int capacity = relay == null ? -1 : relay.intakeCapacity();
 		// A snapshot this client holds because its child has not reported room looks exactly like one the server never
 		// sent, and the row that proves the child takes the world it is offered cannot tell them apart from the child's
 		// side alone. The room is -1 until the child reports one at its first tick tail, so the number says which.
@@ -363,7 +369,7 @@ public final class ClientNetworkBridge {
 			CoWorldLog.debug("[subserver] snapshot hold full chunk={},{}", snapshot.x(), snapshot.z());
 			return;
 		}
-		if (room <= 0) {
+		if (!IntakeCredit.reported(capacity)) {
 			return;
 		}
 		releaseHeldSnapshots(relay);
@@ -377,24 +383,16 @@ public final class ClientNetworkBridge {
 	 * prepared in its hold for as long as the plan had nothing new to send - which is exactly when the unit is the
 	 * only thing left to deliver.
 	 */
-	private void releaseHeldSnapshots(SubServerHandoverRelay relay) {
+		private void releaseHeldSnapshots(SubServerHandoverRelay relay) {
 		if (relay == null) return;
-		// The room is what the child could take when it reported, not a standing budget: sending it again on every
-		// arrival fills an intake the child has not had a tail to drain, and then the unit being prepared is refused
-		// for room along with everything else. One report pays for one batch.
-		long reports = relay.intakeRoomReports();
-		boolean freshReport = reports != lastRoomReport;
-		if (freshReport) {
-			lastRoomReport = reports;
-			sentSinceRoomReport = 0;
-		}
-		int allowance = relay.intakeRoom() - sentSinceRoomReport;
-		// A unit being prepared outranks the room it was given: the child's intake makes room for an offered chunk by
-		// dropping a view snapshot, so a unit snapshot held here for want of room is a preparation that never finishes.
-		// It goes once per report, not on every arrival, because the point is to get it there and not to flood an
-		// intake the child has not had a tail to drain.
-		if (allowance <= 0 && !(freshReport && snapshotHold.holdsPreferred())) return;
-		if (allowance < 1) allowance = 1;
+		// The report is a level, not a budget: the frames this child has not read yet are still spending the room it
+		// reported, and a client that paid a fresh capacity for every report filled a 64-slot intake with 308 frames in
+		// about a second (run 53175099615, second attempt: 101 of them refused, and the unit being prepared behind them).
+		// So the allowance is capacity less what is waiting and less what is unread, from counts that run for the whole
+		// life of this child rather than from one report.
+		int allowance = IntakeCredit.allowance(relay.intakeCapacity(), relay.intakeWaiting(),
+			framesSent.get(), relay.intakeConsumed(), snapshotHold.holdsPreferred());
+		if (allowance < 1) return;
 		for (var held : snapshotHold.take(allowance)) {
 			// The check above ran when the snapshot arrived; a snapshot that waited in the hold can outlive the session
 			// it arrived for, and the child refuses it as another session after the accept.
@@ -404,7 +402,6 @@ public final class ClientNetworkBridge {
 				continue;
 			}
 			relaySnapshot(held);
-			sentSinceRoomReport++;
 		}
 	}
 
@@ -412,7 +409,11 @@ public final class ClientNetworkBridge {
 	private void relaySnapshot(SnapshotPackets.Snapshot snapshot) {
 		try {
 			for (byte[] frame : SnapshotRelay.frames(snapshot, relaySnapshotIds.incrementAndGet())) {
-				toChild(frame);
+				// Only a frame that left counts against the child's intake: one that found no child was never read,
+				// and the counters are reset for the child that comes next anyway.
+				if (toChild(frame)) {
+					framesSent.incrementAndGet();
+				}
 			}
 		} catch (RuntimeException unframable) {
 			CoWorldLog.debug("[subserver] snapshot to the child failed reason={}", unframable.getMessage());
@@ -472,6 +473,9 @@ public final class ClientNetworkBridge {
 		// The room the handed-back child reported would otherwise keep draining this client's snapshot hold into the
 		// link that just went away, one framed and dropped snapshot at a time.
 		handovers.forgetIntakeRoom();
+		// The frame counts belong to the child that is gone. The next child counts its own from zero, so a count left
+		// here would read as frames the new child never read and hold its first snapshots for good.
+		framesSent.set(0L);
 		if (lane == null) return;
 		sendChildState(false);
 		lane.handBack();
@@ -489,6 +493,9 @@ public final class ClientNetworkBridge {
 		if (link == null) {
 			return;
 		}
+		// A new link is a new child, and its intake counts start at zero: see the note in handBackChild.
+		framesSent.set(0L);
+		handovers.forgetIntakeRoom();
 		// The child is the only place the cached chunks still exist after a restart, so the questions go out as soon
 		// as there is somewhere to send them - but only when it runs a copy of this world. A child on a world it
 		// generated holds terrain the real server never had, and a digest of that must never be declared.

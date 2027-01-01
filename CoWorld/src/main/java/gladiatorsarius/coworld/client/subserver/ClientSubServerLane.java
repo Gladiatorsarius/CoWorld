@@ -49,11 +49,11 @@ public final class ClientSubServerLane {
 		}
 		this.heapMb = heapMb;
 		this.worldBootstrap = Objects.requireNonNull(worldBootstrap, "world bootstrap");
-		// A link that ends by itself never passes through handBack or close, so the bridge would keep writing into it.
-		// Clearing it here is what makes a question asked after the child died refuse instead of reporting five frames
-		// that reached nothing (run 53124710495: the child failed nineteen seconds before the disconnect asked).
-		// A hand-back clears the same link twice, here and in handBack/close, which is harmless: the bridge's install
-		// is a plain assignment and the second clear sets it to what it already is.
+		// A link that ends by itself never passes through handBack, so the bridge would keep writing into it. Clearing
+		// it here is what makes a question asked after the child died refuse instead of reporting five frames that
+		// reached nothing (run 53124710495: the child failed nineteen seconds before the disconnect asked).
+		// This is the one place the lane drops the link: a hand-back closes it, which lands here, so the clear that
+		// handBack and close used to do as well is gone rather than repeated.
 		host.onLinkClosed(() -> installLink.accept(null));
 	}
 

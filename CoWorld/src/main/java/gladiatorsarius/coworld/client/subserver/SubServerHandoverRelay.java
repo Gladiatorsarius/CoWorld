@@ -32,6 +32,12 @@ public final class SubServerHandoverRelay {
 
     /** The child's own report of its snapshot intake room, or -1 while it has not reported one. */
     private volatile int intakeRoom = -1;
+    /** The intake's capacity from that report, or -1 while the child has not reported one. */
+    private volatile int intakeCapacity = -1;
+    /** What the child said was waiting in its intake, or -1 while it has not reported one. */
+    private volatile int intakeWaiting = -1;
+    /** How many snapshot frames the child said it had read, or -1 while it has not reported one. */
+    private volatile long intakeConsumed = -1L;
     private volatile long intakeRoomReports;
 
     private final Link link;
@@ -83,6 +89,25 @@ public final class SubServerHandoverRelay {
         return intakeRoom;
     }
 
+    /** The intake's capacity from the child's last report, or -1 while it has not reported one. */
+    public int intakeCapacity() {
+        return intakeCapacity;
+    }
+
+    /** What the child's last report said was waiting in its intake, or -1 while it has not reported one. */
+    public int intakeWaiting() {
+        return intakeWaiting;
+    }
+
+    /**
+     * How many snapshot frames the child's last report said it had read, whatever it did with them, or -1 while it
+     * has not reported one. This is the number the client's own sends are spent against: a report is a level, and
+     * spending each one as fresh credit is what put 308 frames on a 64-slot intake in run 53175099615.
+     */
+    public long intakeConsumed() {
+        return intakeConsumed;
+    }
+
     /**
      * Forgets the intake room, because the child that reported it is gone.
      *
@@ -93,6 +118,9 @@ public final class SubServerHandoverRelay {
      */
     public void forgetIntakeRoom() {
         intakeRoom = -1;
+        intakeCapacity = -1;
+        intakeWaiting = -1;
+        intakeConsumed = -1L;
     }
 
     /**
@@ -111,6 +139,9 @@ public final class SubServerHandoverRelay {
             // here and never relayed, because the server neither asked for it nor could act on it.
             if (payload instanceof HandoverPackets.IntakeRoom room) {
                 intakeRoom = room.room();
+                intakeCapacity = room.capacity();
+                intakeWaiting = room.waiting();
+                intakeConsumed = room.consumed();
                 intakeRoomReports++;
                 return;
             }

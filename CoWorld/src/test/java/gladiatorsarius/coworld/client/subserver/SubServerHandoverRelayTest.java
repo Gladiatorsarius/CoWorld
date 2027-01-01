@@ -51,6 +51,34 @@ class SubServerHandoverRelayTest {
     }
 
     @Test
+    void keepsEveryNumberOfTheReportItWasGiven() {
+        var relay = new SubServerHandoverRelay(sent::add, relayed::add);
+
+        // Distinct, non-zero numbers on purpose: a report carries three facts, and a reader that answered any of them
+        // with a default would tell this client the intake is empty, or untouched, when it is neither.
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 11, 7L)));
+
+        assertEquals(64, relay.intakeCapacity());
+        assertEquals(11, relay.intakeWaiting());
+        assertEquals(7L, relay.intakeConsumed());
+        assertEquals(53, relay.intakeRoom(), "the room is what the two counts leave");
+        assertEquals(0, relayed.size(), "the report is this client's business, not the real server's");
+    }
+
+    @Test
+    void forgetsEveryNumberWhenTheChildThatReportedThemIsGone() {
+        var relay = new SubServerHandoverRelay(sent::add, relayed::add);
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 11, 7L)));
+
+        relay.forgetIntakeRoom();
+
+        assertEquals(-1, relay.intakeCapacity(), "a dead child's capacity is not the next child's");
+        assertEquals(-1, relay.intakeWaiting());
+        assertEquals(-1L, relay.intakeConsumed(), "and its frame count would read as frames the new child never read");
+        assertEquals(-1, relay.intakeRoom());
+    }
+
+    @Test
     void forgetsTheRoomWhenTheChildThatReportedItIsGone() {
         var relay = new SubServerHandoverRelay(sent::add, relayed::add);
         relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 10)));
