@@ -230,8 +230,6 @@ class ClaimRoundsTest {
         assertEquals(0, measure.units(), "no unit was sampled");
         assertEquals(0, measure.noGraph(), "the dimension is tracked, so the graph exists");
         assertTrue(measure.unresolved() > 0, "the counter must name the unresolved component, got " + measure);
-        assertEquals(0, measure.emptyComponent(),
-            "an unresolved component has members, so it must not be counted as an empty one: " + measure);
         assertEquals(0, measure.unresolvedOwned(),
             "both sides are tracked here, so the seam is a capture that has not happened yet, not one a unit owns: "
                 + measure);

@@ -127,7 +127,7 @@ public final class ClaimRounds {
      * admitted session before its catch-up finishes is "ready or admitted", not "ready" alone. {@code pending}
      * counts the components held back because a seam of theirs was still queued for capture.
      */
-    public record Measure(int components, int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
+    public record Measure(int components, int units, int noGraph, int unresolved, int noRevision,
                           int pending, int readyCandidates, int largest, boolean refused, int offers,
                           int unresolvedOwned) {
     }
@@ -153,7 +153,6 @@ public final class ClaimRounds {
     private int measureUnresolved;
     /** How many of the unresolved components this round met are refused by a seam this server cannot read. */
     private int measureUnresolvedOwned;
-    private int measureEmptyComponent;
     private int measureNoRevision;
     /** How many components this round held back because one of their seams was still queued for capture. */
     private int measurePending;
@@ -320,7 +319,7 @@ public final class ClaimRounds {
      * the counters describe one round: a later round resets them.
      */
     public Measure measure() {
-        return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent,
+        return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved,
             measureNoRevision, measurePending, measureReady.size(), measureLargest, measureRefused, measureOffers,
             measureUnresolvedOwned);
     }
@@ -331,7 +330,6 @@ public final class ClaimRounds {
         measureNoGraph = 0;
         measureUnresolved = 0;
         measureUnresolvedOwned = 0;
-        measureEmptyComponent = 0;
         measureNoRevision = 0;
         measurePending = 0;
         measureRefused = false;
@@ -409,13 +407,6 @@ public final class ClaimRounds {
      * boundary, its status and the size of the component it holds are what says which seam to look at.
      */
     private void reportUnresolvedComponent(String key, Identifier dimension, RedstoneSetGraph.Component component) {
-        if (component.chunks().isEmpty()) {
-            if (reportedUnresolved.add("empty:" + dimension)) {
-                CoWorldLog.info(
-                    "[redstone] claim component empty dimension={} status={}", dimension, component.status());
-            }
-            return;
-        }
         for (var chunk : component.chunks()) {
             for (var boundary : Boundary.around(chunk)) {
                 var status = topology.status(key, boundary);
@@ -464,14 +455,6 @@ public final class ClaimRounds {
     private Sample sample(long tick, Seed seed, RedstoneSetGraph.Component component, RoundFacts round) {
         var dimension = seed.dimension();
         var key = round.dimensionKey(dimension);
-        if (component.chunks().isEmpty()) {
-            // A component with no members cannot be ranked either, but it is a different fault from a seam the
-            // rules refuse: the first is the graph's membership, the second the rules' verdict, and one counter
-            // for both hid which of the two a round lost.
-            measureEmptyComponent++;
-            reportUnresolvedComponent(key, dimension, component);
-            return null;
-        }
         if (component.status() != Status.RESOLVED) {
             measureUnresolved++;
             if (ownsUnreadableSeam(key, component)) {
