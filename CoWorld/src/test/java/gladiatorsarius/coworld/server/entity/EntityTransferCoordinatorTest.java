@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Ownership;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
@@ -802,4 +803,26 @@ class EntityTransferCoordinatorTest {
 		assertEquals(3, delivery.sent.getFirst().members().size());
 		assertFalse(coordinator.mayTick(TRAILING));
 	}
+
+	@Test
+	void aGroupHeldBackByAPlayerPassengerSaysWhyInTheLog() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery,
+			(dimension, members) -> members);
+		var player = new UUID(0L, 0x44);
+		var roster = new Roster().at(LEAD, 1, 1).riding(LEAD, player);
+		roster.players.add(player);
+		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(OVERWORLD, 41, roster, committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+
+			assertEquals(List.of("INFO [entity] group not sent dimension=minecraft:overworld lead=" + LEAD
+				+ " reason=player passenger"), capture.lines().stream().map(Object::toString).toList(),
+				"the reason a group was not sent was not reported");
+		}
+	}
+
 }
