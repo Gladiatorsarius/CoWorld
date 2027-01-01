@@ -60,6 +60,11 @@ public final class EntityRestoreCore {
 		var entity = created.get();
 		if (!entity.getUUID().equals(member) || entity.level() != level || entity.isRemoved()) return Optional.empty();
 		EntityCapture.restoreOverlay(data, entity, uuid -> null);
+		// The entity's fluid state is what its surroundings say, not what a freshly constructed entity assumes: a mob
+		// created into water has not computed it, so state saved from that computation reads as absent (a zombie's
+		// drowning count is saved as -1 whenever its eye is not in water), and the install refuses the chunk for a field
+		// it lost itself.
+		EntityCapture.refreshFluidState(entity);
 		return Optional.of(entity);
 	}
 

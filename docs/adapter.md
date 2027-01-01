@@ -114,7 +114,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 
 ## Accessors and mixins
 
-**Decided.** All ten site categories are accepted for V1. Public API first, then a narrow accessor, then a mixin. A required site that cannot be reached cleanly makes the affected state ineligible; it never falls back to approximate state.
+**Decided.** All eleven site categories are accepted for V1. Public API first, then a narrow accessor, then a mixin. A required site that cannot be reached cleanly makes the affected state ineligible; it never falls back to approximate state.
 
 | # | Category | Why it is needed |
 |---|---|---|
@@ -128,6 +128,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 | 8 | `CollectingNeighborUpdater` internals | Read-only on the capture path: the queue must be empty at the completed boundary, and a capture declines when it is not. The updater drains inside the tick, so the property cannot fail on 26.3; see [neighbor updates](#neighbor-updates). |
 | 9 | `Mob.target`, `GoalSelector`, `WrappedGoal`, `Goal` transient state | Target references and running or locked goals. |
 | 10 | `PathNavigation`, `Brain`, `Sensor`, `Sensing` transient state | Path, activity and sensing continuity. |
+| 11 | `Entity.updateFluidInteraction` | Restore-only: a created entity has not computed the fluid state its own first tick does, so state saved from that computation (a zombie's `InWaterTime`) is reset before the first comparison. |
 
 Rules for every site:
 
