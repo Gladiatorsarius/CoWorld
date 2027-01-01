@@ -379,4 +379,49 @@ class ChunkSnapshotSenderTest {
 		assertEquals(0, budget.waitingCount(), "a retired session must not keep waiting for a capture");
 		assertEquals(0, sender.sessionCount());
 	}
+
+	@Test
+	void aMovedPlayerRestartsThePlanOnceTheDeliveryWindowHasPassed() {
+		var first = new ChunkPos(2, 0);
+		var second = new ChunkPos(3, 0);
+		var third = new ChunkPos(4, 0);
+		var view = List.of(first, second, third);
+		var still = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 1.0, 1.0, false);
+		var later = new BackgroundSyncQueue.PlayerSample(31L, DIMENSION, 1.0, 1.0, false);
+		var nudged = new BackgroundSyncQueue.PlayerSample(32L, DIMENSION, 15.0, 1.0, false);
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		for (int call = 0; call < 3; call++) sender.next(SESSION, null, still, List.of(OWNED), view, Map.of());
+		sender.next(SESSION, null, later, List.of(OWNED), view, Map.of());
+		var afterMove = sender.next(SESSION, null, nudged, List.of(OWNED), view, Map.of());
+
+		assertEquals(OWNED, new ChunkPos(afterMove.orElseThrow().x(), afterMove.orElseThrow().z()),
+			"a player who moved inside one chunk did not restart the plan at the ownership chunk");
+	}
+
+	@Test
+	void aDifferentViewSetAfterTheWindowRestartsThePlanAndTheSameSetDoesNot() {
+		var first = new ChunkPos(2, 0);
+		var second = new ChunkPos(3, 0);
+		var third = new ChunkPos(4, 0);
+		var other = new ChunkPos(5, 0);
+		var view = List.of(first, second, third);
+		var still = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 1.0, 1.0, false);
+		var later = new BackgroundSyncQueue.PlayerSample(31L, DIMENSION, 1.0, 1.0, false);
+
+		var sameSender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+		for (int call = 0; call < 3; call++) sameSender.next(SESSION, null, still, List.of(OWNED), view, Map.of());
+		var continued = sameSender.next(SESSION, null, later, List.of(OWNED), view, Map.of());
+		assertEquals(third, new ChunkPos(continued.orElseThrow().x(), continued.orElseThrow().z()),
+			"an unchanged view set restarted the plan");
+
+		var changedSender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+		for (int call = 0; call < 3; call++) changedSender.next(SESSION, null, still, List.of(OWNED), view, Map.of());
+		var restarted = changedSender.next(SESSION, null, later, List.of(OWNED), List.of(first, second, other), Map.of());
+		assertEquals(OWNED, new ChunkPos(restarted.orElseThrow().x(), restarted.orElseThrow().z()),
+			"a different view set did not restart the plan");
+	}
 }
