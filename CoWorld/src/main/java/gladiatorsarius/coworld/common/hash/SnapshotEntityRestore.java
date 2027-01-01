@@ -399,10 +399,30 @@ public final class SnapshotEntityRestore {
 			loaded.put(member.uuid(), new EntityRestoreCore.Loaded(entity, member.vehicle().orElse(null),
 				member.passengers()));
 		}
+		// Diagnostic, temporary: three reads of the same lookup the removal set and the comparison read, plus the
+		// status the chunk reports for itself. The removal set is read from that lookup above, a sweep would run at the
+		// second point, and the adds are between the second and the third; a count that rises between two of them says
+		// where the entities this snapshot does not carry became visible - the reconcile inside addVehiclesFirst, a
+		// section the manager does not treat as accessible, or a chunk-load addition the manager has not drained. It is
+		// written once per replace, at normal level only when something is uncarried, and it comes out once the source
+		// of a surplus set is known.
+		var statusAtRemoval = chunkStatus(level, position);
+		var uncarriedAtRemoval = uncarried(level, position, memberIds);
 		try {
 			for (Entity leaving_entity : leaving) removed.add(leaving_entity.getUUID());
 			EntityRestoreCore.removeDeepestFirst(leaving);
+			var uncarriedAtSweep = uncarried(level, position, memberIds);
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
+			var uncarriedAfterAdds = uncarried(level, position, memberIds);
+			var statusAfterAdds = chunkStatus(level, position);
+			if (uncarriedAtRemoval > 0 || uncarriedAtSweep > 0 || uncarriedAfterAdds > 0) {
+				CoWorldLog.info("[install] uncarried entities chunk={} removal_read={} sweep={} after_adds={}"
+					+ " status={} status_after={}", position.x() + "," + position.z(), uncarriedAtRemoval,
+					uncarriedAtSweep, uncarriedAfterAdds, statusAtRemoval, statusAfterAdds);
+			} else {
+				CoWorldLog.debug("[install] uncarried entities chunk={} removal_read=0 sweep=0 after_adds=0 status={}"
+					+ " status_after={}", position.x() + "," + position.z(), statusAtRemoval, statusAfterAdds);
+			}
 			var created = new ArrayList<Entity>();
 			for (var member : loaded.values()) created.add(member.entity());
 			// Both halves of every planned move are done: the copy left its chunk in the removal step above and the
@@ -419,4 +439,23 @@ public final class SnapshotEntityRestore {
 		}
 	}
 
+
+	/**
+	 * How many entities this chunk's own lookup holds that this snapshot does not carry. A player is not part of a
+	 * chunk's entity set, the same rule the removal set and the comparison apply.
+	 */
+	private static int uncarried(ServerLevel level, ChunkPos position, java.util.Set<UUID> memberIds) {
+		var count = 0;
+		for (Entity candidate : level.getEntities(EntityTypeTest.forClass(Entity.class),
+				entity -> !entity.isRemoved() && entity.chunkPosition().equals(position)
+					&& !(entity instanceof net.minecraft.world.entity.player.Player))) {
+			if (!memberIds.contains(candidate.getUUID())) count++;
+		}
+		return count;
+	}
+
+	/** The status this chunk reports for itself, which is the value that leads the entity manager's own record of it. */
+	private static String chunkStatus(ServerLevel level, ChunkPos position) {
+		return level.getChunk(position.x(), position.z()).getFullStatus().toString();
+	}
 }
