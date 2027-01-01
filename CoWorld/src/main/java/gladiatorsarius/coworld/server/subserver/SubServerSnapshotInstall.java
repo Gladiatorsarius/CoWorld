@@ -94,6 +94,12 @@ public final class SubServerSnapshotInstall {
 		/** The arguments or the snapshot's own bytes are unusable. */
 		REFUSED_MALFORMED,
 		/**
+		 * A member's identity is known to the level and its own lookup cannot find the copy, so the snapshot's copy was
+		 * refused instead of being added beside it. Retryable: the manager registers a move on a later tick than the one
+		 * that made it, and a later attempt can relocate the copy.
+		 */
+		REFUSED_IDENTITY_UNREACHABLE,
+		/**
 		 * The adapter has no mapping for this chunk's own state, so the capture the install and its verification both
 		 * need cannot be read. Unlike {@link #FAILED} this is not a throw of unknown kind: the mapping is a property of
 		 * the adapter and the state, so the same state is unreadable at every later attempt and the unit can never
@@ -499,8 +505,10 @@ public final class SubServerSnapshotInstall {
 			// Terrain is staged before the first write, so only a refusal there leaves the chunk untouched. Every
 			// later one has already changed it, and a chunk that is neither state must not be ticked. A step that threw
 			// is not a refusal that names a section: it is reported as itself, because nothing was compared.
-			var refused = outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_UNREADABLE_STATE
-				? Outcome.REFUSED_UNREADABLE_STATE
+			var refused = outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_IDENTITY_UNREACHABLE
+				? Outcome.REFUSED_IDENTITY_UNREACHABLE
+				: outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_UNREADABLE_STATE
+					? Outcome.REFUSED_UNREADABLE_STATE
 				: outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_TERRAIN
 					? Outcome.REFUSED_NOT_ONE_SLOT
 					: outcome == ResidentChunkGeneralInstall.Outcome.FAILED
@@ -600,7 +608,7 @@ public final class SubServerSnapshotInstall {
 			/** Whether the refusal came after the chunk had already been written, so it must not be ticked. */
 			public boolean untrustworthy() {
 				return installed == null && (refusal == Outcome.REFUSED_UNVERIFIED || refusal == Outcome.FAILED
-					|| refusal == Outcome.REFUSED_UNREADABLE_STATE);
+					|| refusal == Outcome.REFUSED_UNREADABLE_STATE || refusal == Outcome.REFUSED_IDENTITY_UNREACHABLE);
 			}
 		}
 

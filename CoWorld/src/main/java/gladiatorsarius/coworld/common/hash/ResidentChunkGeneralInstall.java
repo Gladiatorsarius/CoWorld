@@ -33,9 +33,11 @@ import java.util.Set;
  *
  * <p>Fail closed, and honestly: every step stages and checks what it needs before it writes, so a refusal before the
  * first write leaves the destination exactly as it was. A failure after a write has already changed the chunk, so the
- * caller must treat {@link Outcome#FAILED} and {@link Outcome#REFUSED_VERIFICATION} as "this chunk's state is no
- * longer trustworthy": stop ticking it and let the real server reclaim it, rather than resuming a chunk that is
- * neither the old state nor the snapshot's.
+ * caller must treat {@link Outcome#FAILED}, {@link Outcome#REFUSED_VERIFICATION} and
+ * {@link Outcome#REFUSED_IDENTITY_UNREACHABLE} as "this chunk's state is no longer trustworthy": stop ticking it and
+ * let the real server reclaim it, rather than resuming a chunk that is neither the old state nor the snapshot's. The
+ * third is retryable rather than terminal for the unit, but the chunk itself has already had its members removed, so
+ * it is not a state to tick either.
  *
  * <p>Server thread only, at a paused tail. Nothing here decides ownership, publishes a result, or acknowledges a cycle.
  */
@@ -58,6 +60,11 @@ public final class ResidentChunkGeneralInstall {
 		REFUSED_LIGHT,
 		/** The entity set could not be replaced; the chunk's state is already partly the snapshot's. */
 		REFUSED_ENTITIES,
+		/**
+		 * A member's identity is known to the level and its own lookup cannot find the copy, so the snapshot's copy was
+		 * refused instead of being added beside it. Nothing was duplicated; a later attempt can relocate the copy.
+		 */
+		REFUSED_IDENTITY_UNREACHABLE,
 		/** The recapture does not equal the snapshot: the chunk is neither its old state nor the snapshot's. */
 		REFUSED_VERIFICATION,
 		/**
@@ -206,6 +213,11 @@ public final class ResidentChunkGeneralInstall {
 				leaving);
 			created = entityResult.installed();
 			if (!entityResult.replaced()) {
+				if (entityResult.outcome() == SnapshotEntityRestore.Outcome.REFUSED_IDENTITY_UNREACHABLE) {
+					CoWorldLog.info("[install] identity unreachable chunk={} detail={}",
+						position.x() + "," + position.z(), entityResult.detail());
+					return Outcome.REFUSED_IDENTITY_UNREACHABLE;
+				}
 				CoWorldLog.info("[install] entities refused chunk={} reason={} detail={}",
 					position.x() + "," + position.z(), entityResult.outcome(), entityResult.detail());
 				return Outcome.REFUSED_ENTITIES;

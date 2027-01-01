@@ -34,6 +34,13 @@ class SubServerInstallRefusalScopeTest {
 	}
 
 	@Test
+	void anIdentityTheLevelKnowsButCannotFindDoesNotEndTheAttempt() {
+		assertFalse(SubServerAgent.terminalRefusal(SubServerSnapshotInstall.Outcome.REFUSED_IDENTITY_UNREACHABLE),
+			"the manager registers a move on a later tick, so a later attempt can relocate the copy; nothing was"
+				+ " duplicated, because the level's own identity guard refused the second copy");
+	}
+
+	@Test
 	void anOrdinaryRefusalDoesNotEndTheAttempt() {
 		assertFalse(SubServerAgent.terminalRefusal(SubServerSnapshotInstall.Outcome.REFUSED_NOT_OWNED));
 		assertFalse(SubServerAgent.terminalRefusal(SubServerSnapshotInstall.Outcome.REFUSED_SUPERSEDED));
