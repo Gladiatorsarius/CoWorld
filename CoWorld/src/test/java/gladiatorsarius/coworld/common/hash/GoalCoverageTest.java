@@ -301,6 +301,24 @@ class GoalCoverageTest {
 			"forceTrigger", boolean.class).get(restored));
 	}
 
+	@Test
+	void aMergeGoalThatMergesWithoutADirectionIsRefused() throws Exception {
+		GoalCoverage.verifySelectors();
+		Class<?> type = Class.forName(Silverfish.class.getName() + "$SilverfishMergeWithStoneGoal");
+		var constructor = type.getDeclaredConstructor(Silverfish.class);
+		constructor.setAccessible(true);
+		var direction = AdapterAccessor.field(GoalCoverage.SITE, type, "selectedDirection", Direction.class);
+		var merge = AdapterAccessor.field(GoalCoverage.SITE, type, "doMerge", boolean.class);
+		Goal source = (Goal) constructor.newInstance((Silverfish) null);
+		direction.set(source, null);
+		merge.set(source, true);
+		GoalSelector before = new GoalSelector();
+		before.addGoal(2, source);
+
+		assertThrows(IllegalStateException.class, () -> GoalCoverage.captureSelector(before),
+			"a merge goal that merges with no direction has no state to capture");
+	}
+
 	@ParameterizedTest
 	@NullSource
 	@EnumSource(value = Direction.class, names = "NORTH")
