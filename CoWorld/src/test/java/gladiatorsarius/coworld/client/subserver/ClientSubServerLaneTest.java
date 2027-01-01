@@ -184,6 +184,45 @@ class ClientSubServerLaneTest {
 		}
 	}
 
+	@Test
+	void aChildHeapMustBePositive() {
+		var host = host();
+		assertThrows(IllegalArgumentException.class, () -> new ClientSubServerLane(host, link -> { },
+			(manifest, cacheRoot, heapMb) -> plan(), temp, 0, (manifest, plan) -> { }));
+	}
+
+	@Test
+	void aRefusedStagingReleasesThePlanItPrepared() {
+		var closes = new AtomicInteger();
+		var host = host();
+		var lane = new ClientSubServerLane(host, link -> installed.set(link),
+			(manifest, cacheRoot, heapMb) -> new SubServerRuntime.Plan(temp, List.of("java", "Main"),
+				temp.resolve("token"), TOKEN, temp, closes::incrementAndGet),
+			temp, 512, (manifest, plan) -> {
+				throw new IOException("no world to stage");
+			});
+
+		assertThrows(IOException.class, () -> lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE));
+
+		assertEquals(1, closes.get(), "a staging that fails releases the revision the plan pinned");
+	}
+
+	@Test
+	void aRefusedLaunchAndAPreparedPlanBothSaySo() throws IOException {
+		var lane = lane();
+		gladiatorsarius.coworld.client.log.CoWorldLog.configure("debug");
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+			assertFalse(lane.start(manifest(), CoWorldPackets.ModStateVerdict.VETOED));
+			assertEquals("INFO", log.only("[subserver] launch refused verdict="));
+
+			assertTrue(lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE));
+			assertEquals("INFO", log.only("[subserver] child plan prepared"));
+		} finally {
+			gladiatorsarius.coworld.client.log.CoWorldLog.configure("info");
+			lane.close();
+		}
+	}
+
 	private SubServerRuntime.Plan plan() {
 		return new SubServerRuntime.Plan(temp, List.of("java", "Main"), temp.resolve("token"), TOKEN, temp,
 			() -> { });

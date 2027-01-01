@@ -17,7 +17,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SubServerProcessTest {
-	private static final long START_TIMEOUT_MILLIS = 2_000;
+	// The waiter is spin-based, so this bound only decides how long a launch that will never announce is given; a
+	// short one keeps the mutation check's per-mutant test run inside its budget.
+	private static final long START_TIMEOUT_MILLIS = 500;
+	/** A log line can take longer than a launch bound to appear, so waits for one keep their own budget. */
+	private static final long LOG_TIMEOUT_MILLIS = 2_000;
 	private static final long STOP_GRACE_MILLIS = 20;
 	private static final SubServerProcess.Waiter SPIN = (condition, timeoutMillis) -> {
 		long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
@@ -84,6 +88,7 @@ class SubServerProcessTest {
 
 		assertTrue(failure.getMessage().contains("3"));
 		assertTrue(log.contains("[subserver] child exited before its link was ready code=3"));
+		assertTrue(log.contains("[subserver] child exited"), "the process is stopped on that path too: " + log);
 	}
 
 	@Test
@@ -207,6 +212,181 @@ class SubServerProcessTest {
 	}
 
 	@Test
+	void closingTheProcessStopsTheChildItStarted() {
+		FakeChild child = FakeChild.announcing(1);
+		SubServerProcess process = process(child);
+		start(process);
+
+		process.close();
+
+		assertTrue(child.stdinClosed(), "close is the stop the player's quit runs");
+		assertFalse(process.isAlive());
+	}
+
+	@Test
+	void aChildThatSurvivesAForcedKillIsReported() {
+		FakeChild stubborn = new FakeChild("coworld-link port=1\n", "", false, false);
+		// A child that does not go away even when it is killed: the process has to say so rather than claim it exited.
+		stubborn.staysAliveWhenForced();
+		SubServerProcess process = process(stubborn);
+		start(process);
+
+		process.stop();
+
+		assertTrue(stubborn.wasDestroyedForcibly());
+		assertTrue(log.contains("[subserver] child still running after a forced kill"), log.toString());
+		assertFalse(log.contains("[subserver] child exited"), log.toString());
+	}
+
+	@Test
+	void aStopDuringTheLaunchClosesTheChildTheLauncherReturned() {
+		FakeChild child = FakeChild.announcing(1);
+		SubServerProcess[] holder = new SubServerProcess[1];
+		SubServerProcess process = new SubServerProcess(plan(), (command, directory) -> {
+			// The shutdown hook runs while the launch is still inside the launcher.
+			holder[0].stop();
+			return child;
+		}, log::add, new SubServerProcess.Limits(START_TIMEOUT_MILLIS, STOP_GRACE_MILLIS), SPIN);
+		holder[0] = process;
+
+		IOException failure = assertThrows(IOException.class, process::start);
+
+		assertTrue(failure.getMessage().contains("stopped during launch"), failure.getMessage());
+		assertTrue(child.stdinClosed(), "the child the launcher returned is closed rather than left running");
+		assertTrue(child.wasDestroyedForcibly());
+	}
+
+	@Test
+	void aZeroStopGraceIsAccepted() {
+		// A child that exits on its stdin close needs no grace at all, so zero is a legal limit.
+		new SubServerProcess.Limits(1, 0);
+	}
+
+	@Test
+	void aProcessThatNeverAnnouncedHasNoLinkPort() {
+		SubServerProcess process = process(new FakeChild("starting\n", "", true, true));
+
+		assertThrows(IOException.class, process::start);
+
+		assertTrue(process.linkPort().isEmpty(), "a port that was never announced is not a port");
+	}
+
+	@Test
+	void aChildThatAnnouncesPortZeroAnnouncedNothing() {
+		SubServerProcess process = process(new FakeChild("coworld-link port=0\n", "", true, true));
+
+		assertThrows(IOException.class, process::start);
+
+		assertTrue(process.linkPort().isEmpty(), "zero is not a port to connect to");
+	}
+
+	@Test
+	void aStartedProcessIsAliveAndAStoppedOneIsNot() {
+		SubServerProcess process = process(FakeChild.announcing(1));
+		assertFalse(process.isAlive(), "a process that has not started is not alive");
+
+		start(process);
+
+		assertTrue(process.isAlive(), "a started process is alive until it is stopped");
+		process.stop();
+		assertFalse(process.isAlive());
+	}
+
+	@Test
+	void aLineThatIsNotAnAnnouncementDoesNotTakeThePort() {
+		SubServerProcess process = process(new FakeChild("starting\ncoworld-link port=4321\n", "", true, true));
+
+		start(process);
+
+		assertEquals(4321, process.linkPort().orElseThrow(),
+			"a line before the announcement leaves the port unknown");
+	}
+
+	@Test
+	void theLogThreadsAreDaemonAndTheWriterEndsWithTheChild() {
+		// Earlier tests in this JVM may have left their own log threads, so this test looks only at the ones its own
+		// process starts. The child announces and then keeps its output open, so both threads are still alive.
+		var writersBefore = named("coworld-subserver-log-writer");
+		var pumpsBefore = named("coworld-subserver-log");
+		var open = new java.io.InputStream() {
+			private final byte[] announcement = "coworld-link port=1\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+			private int index;
+
+			@Override
+			public int read() {
+				byte[] one = new byte[1];
+				return read(one, 0, 1) <= 0 ? -1 : one[0] & 0xFF;
+			}
+
+			@Override
+			public int read(byte[] buffer, int offset, int length) {
+				if (index < announcement.length) {
+					int count = Math.min(length, announcement.length - index);
+					System.arraycopy(announcement, index, buffer, offset, count);
+					index += count;
+					return count;
+				}
+				java.util.concurrent.locks.LockSupport.park();
+				return -1;
+			}
+		};
+		SubServerProcess process = process(new FakeChild(open, java.io.InputStream.nullInputStream(), true, true));
+		start(process);
+
+		var writers = new java.util.ArrayList<>(named("coworld-subserver-log-writer"));
+		writers.removeAll(writersBefore);
+		var pumps = new java.util.ArrayList<>(named("coworld-subserver-log"));
+		pumps.removeAll(pumpsBefore);
+		assertFalse(writers.isEmpty(), "one writer drains the child's lines");
+		assertFalse(pumps.isEmpty(), "the child's output is pumped by a named thread");
+		assertTrue(writers.getFirst().isDaemon(), "the writer must not keep the JVM alive");
+		assertTrue(pumps.stream().allMatch(Thread::isDaemon), "a log thread must not keep the JVM alive");
+
+		process.stop();
+
+		await(() -> writers.stream().noneMatch(Thread::isAlive), "the writer ends when the child stops");
+	}
+
+	@Test
+	void nothingIsReportedDroppedWhenThePumpKeptEveryLine() throws Exception {
+		SubServerProcess process = process(new FakeChild("coworld-link port=1\nhello\n", "", true, true));
+		start(process);
+		awaitLog("[subserver] hello");
+
+		process.stop();
+
+		assertTrue(log.stream().noneMatch(line -> line.contains(" dropped ")), log.toString());
+		// The writer reports losses before it takes its first line, so a report that fires on zero losses would be
+		// the first thing in the log rather than the child's own line.
+		assertFalse(log.getFirst().contains(" dropped "), log.toString());
+	}
+
+	@Test
+	void aClosedOutputIsReportedAsALine() {
+		var broken = new java.io.InputStream() {
+			@Override
+			public int read() throws java.io.IOException {
+				throw new java.io.IOException("pipe gone");
+			}
+		};
+		SubServerProcess process = process(new FakeChild(broken, java.io.InputStream.nullInputStream(), true, true));
+
+		assertThrows(IOException.class, process::start);
+
+		awaitLog("[subserver] output closed: pipe gone");
+		assertTrue(log.stream().noneMatch(line -> line.contains(" dropped ")),
+			"a line the pump accepted is not a loss: " + log);
+	}
+
+	private static java.util.List<Thread> named(String name) {
+		return Thread.getAllStackTraces().keySet().stream().filter(thread -> thread.getName().equals(name)).toList();
+	}
+
+	private static void await(BooleanSupplier condition, String message) {
+		assertTrue(SPIN.await(condition, LOG_TIMEOUT_MILLIS), message);
+	}
+
+	@Test
 	void rejectsInvalidLimits() {
 		assertThrows(IllegalArgumentException.class, () -> new SubServerProcess.Limits(0, 1));
 		assertThrows(IllegalArgumentException.class, () -> new SubServerProcess.Limits(1, -1));
@@ -232,7 +412,7 @@ class SubServerProcessTest {
 
 	private void awaitLog(String expected) {
 		BooleanSupplier seen = () -> log.contains(expected);
-		assertTrue(SPIN.await(seen, START_TIMEOUT_MILLIS), () -> "missing log line " + expected + " in " + log);
+		assertTrue(SPIN.await(seen, LOG_TIMEOUT_MILLIS), () -> "missing log line " + expected + " in " + log);
 	}
 
 	private static boolean await(CountDownLatch latch) {

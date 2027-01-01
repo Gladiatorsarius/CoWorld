@@ -47,6 +47,7 @@ class SubServerHandoverRelayTest {
 
         assertEquals(54, relay.intakeRoom(), "the room the child reports is what the relay waits on");
         assertEquals(0, relayed.size());
+        assertEquals(2, relay.intakeRoomReports(), "each report is counted, so a client cannot outrun the intake");
     }
 
     @Test
@@ -61,6 +62,46 @@ class SubServerHandoverRelayTest {
     }
 
     @Test
+    void aBuiltFrameGoesToTheChildAsItStands() throws Exception {
+        var relay = new SubServerHandoverRelay(sent::add, relayed::add);
+        byte[] frame = {9, 8, 7};
+
+        relay.toChildFrame(frame);
+
+        assertEquals(1, sent.size());
+        assertEquals(frame, sent.getFirst());
+    }
+
+    @Test
+    void aBuiltFrameWithNoChildIsDroppedWithALine() {
+        var relay = new SubServerHandoverRelay(null, relayed::add);
+        gladiatorsarius.coworld.client.log.CoWorldLog.configure("debug");
+        try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+            relay.toChildFrame(new byte[] {1});
+
+            assertEquals("INFO", log.only("[handover] no child to relay to"));
+        } finally {
+            gladiatorsarius.coworld.client.log.CoWorldLog.configure("info");
+        }
+        assertEquals(0, sent.size());
+    }
+
+    @Test
+    void aBuiltFrameTheLinkCannotTakeIsDroppedWithALine() {
+        var relay = new SubServerHandoverRelay(frame -> {
+            throw new IOException("link closed");
+        }, relayed::add);
+        gladiatorsarius.coworld.client.log.CoWorldLog.configure("debug");
+        try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+            relay.toChildFrame(new byte[] {1});
+
+            assertEquals("INFO", log.only("[handover] relay to the child failed"));
+        } finally {
+            gladiatorsarius.coworld.client.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
     void reportsNoRoomBeforeTheChildSaysAnything() {
         var relay = new SubServerHandoverRelay(null, relayed::add);
 
@@ -70,9 +111,14 @@ class SubServerHandoverRelayTest {
     @Test
     void dropsAMessageWhenNoChildRuns() {
         var relay = new SubServerHandoverRelay(null, relayed::add);
+        gladiatorsarius.coworld.client.log.CoWorldLog.configure("debug");
+        try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+            relay.toChild(new HandoverPackets.Stop(7L, UNIT));
 
-        relay.toChild(new HandoverPackets.Stop(7L, UNIT));
-
+            assertEquals("INFO", log.only("[handover] no child to relay to payload="));
+        } finally {
+            gladiatorsarius.coworld.client.log.CoWorldLog.configure("info");
+        }
         assertEquals(0, sent.size());
     }
 
@@ -81,9 +127,14 @@ class SubServerHandoverRelayTest {
         var relay = new SubServerHandoverRelay(frame -> {
             throw new IOException("link closed");
         }, relayed::add);
+        gladiatorsarius.coworld.client.log.CoWorldLog.configure("debug");
+        try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+            relay.toChild(new HandoverPackets.Stop(7L, UNIT));
 
-        relay.toChild(new HandoverPackets.Stop(7L, UNIT));
-
+            assertEquals("INFO", log.only("[handover] relay to the child failed payload="));
+        } finally {
+            gladiatorsarius.coworld.client.log.CoWorldLog.configure("info");
+        }
         assertEquals(0, sent.size());
     }
 
@@ -100,8 +151,14 @@ class SubServerHandoverRelayTest {
     @Test
     void dropsAFrameTheChildCouldNotHaveSent() {
         var relay = new SubServerHandoverRelay(null, relayed::add);
+        gladiatorsarius.coworld.client.log.CoWorldLog.configure("debug");
+        try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+            relay.fromChild(new byte[]{(byte) 99, 0});
 
-        relay.fromChild(new byte[]{(byte) 99, 0});
+            assertEquals("INFO", log.only("[handover] relay from the child failed"));
+        } finally {
+            gladiatorsarius.coworld.client.log.CoWorldLog.configure("info");
+        }
 
         assertEquals(0, relayed.size());
     }

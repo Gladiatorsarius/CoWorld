@@ -164,6 +164,162 @@ class ClientSubServerHostTest {
 		host.close();
 	}
 
+	@Test
+	void aSessionFrameThatCannotBeWrittenStopsTheChild() throws IOException {
+		// The launch writes the token and then the session frame, so a stream that fails inside the frame lets the
+		// launch succeed and makes only the send fail.
+		ClientSubServerHost probe = host(FakeChild.announcing(1), true, openLink(), outbound);
+		assertTrue(probe.start(plan()));
+		awaitStage(probe, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		int launched = outbound.size();
+		probe.close();
+		outbound.reset();
+
+		FakeChild child = FakeChild.announcing(1);
+		java.util.concurrent.atomic.AtomicBoolean pin = new java.util.concurrent.atomic.AtomicBoolean();
+		ClientSubServerHost host = host(child, true, openLink(), failingAfter(launched - 1));
+
+		// The stream fails inside the write that carries the session frame; whether that leaves the host as an
+		// IOException or as the runtime failure the transport wrapped, the child and the pin must not be left behind.
+		assertThrows(Exception.class, () -> host.start(planWithPin(pin)));
+
+		assertTrue(child.stdinClosed() || child.wasDestroyed() || child.wasDestroyedForcibly(),
+			"a child whose session frame could not be written is stopped");
+		assertTrue(pin.get(), "and the revision pin it took is released");
+		host.close();
+	}
+
+	@Test
+	void aChildThatCannotBeCreatedReleasesThePinItWasGiven() {
+		java.util.concurrent.atomic.AtomicBoolean pin = new java.util.concurrent.atomic.AtomicBoolean();
+		ClientSubServerHost host = new ClientSubServerHost(plan -> {
+			throw new IllegalStateException("no process for you");
+		}, (port, token, timeout) -> null, log::add, 1_000);
+		host.session(new java.util.UUID(0L, 0xAA));
+
+		assertThrows(IllegalStateException.class, () -> host.start(planWithPin(pin)));
+
+		assertTrue(pin.get(), "a start refused before a lifecycle existed gives the pin back");
+		assertFalse(host.running());
+	}
+
+	@Test
+	void aFrameFromTheChildReachesTheFrameHandler() throws IOException {
+		List<byte[]> frames = new java.util.concurrent.CopyOnWriteArrayList<>();
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, linkWith(new byte[]{9, 9, 9}));
+		host.onFrame(frames::add);
+
+		assertTrue(host.start(plan()));
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		await(() -> !frames.isEmpty(), "a plain frame reaches the host");
+
+		assertArrayEquals(new byte[]{9, 9, 9}, frames.getFirst());
+		host.close();
+	}
+
+	@Test
+	void aReportedFailureReachesTheFailureHandler() throws IOException {
+		List<Integer> reasons = new java.util.concurrent.CopyOnWriteArrayList<>();
+		ClientSubServerHost host = host(FakeChild.announcing(1), true,
+			linkWith(SubServerLink.failureFrame(2)));
+		host.onFailure(reasons::add);
+
+		assertTrue(host.start(plan()));
+		await(() -> !reasons.isEmpty(), "the real server is told why the child stopped", 5_000_000_000L);
+
+		assertEquals(List.of(2), reasons, "the real server is told why the child stopped");
+		host.close();
+	}
+
+	@Test
+	void aCompletedCycleReachesTheCycleHandler() throws IOException {
+		List<byte[]> cycles = new java.util.concurrent.CopyOnWriteArrayList<>();
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, linkWith(cycleFrame()));
+		host.onCycle(cycles::add);
+
+		assertTrue(host.start(plan()));
+		await(() -> !cycles.isEmpty(), "a completed cycle reaches the host");
+
+		assertEquals(1, cycles.size());
+		host.close();
+	}
+
+	@Test
+	void anInstalledGroupReachesTheGroupHandler() throws IOException {
+		List<byte[]> answers = new java.util.concurrent.CopyOnWriteArrayList<>();
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, linkWith(installedFrame()));
+		host.onGroupInstalled(answers::add);
+
+		assertTrue(host.start(plan()));
+		await(() -> !answers.isEmpty(), "a group's install answer reaches the host");
+
+		assertEquals(1, answers.size());
+		host.close();
+	}
+
+	@Test
+	void aChildThatCannotBeLaunchedIsStoppedAndItsPinReleased() {
+		FakeChild child = FakeChild.announcing(1);
+		java.util.concurrent.atomic.AtomicBoolean pin = new java.util.concurrent.atomic.AtomicBoolean();
+		ClientSubServerHost host = host(child, true, openLink(), throwingOutput());
+
+		assertThrows(IOException.class, () -> host.start(planWithPin(pin)));
+
+		assertFalse(host.running());
+		assertTrue(child.stdinClosed() || child.wasDestroyed() || child.wasDestroyedForcibly(),
+			"a child whose launch failed is stopped rather than left running");
+		assertTrue(pin.get(), "a launch that failed releases the revision pin it stored");
+		host.close();
+	}
+
+	@Test
+	void aSessionNothingRunsForIsReportedAsNotTold() {
+		ClientSubServerHost host = host(FakeChild.announcing(1));
+
+		assertFalse(host.retellSession(java.util.UUID.randomUUID()));
+
+		assertTrue(log.stream().anyMatch(line -> line.contains("session not told: no child is running")),
+			log.toString());
+	}
+
+	@Test
+	void aSessionTheChildCannotBeToldIsReported() throws IOException {
+		// The launch writes a fixed number of bytes, so a stream that accepts exactly those and then fails lets the
+		// start succeed and the later session frame fail.
+		ClientSubServerHost probe = host(FakeChild.announcing(1), true, openLink(), outbound);
+		assertTrue(probe.start(plan()));
+		awaitStage(probe, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		int launched = outbound.size();
+		probe.close();
+		outbound.reset();
+
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, openLink(), failingAfter(launched));
+		assertTrue(host.start(plan()));
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+
+		assertFalse(host.retellSession(java.util.UUID.randomUUID()));
+
+		assertTrue(log.stream().anyMatch(line -> line.contains("session not told to the running child")),
+			log.toString());
+		host.close();
+	}
+
+	@Test
+	void anActiveChildIsTickedAndToldTheHandoverCommitted() throws IOException {
+		ClientSubServerHost host = host(FakeChild.announcing(1));
+		assertTrue(host.start(plan()));
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		assertTrue(host.tick(1_000_000L).isEmpty(), "a child that has not been handed the unit reports no tps");
+
+		host.handoverCommitted();
+
+		assertEquals(SubServerLifecycle.Stage.ACTIVE, host.stage().orElseThrow());
+		// The meter's first tick only opens its window, so the second one is what reports.
+		assertTrue(host.tick(1_000_000L).isEmpty());
+		assertTrue(host.tick(2_000_000L).isPresent(), "an active child reports its tps");
+		host.close();
+	}
+
 	private ClientSubServerHost host(FakeChild child) {
 		return host(child, true);
 	}
@@ -238,11 +394,225 @@ class ClientSubServerHostTest {
 			retention);
 	}
 
+	@Test
+	void aLinkTimeoutMustBePositive() {
+		assertThrows(IllegalArgumentException.class, () -> new ClientSubServerHost(plan -> null,
+			(port, token, timeout) -> null, log::add, 0));
+	}
+
+	@Test
+	void closingTheHostStopsTheChildItStarted() throws IOException {
+		FakeChild child = FakeChild.announcing(1);
+		ClientSubServerHost host = host(child);
+		assertTrue(host.start(plan()));
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+
+		host.close();
+
+		assertFalse(host.running());
+		assertTrue(child.stdinClosed() || child.wasDestroyed() || child.wasDestroyedForcibly(),
+			"closing the host stops the child it started");
+	}
+
+	@Test
+	void startingSendsTheAcceptedSessionToTheChild() throws IOException {
+		ClientSubServerHost host = host(FakeChild.announcing(1));
+
+		assertTrue(host.start(plan()));
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+
+		byte[] expected = SubServerLink.sessionFrame(new java.util.UUID(0L, 0xAA));
+		byte[] written = outbound.toByteArray();
+		assertArrayEquals(expected,
+			java.util.Arrays.copyOfRange(written, written.length - expected.length, written.length),
+			"the child is told the session as it starts");
+		host.close();
+	}
+
+	@Test
+	void failingARunningChildStopsIt() throws IOException {
+		ClientSubServerHost host = host(FakeChild.announcing(1));
+		assertTrue(host.start(plan()));
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+
+		host.fail("boom");
+
+		awaitStage(host, SubServerLifecycle.Stage.FAILED);
+		assertFalse(host.running());
+		host.close();
+	}
+
+	@Test
+	void aSessionIsNotToldToAChildThatFailed() throws IOException {
+		ClientSubServerHost host = host(FakeChild.announcing(1));
+		assertTrue(host.start(plan()));
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		host.fail("boom");
+		awaitStage(host, SubServerLifecycle.Stage.FAILED);
+
+		assertFalse(host.retellSession(java.util.UUID.randomUUID()));
+
+		assertTrue(log.stream().anyMatch(line -> line.contains("session not told: the child is")), log.toString());
+		host.close();
+	}
+
+	@Test
+	void withNoChildTheHostAnswersEveryCallHarmlessly() {
+		ClientSubServerHost host = host(FakeChild.announcing(1));
+
+		assertTrue(host.tick(1_000_000L).isEmpty());
+		assertTrue(host.stage().isEmpty());
+		assertFalse(host.running());
+		host.handoverCommitted();
+		host.fail("nothing running");
+		host.handBack();
+	}
+
+	@Test
+	void aRefusedStartReportsAPinItCouldNotRelease() throws IOException {
+		ClientSubServerHost host = host(FakeChild.announcing(1));
+		assertTrue(host.start(plan()));
+		awaitStage(host, SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		var second = new SubServerRuntime.Plan(temp, List.of("java", "Main"), temp.resolve("token2"),
+			TOKEN, temp, () -> {
+				throw new IllegalStateException("pin stuck");
+			});
+
+		// A child is already running, so this start is refused and the plan it took has to give its pin back.
+		assertFalse(host.start(second));
+
+		assertTrue(log.stream().anyMatch(line -> line.contains("revision pin not released")), log.toString());
+		host.close();
+	}
+
 	private static void awaitStage(ClientSubServerHost host, SubServerLifecycle.Stage expected) {
-		long deadline = System.nanoTime() + 5_000_000_000L;
+		long deadline = System.nanoTime() + 2_000_000_000L;
 		while (System.nanoTime() < deadline && host.stage().orElse(null) != expected) {
 			Thread.onSpinWait();
 		}
 		assertEquals(expected, host.stage().orElse(null));
+	}
+
+	private ClientSubServerHost host(FakeChild child, boolean withSession, InputStream in) {
+		return host(child, withSession, in, outbound);
+	}
+
+	private ClientSubServerHost host(FakeChild child, boolean withSession, InputStream in,
+									 ByteArrayOutputStream out) {
+		AtomicReference<FakeChild> process = new AtomicReference<>(child);
+		ClientSubServerHost host = new ClientSubServerHost(
+			plan -> new SubServerProcess(plan, (command, directory) -> process.get(), log::add,
+				new SubServerProcess.Limits(2_000, 20), (condition, timeoutMillis) -> {
+					long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
+					while (System.nanoTime() < deadline) {
+						if (condition.getAsBoolean()) {
+							return true;
+						}
+						Thread.onSpinWait();
+					}
+					return condition.getAsBoolean();
+				}),
+			(port, token, timeout) -> SubServerTransport.over(in, out, token),
+			log::add, 1_000);
+		if (withSession) {
+			host.session(new java.util.UUID(0L, 0xAA));
+		}
+		return host;
+	}
+
+	private static InputStream linkWith(byte[]... frames) {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		bytes.writeBytes(SubServerTransport.acceptBytes());
+		for (byte[] frame : frames) {
+			try {
+				SubServerLink.writeFrame(bytes, frame);
+			} catch (IOException exception) {
+				throw new AssertionError(exception);
+			}
+		}
+		byte[] data = bytes.toByteArray();
+		return new InputStream() {
+			private int index;
+
+			@Override
+			public int read() {
+				if (index < data.length) {
+					return data[index++] & 0xFF;
+				}
+				java.util.concurrent.locks.LockSupport.park();
+				return -1;
+			}
+		};
+	}
+
+	private static ByteArrayOutputStream throwingOutput() {
+		return new ByteArrayOutputStream() {
+			@Override
+			public synchronized void write(int value) {
+				throw new IllegalStateException("the child's stdin is gone");
+			}
+
+			@Override
+			public synchronized void write(byte[] values, int offset, int length) {
+				throw new IllegalStateException("the child's stdin is gone");
+			}
+		};
+	}
+
+	private static ByteArrayOutputStream failingAfter(int budget) {
+		return new ByteArrayOutputStream() {
+			@Override
+			public synchronized void write(int value) {
+				if (size() >= budget) {
+					throw new IllegalStateException("the child's stdin is gone");
+				}
+				super.write(value);
+			}
+
+			@Override
+			public synchronized void write(byte[] values, int offset, int length) {
+				if (size() + length > budget) {
+					throw new IllegalStateException("the child's stdin is gone");
+				}
+				super.write(values, offset, length);
+			}
+		};
+	}
+
+	private static byte[] cycleFrame() {
+		var chunk = new gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk("minecraft:overworld", 0, 0);
+		var cycle = new gladiatorsarius.coworld.common.protocol.CyclePackets.Cycle(1,
+			java.util.Map.of(new gladiatorsarius.coworld.common.cyclesync.CompletedCycles.History(
+					"minecraft:overworld", java.util.UUID.fromString("00000000-0000-0000-0000-000000000007")),
+				new gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Frontier(0, 1,
+					java.util.Map.of(chunk,
+						new gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Boundary(1, 0)),
+					java.util.Set.of())),
+			java.util.Map.of());
+		return gladiatorsarius.coworld.common.cyclesync.CycleRelay.frame(cycle);
+	}
+
+	private static byte[] installedFrame() {
+		return gladiatorsarius.coworld.common.protocol.GroupRelay.installedFrame(
+			new gladiatorsarius.coworld.common.protocol.GroupPackets.GroupInstalled(1L,
+				net.minecraft.resources.Identifier.fromNamespaceAndPath("minecraft", "overworld"),
+				java.util.UUID.fromString("00000000-0000-0000-0000-000000000008"), 1L, 0L, true));
+	}
+
+	private static void await(java.util.function.BooleanSupplier condition, String message) {
+		await(condition, message, 1_000_000_000L);
+	}
+
+	/**
+	 * Wait for a condition the case asserts on, not for a stage it passes through: under the mutation check the tests
+	 * run in parallel minions on a loaded runner, and a wait on the road to the answer can give way before the answer
+	 * does.
+	 */
+	private static void await(java.util.function.BooleanSupplier condition, String message, long patience) {
+		long deadline = System.nanoTime() + patience;
+		while (System.nanoTime() < deadline && !condition.getAsBoolean()) {
+			Thread.onSpinWait();
+		}
+		assertTrue(condition.getAsBoolean(), message);
 	}
 }

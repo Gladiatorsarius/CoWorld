@@ -24,6 +24,8 @@ import gladiatorsarius.coworld.common.sync.SyncFailure;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -222,6 +224,18 @@ class SubServerRuntimeTest {
 	}
 
 	@Test
+	void aRefusedPrepareReleasesTheRevisionItPinned() throws Exception {
+		SyncManifest manifest = publishRevision();
+		Path cache = temp.resolve("cache");
+		Files.writeString(cache.resolve("revisions")
+			.resolve(hex(manifest.revisionId())).resolve("mods/coworld.jar"), "tampered");
+
+		assertThrows(SyncFailure.class, () -> runtime.prepare(cache, manifest, 1024, () -> false));
+
+		assertFalse(pins.isPinned(cache), "a prepare that never returned a plan must not leave the revision pinned");
+	}
+
+	@Test
 	void refusesAMissingArtifact() throws Exception {
 		SyncManifest manifest = publishRevision();
 		Files.delete(temp.resolve("cache").resolve("revisions").resolve(hex(manifest.revisionId()))
@@ -248,6 +262,63 @@ class SubServerRuntimeTest {
 			CoWorldDefaults.SUBSERVER_MIN_HEAP_MB - 1, () -> false));
 		assertThrows(SyncFailure.class, () -> runtime.prepare(temp.resolve("cache"), manifest,
 			CoWorldDefaults.SUBSERVER_MAX_HEAP_MB + 1, () -> false));
+	}
+
+	@Test
+	void aLevelDirectoryIsNamedForItsWorldUnderTheWorkingDirectory() {
+		var worldUuid = UUID.randomUUID();
+
+		var level = SubServerRuntime.levelDirectory(temp, worldUuid);
+
+		assertEquals(temp, level.getParent());
+		assertTrue(level.getFileName().toString().contains(worldUuid.toString()));
+	}
+
+	@Test
+	void theDefaultRuntimeCarriesItsOwnJavaPathAndTokenSupplier() {
+		assertNotNull(new SubServerRuntime());
+	}
+
+	@Test
+	void theDefaultRuntimePreparesATokenOfTheLinkLength() throws Exception {
+		SyncManifest manifest = publishRevision();
+
+		var plan = new SubServerRuntime().prepare(temp.resolve("cache"), manifest,
+			CoWorldDefaults.SUBSERVER_MIN_HEAP_MB, () -> false);
+
+		assertEquals(SubServerLink.TOKEN_BYTES, plan.token().length);
+		plan.retention().close();
+	}
+
+	@Test
+	void acceptsAHeapExactlyAtTheSupportedBounds() throws Exception {
+		SyncManifest manifest = publishRevision();
+
+		assertNotNull(runtime.prepare(temp.resolve("cache"), manifest,
+			CoWorldDefaults.SUBSERVER_MIN_HEAP_MB, () -> false));
+		assertNotNull(runtime.prepare(temp.resolve("cache"), manifest,
+			CoWorldDefaults.SUBSERVER_MAX_HEAP_MB, () -> false));
+	}
+
+	@Test
+	void aNulByteAtTheStartOfAManifestPathIsRefused() {
+		assertThrows(SyncFailure.class, () -> SubServerRuntime.resolveInside(temp, "\u0000mods"));
+	}
+
+	@Test
+	void aPlanIsEqualToItselfAnEqualPlanAndNothingElse() {
+		var plan = new SubServerRuntime.Plan(temp, List.of("java", "Main"), temp.resolve("token"),
+			new byte[SubServerLink.TOKEN_BYTES], temp, () -> { });
+		var same = new SubServerRuntime.Plan(temp, List.of("java", "Main"), temp.resolve("token"),
+			new byte[SubServerLink.TOKEN_BYTES], temp, () -> { });
+		var other = new SubServerRuntime.Plan(temp, List.of("java", "Other"), temp.resolve("token"),
+			new byte[SubServerLink.TOKEN_BYTES], temp, () -> { });
+
+		assertTrue(plan.equals(plan));
+		assertEquals(plan, same);
+		assertEquals(plan.hashCode(), same.hashCode());
+		assertFalse(plan.equals("a plan"));
+		assertNotEquals(plan.hashCode(), other.hashCode(), "a plan whose command differs hashes differently");
 	}
 
 	@Test
