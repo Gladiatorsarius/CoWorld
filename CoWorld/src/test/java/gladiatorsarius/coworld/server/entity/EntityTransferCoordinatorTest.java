@@ -998,4 +998,26 @@ class EntityTransferCoordinatorTest {
 			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
 		}
 	}
+
+	@Test
+	void aGroupOfExactlyTheProtocolMaximumTravels() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		var hugeLead = new UUID(0L, 0x900);
+		var passengers = new UUID[GroupPackets.MAX_MEMBERS - 1];
+		var roster = new Roster().at(hugeLead, 1, 1);
+		for (int index = 0; index < passengers.length; index++) {
+			passengers[index] = new UUID(0L, 0x1000L + index);
+			roster.at(passengers[index], 2, 2);
+		}
+		roster.riding(hugeLead, passengers);
+		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+
+		int begun = coordinator.tick(OVERWORLD, 41, roster,
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+
+		assertEquals(1, begun, "a group of exactly the protocol maximum was refused");
+		assertEquals(hugeLead, delivery.sent.getFirst().lead());
+	}
 }
