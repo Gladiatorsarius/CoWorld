@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.sync;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -7,6 +8,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -153,5 +155,16 @@ class WorldHaveListTest {
 		int[] held = WorldHaveList.compute(manifest, level);
 
 		assertArrayEquals(new int[] {0, 3, 6, 9}, held);
+	}
+
+	@Test
+	void anEntryTheClientCannotReadIsNotHeld() throws Exception {
+		Assumptions.assumeFalse("root".equals(System.getProperty("user.name")),
+			"root reads a file with no permissions, so this refusal cannot be reached");
+		Path level = Files.createDirectories(temp.resolve("world"));
+		write(level, "level.dat", "level");
+		Files.setPosixFilePermissions(level.resolve("level.dat"), PosixFilePermissions.fromString("---------"));
+
+		assertFalse(WorldHaveList.holds(entry(WorldRoot.WORLD, "level.dat", "level"), level));
 	}
 }
