@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
@@ -58,6 +59,20 @@ public final class SnapshotGeneralInstallGameTest {
 	private static final UUID INSTALL_PLAYER_ID = new UUID(0L, 0x5A);
 	private static final UUID SEAM_PLAYER_ID = new UUID(0L, 0x6A);
 	/**
+	 * How many retryable refusals a held-copy case accepts before it calls it. The re-offers are spaced by
+	 * {@link #REOFFER_TICKS}, the cadence production uses for a unit it keeps offerable (`entity_group_retry_ticks`,
+	 * 20 ticks), so six of them spend 120 ticks - inside the margin {@link #VERDICT_TICKS} keeps below its deadline.
+	 */
+	private static final int MAX_REFUSAL_ATTEMPTS = 6;
+
+	/**
+	 * The ticks between two re-offers of the same snapshot, which is production's own retry cadence for a unit that
+	 * stays offerable: a destination that refused retryably is offered the unit again at a later state, not on the next
+	 * tick (`entity_group_retry_ticks`, docs/configs.md).
+	 */
+	private static final int REOFFER_TICKS = 20;
+
+	/**
 	 * How long the test may take. The framework's default is 20 ticks, and the install cannot finish inside it: the
 	 * first tail only writes the chunk and queues its light, the engine publishes that light on its own worker, and
 	 * a later tail verifies it. A loaded runner can take many tails to publish, and the destination has to generate
@@ -67,12 +82,6 @@ public final class SnapshotGeneralInstallGameTest {
 	 * fixture which never got there is at 310, so the verdict keeps 30 tails of margin, and 320 stays inside the
 	 * hold's own timeout of 400, which is what releases the chunk.
 	 */
-	/**
-	 * How many retryable refusals the held-copy cases accept before they call it: production drops the chunk and leaves
-	 * the unit offerable, and the entity manager registers a move within a tick or two, so a run that refuses this many
-	 * times in a row is not a race any more.
-	 */
-	private static final int MAX_REFUSAL_ATTEMPTS = 6;
 	private static final int VERDICT_TICKS = 320;
 
 	@GameTest(maxTicks = VERDICT_TICKS)
@@ -383,6 +392,7 @@ public final class SnapshotGeneralInstallGameTest {
 		var carried = new AtomicReference<UUID>();
 		var tails = new AtomicInteger();
 		var attempts = new AtomicInteger();
+		var reofferAt = new AtomicLong();
 		var lastOutcome = new AtomicReference<String>("none");
 		var movedAt = new AtomicReference<String>();
 		var stillHeld = new AtomicReference<Boolean>();
@@ -434,6 +444,7 @@ public final class SnapshotGeneralInstallGameTest {
 				// names, so the comparison has one unambiguous answer and the version never has to decide it. In the
 				// unowned case that chunk has neither an anchor nor an owner, which is the state a release leaves.
 				var installed = new SnapshotEntityRestore.Boundary(level.getGameTime() + (newer ? -100L : 100L), 0L);
+				if (level.getGameTime() < reofferAt.get()) return;
 				installThenVerify(level, chunk, snapshotBytes.get(), entitiesOf(level, chunk), result, pending,
 					new SnapshotEntityRestore.Anchors() {
 						@Override
@@ -463,6 +474,7 @@ public final class SnapshotGeneralInstallGameTest {
 					}
 					result.set(null);
 					pending.set(null);
+					reofferAt.set(level.getGameTime() + REOFFER_TICKS);
 					return;
 				}
 				if (!newer) {
@@ -514,7 +526,6 @@ public final class SnapshotGeneralInstallGameTest {
 		return cow;
 	}
 
-	/** Where the level holds an identity now, for a message: the question the refusal itself asks. */
 	/**
 	 * Whether production treats this refusal as one a later attempt can clear: the chunk is dropped and the unit stays
 	 * offerable, so the real server offers the same state again at a later tick. The two are a write that could not be
@@ -525,6 +536,7 @@ public final class SnapshotGeneralInstallGameTest {
 			|| result.outcome() == SubServerSnapshotInstall.Outcome.REFUSED_IDENTITY_UNREACHABLE;
 	}
 
+	/** Where the level holds an identity now, for a message: the question the refusal itself asks. */
 	private static String chunkOf(ServerLevel level, UUID identity) {
 		if (identity == null) return "<no identity was carried>";
 		var found = level.getEntity(identity);
