@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.ownership;
 
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -47,5 +48,23 @@ class OwnershipSessionsTest {
         assertEquals(new OwnershipLedger.SubServer(SESSION), sessions.unbind(PLAYER));
         assertEquals(OwnershipLedger.RealServer.INSTANCE, sessions.owner(PLAYER));
         assertNull(sessions.unbind(PLAYER));
+    }
+
+    @Test
+    void bindingAndUnbindingSayWhichPlayerAndSessionTheyMoved() {
+        var sessions = new OwnershipSessions();
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = CapturedLog.attach("CoWorldServer")) {
+            sessions.bind(PLAYER, SESSION);
+            sessions.unbind(PLAYER);
+
+            assertEquals(java.util.List.of("INFO [ownership] session bound player=" + PLAYER + " session=" + SESSION,
+                    "INFO [ownership] session unbound player=" + PLAYER + " session=" + SESSION),
+                capture.lines().stream().map(Object::toString).toList(),
+                "binding or unbinding was not reported: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
     }
 }
