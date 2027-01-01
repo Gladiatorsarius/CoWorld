@@ -256,6 +256,18 @@ class ExecutionSourceTest {
 		}
 	}
 
+	/** The last byte of a part is inside it when the read ends exactly at the part's end. */
+	@Test
+	void readsTheLastByteAsAOneByteRead() throws Exception {
+		Setup setup = setup();
+		SyncManifest manifest = setup.manifest();
+
+		try (FrozenExecutionSource frozen = FrozenExecutionSource.capture(setup.roots(), manifest)) {
+			assertEquals("a", new String(frozen.read(manifest, 0, 2, 1), StandardCharsets.UTF_8),
+				"a one-byte read that ends exactly at the part's end is inside the part");
+		}
+	}
+
 	/** A read that starts at a part's end is outside it, even when only one byte would be read. */
 	@Test
 	void refusesAReadThatStartsAtAPartsEnd() throws Exception {
