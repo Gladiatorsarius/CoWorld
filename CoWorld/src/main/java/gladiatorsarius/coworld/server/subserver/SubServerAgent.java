@@ -1478,23 +1478,8 @@ public final class SubServerAgent {
 		// that chunk was installed at. An install that has written its chunk and is still waiting for its verdict has no
 		// anchor yet, so the boundary it wrote there is the fallback: same comparison, one fewer reason to refuse.
 		return SubServerSnapshotInstall.install(level, installAuthority, snapshot, session, CanonicalReader.SNAPSHOT_LIMITS,
-			entitiesOf(level, chunk.getPos()), randoms, new SnapshotEntityRestore.Anchors() {
-				@Override
-				public java.util.Optional<SnapshotEntityRestore.Boundary> installedAt(
-						net.minecraft.world.level.ChunkPos position) {
-					return versions.installedAnchor(snapshot.dimension(), position)
-						.map(installed -> new SnapshotEntityRestore.Boundary(installed.completedTick(),
-							installed.version()))
-						.or(() -> snapshots.writtenBoundary(snapshot.dimension(), position));
-				}
-
-				@Override
-				public boolean owns(net.minecraft.world.level.ChunkPos position) {
-					// A chunk this child no longer owns is the source's: the copy it still holds there is what it had
-					// before the hand-back, and a release drops the anchor that would otherwise be compared.
-					return ownership.generationOf(snapshot.dimension(), position).isPresent();
-				}
-			});
+			entitiesOf(level, chunk.getPos()), randoms,
+			SubServerSnapshotInstall.anchors(versions, snapshots, ownership, snapshot.dimension()));
 	}
 
 	/** The units this child currently owns, as the real server committed them. */
