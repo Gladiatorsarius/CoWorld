@@ -836,6 +836,17 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void refusesACompositeStateItCannotReadAsItsOwnType() {
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(new UnmappedBehavior(), 1)));
+
+		assertThrows(AdapterStateUnmapped.class,
+			() -> CompositeBehaviorCapture.prepare(gate, List.of(), new CompoundTag()),
+			"a snapshot whose shape this build could not have written is the structural refusal, which is the kind a"
+				+ " destination may end an attempt on");
+	}
+
+	@Test
 	void declinesAGateChildItHasNoMappingForWhileItIsRunning() {
 		var running = new UnmappedBehavior() {
 			@Override
@@ -845,7 +856,11 @@ class BrainCaptureTest {
 		};
 		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(running, 1)));
 
-		assertThrows(IllegalStateException.class, () -> CompositeBehaviorCapture.capture(gate, List.of(running)));
+		var refusal = assertThrows(IllegalStateException.class,
+			() -> CompositeBehaviorCapture.capture(gate, List.of(running)));
+		assertEquals(IllegalStateException.class, refusal.getClass(),
+			"a child that is running right now may be idle at the next tail, so its refusal stays the retryable kind and"
+				+ " is never the structural AdapterStateUnmapped a destination ends an attempt on");
 	}
 
 	/** A behavior the adapter's tables do not name: its exact class is in none of them. */
