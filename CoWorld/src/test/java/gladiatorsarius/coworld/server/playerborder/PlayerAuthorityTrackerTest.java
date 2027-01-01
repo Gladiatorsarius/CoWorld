@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,6 +19,72 @@ class PlayerAuthorityTrackerTest {
     private static final Position DESTINATION = new Position("world", 16, -16);
     private static final OwnerLookup<String> OWNERS = (dimension, x, z) ->
             new Assignment<>(dimension.equals("other world") || x > 0 ? "destination" : "source", 1);
+
+    @Test
+    void aZeroFirstTickAndAZeroHorizonAreAllowedAndANegativeOneIsNot() {
+        assertNotNull(new PlayerAuthorityTracker<>("source", SOURCE, 0, 0, OWNERS));
+        assertThrows(IllegalArgumentException.class,
+                () -> new PlayerAuthorityTracker<>("source", SOURCE, -1, 40, OWNERS));
+        assertThrows(IllegalArgumentException.class,
+                () -> new PlayerAuthorityTracker<>("source", SOURCE, 10, -1, OWNERS));
+    }
+
+    @Test
+    void theLedgerIsReadOnceWhileTheChunkAndTheCommitCountStandStill() {
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        var commits = new java.util.concurrent.atomic.AtomicLong();
+        OwnerLookup<String> counting = new OwnerLookup<>() {
+            @Override
+            public Assignment<String> assignmentAt(String dimension, int x, int z) {
+                reads.incrementAndGet();
+                return new Assignment<>(x > 0 ? "destination" : "source", 1);
+            }
+
+            @Override
+            public long commits() {
+                return commits.get();
+            }
+        };
+        var tracker = new PlayerAuthorityTracker<>("source", SOURCE, 10, 40, counting);
+
+        tracker.tryBeginTick(10);
+        tracker.completeTick("source", 10, SOURCE, false);
+        tracker.tryBeginTick(11);
+
+        assertEquals(1, reads.get(),
+                "the ledger was read again although the chunk and the commit count stood still");
+
+        commits.incrementAndGet();
+        tracker.completeTick("source", 11, SOURCE, false);
+        tracker.tryBeginTick(12);
+
+        assertEquals(2, reads.get(), "a commit did not force a fresh read");
+    }
+
+    @Test
+    void aStandbyUpdateWhileATransferIsPendingChangesNothing() {
+        var tracker = new PlayerAuthorityTracker<>("source", SOURCE, 10, 40, OWNERS);
+        tracker.tryBeginTick(10);
+        assertNotNull(tracker.completeTick("source", 10, DESTINATION, false).transfer(),
+                "the crossing produced no transfer, so nothing is pending");
+
+        assertNotNull(tracker.updateStandby(DESTINATION, 0.5, 0),
+                "a standby was proposed while a transfer was still pending");
+    }
+
+    @Test
+    void aTickStartWhileTheSameTransferIsPendingIsBlocked() {
+        var tracker = new PlayerAuthorityTracker<>("source", SOURCE, 10, 40, OWNERS);
+        tracker.tryBeginTick(10);
+        assertNotNull(tracker.completeTick("source", 10, DESTINATION, false).transfer(),
+                "the crossing produced no transfer, so nothing is pending");
+
+        var start = tracker.tryBeginTick(11);
+
+        assertNull(start.simulator(), "a blocked tick started an owner");
+        assertNull(start.transfer(), "a blocked tick handed the pending transfer out again");
+        assertEquals("source", tracker.owner(), "a blocked tick installed the pending transfer");
+    }
 
     @Test
     void turnAwayCancelsUnusedStandbyWithoutChangingAuthority() {

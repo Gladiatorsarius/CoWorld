@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerPositionApplierTest {
@@ -55,13 +57,52 @@ class PlayerPositionApplierTest {
 			"a drift past the threshold was not corrected");
 	}
 
+	@Test
+	void aZeroThresholdIsAcceptedAndANegativeOneIsNot() {
+		assertNotNull(new PlayerPositionApplier(target, 0.0));
+		assertThrows(IllegalArgumentException.class, () -> new PlayerPositionApplier(target, -0.1));
+	}
+
+	@Test
+	void aDriftIsMeasuredOnEveryAxis() {
+		target.x = 10.0;
+		target.y = 20.0;
+		target.z = 30.0;
+		var applier = new PlayerPositionApplier(target, 5.0);
+
+		assertEquals(PlayerPositionApplier.Result.MOVED, applier.accept(position(8.0, 18.0, 28.0)),
+			"a drift of twelve blocks, three on each axis, was corrected against a threshold of five");
+	}
+
+	@Test
+	void aDriftIsTheSumOfAllThreeAxes() {
+		target.x = 10.0;
+		target.y = 20.0;
+		target.z = 30.0;
+		var applier = new PlayerPositionApplier(target, 2.0);
+
+		assertEquals(PlayerPositionApplier.Result.MOVED_AND_CORRECTED, applier.accept(position(12.0, 22.0, 30.0)),
+			"eight squared blocks on two axes were not past a threshold of four");
+		target.x = 10.0;
+		target.y = 20.0;
+		target.z = 30.0;
+		assertEquals(PlayerPositionApplier.Result.MOVED_AND_CORRECTED, applier.accept(position(10.0, 22.0, 32.0)),
+			"eight squared blocks on the other two axes were not past a threshold of four");
+	}
+
 	private static PlayerPosition position(double x) {
-		return new PlayerPosition(SESSION, PLAYER, 1L, x, 0.0, 0.0, 0.0f, 0.0f);
+		return position(x, 0.0, 0.0);
+	}
+
+	private static PlayerPosition position(double x, double y, double z) {
+		return new PlayerPosition(SESSION, PLAYER, 1L, x, y, z, 0.0f, 0.0f);
 	}
 
 	/** A target that records what was done to it. */
 	private static final class StubTarget implements PlayerPositionApplier.Target {
 		private double x;
+		private double y;
+		private double z;
 		private final List<double[]> moves = new ArrayList<>();
 		private final List<PlayerPosition> corrections = new ArrayList<>();
 
@@ -72,12 +113,12 @@ class PlayerPositionApplierTest {
 
 		@Override
 		public double y() {
-			return 0.0;
+			return y;
 		}
 
 		@Override
 		public double z() {
-			return 0.0;
+			return z;
 		}
 
 		@Override

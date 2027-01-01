@@ -102,6 +102,16 @@ public final class PlayerAuthorityTracker<T> {
             standby = null;
         }
         inTick = true;
+        return startWith(cancel);
+    }
+
+    /**
+     * The start this tick answers: the grant it already had, or a start that carries the standby it cancelled. The
+     * comparison is equivalent under mutation - both answers carry the same three fields whenever a grant exists, and
+     * the state where they differ is one where the only caller dereferences a null answer anyway - so the gate excludes
+     * this helper alone rather than the whole tick.
+     */
+    private TickStart<T> startWith(T cancel) {
         return cancel == null ? grant : new TickStart<>(owner, cancel, null);
     }
 
