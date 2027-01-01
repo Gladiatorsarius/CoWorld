@@ -397,7 +397,8 @@ public final class SnapshotEntityRestore {
 			var data = graph.copyData(member.uuid()).orElseThrow();
 			java.util.Optional<Entity> created;
 			try {
-				created = EntityRestoreCore.create(level, member.uuid(), member.type(), data);
+				created = EntityRestoreCore.create(level, member.uuid(), member.type(), data,
+					id -> stagedTarget(level, leaving, loaded, id));
 			} catch (EntityCapture.UnresolvedTarget unresolved) {
 				logUnresolvedTarget(level, position, member, memberIds, unresolved.identity());
 				throw unresolved;
@@ -502,6 +503,27 @@ public final class SnapshotEntityRestore {
 	 * How many entities this chunk's own lookup holds that this snapshot does not carry. A player is not part of a
 	 * chunk's entity set, the same rule the removal set and the comparison apply.
 	 */
+	/**
+	 * One identity a member's saved state names, resolved the way the adapter requires: against the members this restore
+	 * has already staged, and against destination entities that are staying.
+	 *
+	 * <p>Never a copy this install is about to remove. The level still holds those at this moment, so a plain level
+	 * lookup would bind a reference to an entity that is gone one step later - the reason docs/adapter.md rules out a
+	 * level lookup on its own. A member staged later in the batch is not resolvable yet either, and declines rather than
+	 * binding to the copy that is leaving.
+	 */
+	private static Entity stagedTarget(ServerLevel level, List<Entity> leaving,
+			java.util.Map<UUID, EntityRestoreCore.Loaded> loaded, UUID id) {
+		var staged = loaded.get(id);
+		if (staged != null) return staged.entity();
+		var inLevel = level.getEntity(id);
+		if (inLevel == null || inLevel.isRemoved()) return null;
+		for (var removed : leaving) {
+			if (removed == inLevel) return null;
+		}
+		return inLevel;
+	}
+
 	private static int uncarried(ServerLevel level, ChunkPos position, java.util.Set<UUID> memberIds) {
 		var count = 0;
 		for (Entity candidate : level.getEntities(EntityTypeTest.forClass(Entity.class),

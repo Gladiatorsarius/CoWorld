@@ -73,7 +73,7 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				var data = decoded.get(index);
 				var type = Identifier.tryParse(data.getStringOr("id", ""));
 				var entity = EntityRestoreCore.create(level, member.uuid(), type,
-					EntityRestoreCore.withoutPassengers(data))
+					EntityRestoreCore.withoutPassengers(data), id -> stagedOrPresent(created, id))
 					.orElseThrow(() -> new IllegalStateException("member could not be created: " + member.uuid()));
 				created.add(entity);
 				for (UUID passenger : EntityRestoreCore.passengersOf(data)) vehicles.put(passenger, member.uuid());
@@ -227,6 +227,7 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 		}
 		// The state is decoded once to find the links and once to create the member: this is the rollback path, not the
 		// one a transfer takes, so the second decode buys the order guarantee below a simpler shape.
+		var staged = new ArrayList<Entity>();
 		restoreEvery(states, vehicles, new RestoreSteps() {
 			@Override
 			public boolean restore(UUID member, byte[] state) {
@@ -234,9 +235,11 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				var type = Identifier.tryParse(data.getStringOr("id", ""));
 				if (type == null) throw new IllegalStateException("member has no entity type: " + member);
 				var entity = EntityRestoreCore.create(level, member, type,
-					EntityRestoreCore.withoutPassengers(data))
+					EntityRestoreCore.withoutPassengers(data), id -> stagedOrPresent(staged, id))
 					.orElseThrow(() -> new IllegalStateException("member could not be restored: " + member));
-				return level.addFreshEntity(entity);
+				if (!level.addFreshEntity(entity)) return false;
+				staged.add(entity);
+				return true;
 			}
 
 			@Override
@@ -254,6 +257,19 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				if (entity != null) entity.discard();
 			}
 		});
+	}
+
+	/**
+	 * One identity a member's saved state names: a member this restore has already staged, or an entity the level holds
+	 * that is staying. A member staged later in the group is not resolvable yet and declines, which is what
+	 * docs/adapter.md asks for - a missing referenced target declines the install rather than binding to nothing.
+	 */
+	private Entity stagedOrPresent(java.util.List<Entity> staged, UUID id) {
+		for (var entity : staged) {
+			if (entity.getUUID().equals(id)) return entity;
+		}
+		var inLevel = level.getEntity(id);
+		return inLevel == null || inLevel.isRemoved() ? null : inLevel;
 	}
 
 	/** What a restore does to one member, so the order it works in and the undo it owes are provable without a level. */
