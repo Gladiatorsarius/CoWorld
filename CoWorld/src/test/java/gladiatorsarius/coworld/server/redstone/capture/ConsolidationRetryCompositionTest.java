@@ -62,10 +62,12 @@ class ConsolidationRetryCompositionTest {
     private static final Position WEST_PIN = new Position(15, 0, 8);
     private static final Position EAST_PIN = new Position(16, 0, 8);
     private static final Position FAR_PIN = new Position(32, 0, 8);
+    /** The last block of the middle chunk, so the far crossing's two nodes are face adjacent like the near one's. */
+    private static final Position EAST_FAR_PIN = new Position(31, 0, 8);
     private static final Dependency CROSSING = new Dependency(Kind.UPDATE,
             List.of(Node.block(WEST_PIN), Node.block(EAST_PIN)));
     private static final Dependency CROSSING_FAR = new Dependency(Kind.UPDATE,
-            List.of(Node.block(EAST_PIN), Node.block(FAR_PIN)));
+            List.of(Node.block(EAST_FAR_PIN), Node.block(FAR_PIN)));
     private static final String LINK = "test:link";
     private static final long TICK = 100;
     private static final SubServer ALICE = new SubServer(new UUID(0, 1));
