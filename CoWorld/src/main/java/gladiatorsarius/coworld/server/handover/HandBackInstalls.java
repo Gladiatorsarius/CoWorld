@@ -27,10 +27,15 @@ import net.minecraft.world.level.ChunkPos;
  * attestation may say. This class owns the two things the intake deliberately does not: the write, at a boundary where
  * the level is not in the middle of its own tick, and the attestation that follows a write the seam could verify.
  *
- * <p>A member is written once. A write the engine defers ({@link HandBackMemberInstall.Outcome#PENDING_VERIFICATION})
- * is verified at later tails for a bounded number of them, and a member that never verifies is dropped rather than
- * retried forever; a refused write installs nothing and is dropped the same way, because the source can send a fresh
- * state. The seam never loads a chunk: a member whose level is missing or whose chunk is not resident is refused with
+ * <p>One state of one member is written once. A write the engine defers
+ * ({@link HandBackMemberInstall.Outcome#PENDING_VERIFICATION}) is verified at later tails for a bounded number of them,
+ * and a state that never verifies is dropped rather than retried forever; a refused write installs nothing and is
+ * dropped the same way, because the source can send a fresh state. A state whose chunk has not loaded its own entities
+ * yet ({@link HandBackMemberInstall.Outcome#DEFERRED}) wrote nothing, so it is offered again at the next tail for as
+ * long as the attempt's own offer timeout lasts. Two states of one member can be in hand at once - the source's
+ * preparation and its final state - so a state is never written after a newer state of the same member has landed, and
+ * a newer state queued behind an older one drops it: the chunk must not be put back to the state the source has left.
+ * Newer is the intake gate's own order, the completed tick and then the version. The seam never loads a chunk: a member whose level is missing or whose chunk is not resident is refused with
  * its reason, exactly as the install primitive refuses it.
  *
  * <p>An attempt's final state is the member's complete state at the completed tick the source's own marker named for
@@ -90,8 +95,11 @@ public final class HandBackInstalls {
 		}
 	}
 
-	/** One member waiting for the next paused tail. */
-	private record Waiting(OwnershipLedger.Offer offer, HandBackSnapshotAssembly.Assembled state) {
+	/** One member waiting for the next paused tail, with how many tails it has waited for its chunk's entities. */
+	private record Waiting(OwnershipLedger.Offer offer, HandBackSnapshotAssembly.Assembled state, int deferrals) {
+		private Waiting(OwnershipLedger.Offer offer, HandBackSnapshotAssembly.Assembled state) {
+			this(offer, state, 0);
+		}
 	}
 
 	/** One member whose write landed and whose light the engine has not published yet. */
@@ -116,14 +124,28 @@ public final class HandBackInstalls {
 
 	private final LocalDestination destination;
 	private final Member member;
+	/** How many tails a state may wait for its chunk's own entities: the attempt's offer timeout, and no second answer. */
+	private final long deferBudget;
 	private final ArrayDeque<Waiting> waiting = new ArrayDeque<>();
 	private final Map<Key, Held> pending = new LinkedHashMap<>();
 	/** The frontier each installed member was attested with, until the attempt's final state replaces it. */
 	private final Map<Key, HandoverPackets.Frontier> installed = new LinkedHashMap<>();
+	/**
+	 * The newest state written for each member, whatever became of it: attested, or waiting for the engine to publish
+	 * its light. Kept until the attempt is forgotten, because {@link #installed} drops a member at its final
+	 * attestation and a stale state arriving afterwards must still be recognised as older than what landed.
+	 */
+	private final Map<Key, HandoverPackets.Frontier> newestWritten = new LinkedHashMap<>();
 
-	public HandBackInstalls(LocalDestination destination, Member member) {
+	/**
+	 * @param offerTimeoutTicks the attempt's own offer timeout, which is how long a state may wait for its chunk's
+	 *                          entities: the attempt ends before a member can outlast it, so the seam takes its bound
+	 *                          from the ledger rather than answering the same question a second time
+	 */
+	public HandBackInstalls(LocalDestination destination, Member member, long offerTimeoutTicks) {
 		this.destination = Objects.requireNonNull(destination, "destination");
 		this.member = Objects.requireNonNull(member, "member");
+		this.deferBudget = Math.max(1, offerTimeoutTicks);
 	}
 
 	/**
@@ -139,8 +161,39 @@ public final class HandBackInstalls {
 				state.dimension(), state.chunk().x(), state.chunk().z(), offer.id(), "the seam is full");
 			return false;
 		}
-		waiting.addLast(new Waiting(offer, state));
+		enqueue(new Waiting(offer, state));
 		return true;
+	}
+
+	/**
+	 * Queue one state of one member, dropping a queued state of the same member that it is newer than.
+	 *
+	 * <p>The source sends a member's preparation and its final state, and both can be in the queue at once. The newer
+	 * one is the state the source has moved to, so a queued older one is dropped rather than written after it: a
+	 * preparation state carrying members can defer while the final state carrying none installs in the same tail, and
+	 * without this the preparation would install afterwards and put the chunk back to a state the source has left.
+	 */
+	private void enqueue(Waiting entry) {
+		var key = Key.of(entry);
+		waiting.removeIf(queued -> Key.of(queued).equals(key)
+			&& older(queued.state().completedTick(), queued.state().version(),
+				entry.state().completedTick(), entry.state().version()));
+		waiting.addLast(entry);
+	}
+
+	/**
+	 * Whether one state is older than another: the completed tick first, then the version, so a state at the same tick
+	 * with a lower version is the older one and naming the tick alone would let it through both of this class's ordering
+	 * rules.
+	 *
+	 * <p>This is a refinement of the intake's own gate, not the same rule. {@code behindTheInstalledFrontier} refuses a
+	 * payload when either field is below the installed frontier, which is stricter: a state with a higher tick and a
+	 * lower version is refused there and is newer here. That is deliberate. The intake has already gated every payload
+	 * against what the ledger says was installed, so what reaches this class is a state that gate let through, and the
+	 * question here is only which of two states in hand is the past.
+	 */
+	private static boolean older(long tick, long version, long otherTick, long otherVersion) {
+		return tick < otherTick || (tick == otherTick && version < otherVersion);
 	}
 
 	/** How many members wait for the next paused tail. */
@@ -177,6 +230,7 @@ public final class HandBackInstalls {
 		waiting.removeIf(entry -> entry.offer().id() == attemptId);
 		pending.keySet().removeIf(key -> key.attemptId() == attemptId);
 		installed.keySet().removeIf(key -> key.attemptId() == attemptId);
+		newestWritten.keySet().removeIf(key -> key.attemptId() == attemptId);
 	}
 
 	/** Forget everything, when the server stops. */
@@ -184,6 +238,7 @@ public final class HandBackInstalls {
 		waiting.clear();
 		pending.clear();
 		installed.clear();
+		newestWritten.clear();
 	}
 
 	private void verifyPending() {
@@ -226,13 +281,38 @@ public final class HandBackInstalls {
 			refused(key, "the attempt ended before the write");
 			return;
 		}
+		// A newer state of this member already landed - the final state, while this one was still waiting, or a state
+		// the engine has yet to publish the light of - so this one is the past: writing it would put the chunk back to
+		// where the source no longer is, and the pending verification would then refuse the chunk. The memory is
+		// `newestWritten` and not `installed`, because a state that landed and is waiting for its light is not in
+		// `installed`, and because `installed` drops a member at its final attestation.
+		var written = newestWritten.get(key);
+		if (written != null && older(entry.state().completedTick(), entry.state().version(),
+				written.completedTick(), written.version())) {
+			refused(key, "older than the one that landed: tick=" + entry.state().completedTick()
+				+ " version=" + entry.state().version() + " landed_tick=" + written.completedTick()
+				+ " landed_version=" + written.version());
+			return;
+		}
 		var result = member.install(key.dimension(), entry.state());
 		if (result.installed()) {
+			recordWritten(key, entry, result.frontier());
 			attest(entry, result.frontier());
 			return;
 		}
 		if (result.pending()) {
+			recordWritten(key, entry, result.frontier());
 			pending.put(key, new Held(entry, 0));
+			return;
+		}
+		// Nothing was written, so the member is offered again at the next tail rather than dropped: the chunk's own
+		// entities are still on their way into the level, and a write now would replace a set it cannot read.
+		if (result.deferred()) {
+			if (entry.deferrals() + 1 >= deferBudget) {
+				refused(key, "the chunk's own entities did not load within the offer timeout");
+				return;
+			}
+			enqueue(new Waiting(entry.offer(), entry.state(), entry.deferrals() + 1));
 			return;
 		}
 		refused(key, describe(result));
@@ -243,6 +323,16 @@ public final class HandBackInstalls {
 		var reason = result.reason();
 		return reason == null || reason.isBlank()
 			? String.valueOf(result.outcome()) : result.outcome() + ": " + reason;
+	}
+
+	/** Remember the newest state this member was written at, whichever outcome the write had. */
+	private void recordWritten(Key key, Waiting entry, HandoverPackets.Frontier frontier) {
+		long tick = frontier == null ? entry.state().completedTick() : frontier.completedTick();
+		long version = frontier == null ? entry.state().version() : frontier.version();
+		var known = newestWritten.get(key);
+		if (known == null || older(known.completedTick(), known.version(), tick, version)) {
+			newestWritten.put(key, new HandoverPackets.Frontier(tick, version));
+		}
 	}
 
 	/**

@@ -32,7 +32,9 @@ class HandBackInstallsTest {
 	private final List<CustomPacketPayload> sent = new ArrayList<>();
 	private final LocalDestination destination = new LocalDestination(sent::add);
 	private final ScriptedMember member = new ScriptedMember();
-	private final HandBackInstalls seam = new HandBackInstalls(destination, member);
+	/** The attempt's own offer timeout, which is what the seam takes its wait for a chunk's entities from. */
+	private static final int OFFER_TIMEOUT_TICKS = 100;
+	private final HandBackInstalls seam = new HandBackInstalls(destination, member, OFFER_TIMEOUT_TICKS);
 
 	@Test
 	void readinessWaitsForEveryMemberOfTheUnit() {
@@ -117,6 +119,129 @@ class HandBackInstallsTest {
 
 		assertTrue(sent.isEmpty());
 		assertEquals(0, seam.waiting(), "a refused member is dropped rather than retried");
+	}
+
+	@Test
+	void aWriteThatWaitsForItsChunksEntitiesIsOfferedAgain() {
+		held(7);
+		member.waitForEntities(WEST, 2);
+		seam.accept(offer(7), state(WEST, 40, 20));
+
+		seam.tick();
+		assertEquals(1, seam.waiting(), "a write that waited for the chunk's entities stays queued");
+		assertTrue(sent.isEmpty(), "and attests nothing");
+
+		seam.tick();
+		assertEquals(1, seam.waiting());
+
+		seam.tick();
+		assertEquals(0, seam.waiting(), "the member is written once its chunk holds its own entities");
+		assertEquals(List.of(WEST, WEST, WEST), member.written(), "the write is offered once per tail it waited");
+		assertTrue(sent.isEmpty(), "one member is still not readiness for the unit");
+	}
+
+	@Test
+	void aChunkThatNeverLoadsItsEntitiesIsAbandoned() {
+		held(7);
+		member.neverLoadsEntities(WEST);
+		seam.accept(offer(7), state(WEST, 40, 20));
+
+		for (int tail = 0; tail < OFFER_TIMEOUT_TICKS + 2; tail++) {
+			seam.tick();
+		}
+
+		assertEquals(0, seam.waiting(), "a chunk that never loads its entities is dropped, not cycled forever");
+		assertTrue(sent.isEmpty(), "nothing is attested for a member that never wrote");
+		int offered = member.written().size();
+		assertTrue(offered <= OFFER_TIMEOUT_TICKS, "the wait for the entities is bounded by the offer timeout");
+		seam.tick();
+		assertEquals(offered, member.written().size(), "a member past its bound is not offered again");
+	}
+
+	@Test
+	void aNewerStateDropsAnOlderQueuedOne() {
+		held(7);
+		seam.accept(offer(7), state(WEST, 40, 20));
+		seam.accept(offer(7), state(WEST, 45, 21));
+
+		seam.tick();
+
+		assertEquals(List.of(45L), member.writtenTicks(),
+			"the queued preparation was dropped rather than written before the final state");
+	}
+
+	@Test
+	void anOlderStateIsNotWrittenAfterANewerOneLanded() {
+		held(7);
+		// The final state arrives first and lands, then the preparation it replaces arrives: writing it would put the
+		// chunk back to the state the source has left.
+		seam.accept(offer(7), state(WEST, 45, 21));
+		seam.accept(offer(7), state(WEST, 40, 20));
+
+		seam.tick();
+		assertEquals(List.of(45L), member.writtenTicks(), "the newer state landed");
+
+		seam.tick();
+		assertEquals(List.of(45L), member.writtenTicks(), "a state older than one that landed is not written");
+	}
+
+	@Test
+	void aPreparationThatDeferredIsNotWrittenAfterTheFinalStateLands() {
+		held(7);
+		member.waitForEntities(WEST, 1);
+		// The preparation carries members and its chunk's entities are not loaded, so it waits; the final state arrives
+		// while it waits, carries none, and lands.
+		seam.accept(offer(7), state(WEST, 40, 20));
+		seam.tick();
+		assertEquals(List.of(40L), member.writtenTicks(), "the preparation waited for its chunk's entities");
+
+		seam.accept(offer(7), state(WEST, 45, 21));
+		seam.tick();
+		assertEquals(List.of(40L, 45L), member.writtenTicks(), "the final state landed");
+
+		seam.tick();
+		assertEquals(List.of(40L, 45L), member.writtenTicks(), "the preparation is not written afterwards");
+	}
+
+	@Test
+	void anOlderStateIsNotWrittenOverOneWaitingForItsLight() {
+		held(7);
+		// The newer state writes and the engine has yet to publish its light, so it is not in `installed`.
+		member.neverPublishes(WEST);
+		seam.accept(offer(7), state(WEST, 45, 21));
+		seam.tick();
+		assertEquals(List.of(45L), member.writtenTicks());
+
+		// A stale state accepted while the newer one waits: the intake gate only moves on commit, so it reaches the seam.
+		seam.accept(offer(7), state(WEST, 40, 20));
+		seam.tick();
+
+		assertEquals(List.of(45L), member.writtenTicks(), "a state older than the one written is not written over it");
+	}
+
+	@Test
+	void aNewerStateLandsAfterAnOlderOneThatWasWritten() {
+		held(7);
+		// The ordinary flow, and the direction both ordering rules must not block: the preparation lands, then the final
+		// state lands after it.
+		seam.accept(offer(7), state(WEST, 40, 20));
+		seam.tick();
+		seam.accept(offer(7), state(WEST, 45, 21));
+		seam.tick();
+
+		assertEquals(List.of(40L, 45L), member.writtenTicks(), "the newer state is written after the older one");
+	}
+
+	@Test
+	void aLowerVersionOfTheSameTickIsTheOlderState() {
+		held(7);
+		seam.accept(offer(7), state(WEST, 45, 21));
+		seam.accept(offer(7), state(WEST, 45, 20));
+
+		seam.tick();
+
+		assertEquals(List.of(21L), member.writtenVersions(),
+			"the same tick at a lower version is the older state, by the intake gate's own order");
 	}
 
 	@Test
@@ -215,10 +340,16 @@ class HandBackInstallsTest {
 	 */
 	private static final class ScriptedMember implements HandBackInstalls.Member {
 		private final List<ChunkPos> written = new ArrayList<>();
+		/** The completed tick of each state a write was attempted for, in order. */
+		private final List<Long> writtenTicks = new ArrayList<>();
+		/** The version of each state a write was attempted for, in order. */
+		private final List<Long> writtenVersions = new ArrayList<>();
 		private final List<ChunkPos> verified = new ArrayList<>();
 		private final Set<ChunkPos> refused = new java.util.LinkedHashSet<>();
 		private final Set<ChunkPos> deferred = new java.util.LinkedHashSet<>();
 		private final Set<ChunkPos> never = new java.util.LinkedHashSet<>();
+		/** How many tails each chunk's own entities are still on their way into the level for. */
+		private final Map<ChunkPos, Integer> entityWait = new java.util.LinkedHashMap<>();
 
 		private void refuse(ChunkPos chunk) {
 			refused.add(chunk);
@@ -226,6 +357,16 @@ class HandBackInstallsTest {
 
 		private void defer(ChunkPos chunk) {
 			deferred.add(chunk);
+		}
+
+		/** The chunk's own entities arrive after this many tails, so the first that many writes are deferred. */
+		private void waitForEntities(ChunkPos chunk, int tails) {
+			entityWait.put(chunk, tails);
+		}
+
+		/** The chunk's own entities never arrive, which is the bound rather than the ordinary case. */
+		private void neverLoadsEntities(ChunkPos chunk) {
+			entityWait.put(chunk, Integer.MAX_VALUE);
 		}
 
 		private void neverPublishes(ChunkPos chunk) {
@@ -237,6 +378,14 @@ class HandBackInstallsTest {
 			return written;
 		}
 
+		private List<Long> writtenTicks() {
+			return writtenTicks;
+		}
+
+		private List<Long> writtenVersions() {
+			return writtenVersions;
+		}
+
 		private List<ChunkPos> verified() {
 			return verified;
 		}
@@ -244,6 +393,14 @@ class HandBackInstallsTest {
 		@Override
 		public HandBackMemberInstall.Result install(Identifier dimension, HandBackSnapshotAssembly.Assembled state) {
 			written.add(state.chunk());
+			writtenTicks.add(state.completedTick());
+			writtenVersions.add(state.version());
+			var stillWaiting = entityWait.getOrDefault(state.chunk(), 0);
+			if (stillWaiting > 0) {
+				entityWait.put(state.chunk(), stillWaiting - 1);
+				return new HandBackMemberInstall.Result(HandBackMemberInstall.Outcome.DEFERRED, null,
+					"the chunk's own entities are not loaded");
+			}
 			if (refused.contains(state.chunk())) {
 				return new HandBackMemberInstall.Result(HandBackMemberInstall.Outcome.NOT_RESIDENT, null, "test");
 			}
