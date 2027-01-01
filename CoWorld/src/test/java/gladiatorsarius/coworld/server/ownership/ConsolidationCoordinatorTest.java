@@ -253,6 +253,15 @@ class ConsolidationCoordinatorTest {
     }
 
     @Test
+    void aHoldThatNeverBeganIsExpiredWhenTheLedgerSaysSo() {
+        var hold = holdOfBoth();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.empty());
+
+        assertTrue(coordinator.expire(hold, 100),
+            "a hold with no attempt of its own is expired by the ledger's answer, and the coordinator reports it");
+    }
+
+    @Test
     void anInstallationSaysWhatItRecordedAndASecondOneIsRefused() {
         var hold = holdOfBoth();
         prepared(hold);
