@@ -335,6 +335,24 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void theDescribedSetKeepsItsChunksUntilTheCapIsPassed() {
+		Set<String> described = new HashSet<>();
+		for (int index = 0; index < 512; index++) {
+			assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.FIRST,
+				ResidentChunkGeneralInstall.queuedLightLine(described, "chunk-" + index, false, true));
+		}
+
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.NONE,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "chunk-0", false, true),
+			"a set that is exactly at the cap is kept, so a chunk it described stays described");
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.FIRST,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "chunk-past-the-cap", false, true));
+		assertEquals(ResidentChunkGeneralInstall.QueuedLightLine.FIRST,
+			ResidentChunkGeneralInstall.queuedLightLine(described, "chunk-0", false, true),
+			"past the cap the set is dropped, so a chunk it described before is worth a first line again");
+	}
+
+	@Test
 	void aRefusedRowAtDebugLevelStillWritesTheAccount() {
 		Set<String> described = new HashSet<>();
 
