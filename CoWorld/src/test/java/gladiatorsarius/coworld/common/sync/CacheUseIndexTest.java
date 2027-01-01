@@ -121,6 +121,31 @@ class CacheUseIndexTest {
 	}
 
 	@Test
+	void rejectsAUseOfZeroEvenWhenAnotherUseHoldsTheCounter() throws IOException, SyncFailure {
+		var index = new CacheUseIndex(root);
+		index.initialize(allowance);
+		index.recordUse(FIRST, allowance);
+		index.recordUse(SECOND, allowance);
+		Path file = root.resolve(CacheUseIndex.FILE);
+		byte[] bytes = Files.readAllBytes(file);
+		// Zero the use that reads 1, so the file carries a use of 0 beside the use that holds the counter.
+		var buffer = java.nio.ByteBuffer.wrap(bytes);
+		boolean zeroed = false;
+		for (int at = 16 + 32; at + 8 <= bytes.length; at += 40) {
+			if (buffer.getLong(at) == 1L) {
+				buffer.putLong(at, 0L);
+				zeroed = true;
+				break;
+			}
+		}
+		assertTrue(zeroed, "the recorded use has to be found in the index bytes");
+		Files.write(file, bytes);
+
+		assertThrows(IOException.class, index::readUses,
+			"a use of zero is not a use, even when another use holds the counter");
+	}
+
+	@Test
 	void rejectsTruncatedIndexAfterAnOtherwiseValidHeader() throws IOException, SyncFailure {
 		var index = new CacheUseIndex(root);
 		index.initialize(allowance);
