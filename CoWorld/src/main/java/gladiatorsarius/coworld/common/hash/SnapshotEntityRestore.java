@@ -214,7 +214,7 @@ public final class SnapshotEntityRestore {
 	 * holds twice over, which is a transfer to resolve between the two chunks; an entity that is already removed there
 	 * is a copy a removal left registered, which is a different fault with a different fix.
 	 */
-	private static String refusalDetail(ServerLevel level, UUID refused, Entity elsewhere) {
+	private static String refusalDetailFromLevel(ServerLevel level, UUID refused, Entity elsewhere) {
 		if (elsewhere == null) return refused.toString();
 		var chunk = elsewhere.chunkPosition();
 		var held = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
@@ -337,7 +337,7 @@ public final class SnapshotEntityRestore {
 			// what the refusal means: the chunk it is in, its type, and whether it is a live entity there. A live one
 			// in another chunk is a member this level holds twice over; a copy already removed there is one a removal
 			// left registered. The uuid alone names neither the chunk nor which of the two it is.
-			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, refusalDetail(level, identities.refused(),
+			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, refusalDetailFromLevel(level, identities.refused(),
 				held.get(identities.refused())) + " " + heldCopy.getOrDefault(identities.refused(), "copy=unknown"));
 		}
 		if (!identities.kept().isEmpty()) {

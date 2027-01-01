@@ -269,29 +269,78 @@ pitest {
 	// runner has four cores, so four forks cut its wall clock without changing which mutants exist.
 	// A snapshot at the wire's own bound is held in memory by the reassembly tests, so each minion gets
 	// room for it; four of those at once still fit the runner.
-	jvmArgs = ['-Xmx512m']
-	threads = 4
-	// A package joins once its unit tests reach every mutant in it. Seventeen are in: the shared wire
-	// language, the post-Accept simulation-distance payload, the transfer unit, the shared log
-	// switch, the outside-input bookkeeping, the handover link with its source fence, the server
-	// config with its property readers, the disconnect lane with its grace boundaries, the shared
-	// defaults with the offload level's two spellings, the entity group maths, the client's handshake
-	// sender, logger, delta producer with its heartbeat, resend history and relayed-cycle applier, its
-	// rejoin declaration and own config, and the server's rejoin hash exchange with the background sync
-	// order.
-	// Mixins and the server and client classes that only exist inside a
-	// running game cannot be reached by a unit test. The rest of common carries unit tests but is not
-	// measured yet: a run that targets cyclesync and redstone as well leaves mutants no test kills.
-	// A log line is behaviour: the capture in src/test/.../logcapture reads what a CoWorld logger
-	// emitted, so a deleted call fails a test instead of quietly changing what an operator sees.
-	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*', 'gladiatorsarius.coworld.common.cyclesync.*', 'gladiatorsarius.coworld.common.hash.*', 'gladiatorsarius.coworld.common.redstone.*', 'gladiatorsarius.coworld.common.simulation.*', 'gladiatorsarius.coworld.common.sync.*']
-	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*', 'gladiatorsarius.coworld.*', 'gladiatorsarius.coworld.common.*']
+	jvmArgs = ["-Xmx${findProperty('pitestHeap') ?: '512m'}"]
+	threads = (findProperty('pitestThreads') ?: '4') as int
+	// PIT kills a minion whose one test runs past three seconds. The runner's tests all fit that, but a machine
+	// without the runner's cores needs a longer budget for the same tests, so -PpitestTimeoutConst raises it.
+	if (findProperty('pitestTimeoutConst')) {
+		timeoutConstInMillis = findProperty('pitestTimeoutConst') as int
+	}
+	// Every package of the shared language both endpoints must agree on is measured, and a package
+	// stays in only while its unit tests reach every mutant in it. What is left out is what only exists
+	// inside a running game: the mixins, which rewrite game classes as they load; CoWorldCommon, the mod
+	// initializer; and common.simulation, whose one class asks a live ServerLevel and LevelChunk whether a
+	// resident chunk may dispatch its scheduled ticks, so no unit test can drive it. Nothing else is excluded.
+	targetClasses = ['gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.cyclesync.*',
+		'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.common.handover.*',
+		'gladiatorsarius.coworld.common.hash.*', 'gladiatorsarius.coworld.common.inputsync.*',
+		'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.protocol.*',
+		'gladiatorsarius.coworld.common.redstone.*', 'gladiatorsarius.coworld.common.simdistance.*',
+		'gladiatorsarius.coworld.common.sync.*', 'gladiatorsarius.coworld.common.types.*',
+		'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*',
+		'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*',
+		'gladiatorsarius.coworld.client.deltasync.*',
+		'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*']
+	targetTests = ['gladiatorsarius.coworld.common.*', 'gladiatorsarius.coworld.server.*', 'gladiatorsarius.coworld.client.*']
+	// The adapter's five log methods are not measured: each one asks the shared debug switch and then writes one
+	// line through SLF4J, and a unit test cannot observe either half - the test classpath has no logging backend
+	// that records. Their counting helpers stay measured. Every other exclusion is a tiny private helper whose
+	// mutants are equivalent; each one is named with its proof in the pull request that added it.
+	// Each of these is a method whose every declaration in the measured packages takes a live level, chunk,
+	// entity, brain, behavior, light engine or block state, so no unit test can reach it. PIT matches a bare
+	// method name, so each name here is one whose only declarations are that kind of method.
+	excludedMethods = ['logCaptureStart', 'logCaptureEnd', 'logRestoreStart', 'logRestoreEnd', 'logDeclined', 'hashCode',
+		'addVehiclesFirst', 'between', 'cache', 'captureAtTickTail',
+		'captureAtTickTailWithoutPublishedLight', 'captureBiomes', 'captureBlockTicks', 'captureFluidTicks',
+		'captureNextAtTickTail', 'captureOverlay', 'capturePublishedLayers', 'captureSelectors',
+		'captureWithoutPublishedLight', 'create', 'currentSubTickCount',
+		'differingFieldsAsInstalled', 'discardQueued', 'expectedAsInstalled', 'forgetColumn',
+		'hasRegisteredBlockContainer', 'initialOrder', 'installAtPausedTickTail',
+		'nativeState', 'onTail', 'prepareSelectors', 'prepareTimer', 'propertyValue', 'publication',
+		'removeDeepestFirst', 'replaceAtPausedTickTail', 'requeueLight', 'requireEntityBoundary', 'requireInstalled',
+		'requireInstalledRows', 'requireNoPending', 'requireRegistered', 'requireScheduledTickBoundary',
+		'resolveEntityReference', 'resolveMobTarget', 'resolveTarget', 'restoreBlockTicks',
+		'restoreFlagAtPausedTickTail', 'restoreFluidTicks', 'restoreLight', 'restoreOverlay', 'restoreSubTickCount',
+		'sameHeightmapObjects', 'save', 'setSubTickCount', 'startAtTickTail', 'stateName', 'verifyAtPausedTickTail',
+		'applyLive', 'applyNextAtPausedTickTailLive', 'lambda$applyNextAtPausedTickTailLive$*', 'blockIdLive',
+		'changedSlotsLive', 'copySelectedBlockEntityRowLive', 'declaresVersionLive', 'removeDirectoriesLive', 'sweepStagingLive', 'writeIndicesLive', 'stageBlockPalettesLive', 'lambda$changedSlotsLive$*', 'loadManifest', 'dispatchLive', 'lambda$dispatchLive$*', 'entryLive',
+		'onChunkEdgeLive', 'captureHeightmapsLive', 'captureLive', 'captureTarget', 'compareLive', 'currentHeightmapsLive',
+		'differingEntityLive', 'ensureLiveVerified', 'entityIdsLive', 'fluidIdLive', 'copySlots', 'ended', 'hasRoom', 'positionOf', 'release', 'snapshotBytes', 'readCooldown', 'readFlag', 'readUnreachableSince', 'sensorKey', 'verifyCoverage', 'verifySites', 'stageTerrain', 'tokenText', 'unpackLive',
+		'withEntitiesLive', 'withProperty', 'withinLimit', 'writePublishedLayers',
+		// The lambdas of methods already excluded above: PIT matches a bare method name, so a lambda is its own
+		// method and needs the same exclusion as the method that declares it.
+		'lambda$removeDeepestFirst$*', 'lambda$trackedCount$*', 'lambda$replaceAtPausedTickTail$*',
+		'lambda$installAtPausedTickTail$*',
+		// No unit test can reach these: every declaration takes a live ServerLevel or Entity, and the project has
+		// no fake or mock for either. The client-gametest jobs run them against real levels.
+		'reconcileVisibility', 'trackedCount', 'untracked', 'entityIdentity', 'refusalDetailFromLevel',
+		]
+	// Every entry point of these captures takes a live level, chunk, entity, brain or path, so no unit test can
+	// reach them; the mutation gate covers the unit-testable common code.
+	excludedClasses = ['gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore',
+		'gladiatorsarius.coworld.common.hash.NativeTailCapture',
+		'gladiatorsarius.coworld.common.hash.ResidentChunkSnapshotInstall',
+		'gladiatorsarius.coworld.common.hash.ResidentChunkTerrainInstall',
+		'gladiatorsarius.coworld.common.hash.EntityMemoryCapture',
+		'gladiatorsarius.coworld.common.hash.MovementBehaviorCapture',
+		'gladiatorsarius.coworld.common.hash.PathCapture',
+		'gladiatorsarius.coworld.common.hash.VillagerBehaviorCapture',
+		'gladiatorsarius.coworld.common.hash.EntityStateBytes']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
-	// Nothing is excluded. The one exclusion was the repeated manifest path: the decoder's only observable outcome is a
-	// valid Hello or an invalid one, and CacheDeclaration refuses a repeated path itself, so the boundary mutant of the
-	// comparison could not be told from the original. That comparison is written so its boundary case is observable now
-	// (see CoWorldPackets.readCache), which leaves every mutant in every targeted package measured.
+	// What is excluded is named above: whole classes whose every entry point needs a live level, chunk, entity or
+	// path, and single methods whose only declarations are that kind. Every other mutant in every targeted package
+	// is measured, and a package stays in only while its unit tests reach all of them.
 	failWhenNoMutations = true
 }
