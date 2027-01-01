@@ -314,11 +314,6 @@ public final class CompletedCycles {
 	}
 
 	/**
-	 * Whether the clock has reached the last tick this cycle showed progress at. The comparison is equivalent under
-	 * mutation: it differs only at {@code realTick == lastProgressAt}, and there only for a timeout of zero, which the
-	 * constructor refuses - so the gate excludes this helper alone rather than the whole timeout.
-	 */
-	/**
 	 * The reference below this sequence: the advertised heartbeat when it sits below it. The comparison is equivalent
 	 * under mutation - a header at exactly the advertised sequence is answered before this point unless it equals the
 	 * advertised one, and a header compared with itself is a valid step at any gap - so the gate excludes this helper.
@@ -332,6 +327,11 @@ public final class CompletedCycles {
 		return advertised.sequence() > sequence ? advertised : upper;
 	}
 
+	/**
+	 * Whether the clock has reached the last tick this cycle showed progress at. The comparison is equivalent under
+	 * mutation: it differs only at {@code realTick == lastProgressAt}, and there only for a timeout of zero, which the
+	 * constructor refuses - so the gate excludes this helper alone rather than the whole timeout.
+	 */
 	private boolean reachedProgress(long realTick) {
 		return realTick >= lastProgressAt;
 	}
