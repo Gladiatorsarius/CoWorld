@@ -1450,7 +1450,14 @@ public final class SubServerAgent {
 
 	/** The entities of one chunk, which a capture and a producer both compare as part of it. */
 	private List<? extends Entity> entitiesOf(ServerLevel level, ChunkPos position) {
-		return level.getEntities(EntityTypeTest.forClass(Entity.class), entity -> entity.chunkPosition().equals(position));
+		// A player is not part of a chunk's entity set, which is the rule the capture side already applies
+		// (`ServerChunkEntities` skips `Player` rows): vanilla saves no player with a chunk, the adapter's graph declines
+		// player rows, and a snapshot never carries one. An install that listed the destination's own player among the
+		// chunk's entities would either discard it in the removal step or fail the recapture comparison against a
+		// snapshot that cannot carry it, which is a refused chunk for a player standing in the wrong place.
+		return level.getEntities(EntityTypeTest.forClass(Entity.class),
+			entity -> entity.chunkPosition().equals(position)
+				&& !(entity instanceof net.minecraft.world.entity.player.Player));
 	}
 
 	/** The boundary this child holds one member at, which a shadow answer compares with the requested one. */

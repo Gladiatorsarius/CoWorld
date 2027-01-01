@@ -318,6 +318,11 @@ public final class SubServerSnapshotInstall {
 		if (!level.dimension().identifier().equals(snapshot.dimension())) {
 			return refuse(Outcome.REFUSED_MALFORMED, snapshot, "another dimension");
 		}
+		// A player is not part of a chunk's entity set, and this is where a caller's list is first copied into a capture:
+		// the pre-step capture below, the one-slot path and the delta path all copy it verbatim, and the entity graph
+		// rejects a player row. Filtered here so a player-bearing list is a no-op rather than a refused install.
+		entities = entities.stream()
+			.filter(entity -> !(entity instanceof net.minecraft.world.entity.player.Player)).toList();
 		if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
 			// Both numbers, because a child that owns the chunk at another generation and a child that was never
 			// offered the unit are the same refusal and completely different faults.
@@ -509,8 +514,11 @@ public final class SubServerSnapshotInstall {
 			level.getGameTime(), pending.snapshot().version(), pending.snapshot().generation(), pending.root())));
 		// The entities a capture compares are the chunk's own at this tail, not the list the install was given: the
 		// restore replaced that set with the snapshot's, so the install-time list is stale here.
+		// A player is not part of a chunk's entity set here either: the capture never carries one, so a comparison that
+		// counted the destination's own player would differ from every snapshot.
 		var entities = level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
-			entity -> entity.chunkPosition().equals(position));
+			entity -> entity.chunkPosition().equals(position)
+				&& !(entity instanceof net.minecraft.world.entity.player.Player));
 		var outcome = ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, pending.root(),
 			pending.wanted(), batch, pending.limits(), entities, pending.partitions());
 		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {

@@ -54,6 +54,9 @@ import static gladiatorsarius.coworld.gametest.support.CaseFixtures.*;
 public final class SnapshotGeneralInstallGameTest {
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	private static final long GENERATION = 5;
+	/** The identity the install case makes its child-side player with, and the seam case's, kept apart on purpose. */
+	private static final UUID INSTALL_PLAYER_ID = new UUID(0L, 0x5A);
+	private static final UUID SEAM_PLAYER_ID = new UUID(0L, 0x6A);
 	/**
 	 * How long the test may take. The framework's default is 20 ticks, and the install cannot finish inside it: the
 	 * first tail only writes the chunk and queues its light, the engine publishes that light on its own worker, and
@@ -490,6 +493,222 @@ public final class SnapshotGeneralInstallGameTest {
 		if (identity == null) return "<no identity was carried>";
 		var found = level.getEntity(identity);
 		return found == null ? "<not tracked by the level>" : found.chunkPosition().toString();
+	}
+
+	/**
+	 * A player standing in the chunk being installed is not part of that chunk's entity set.
+	 *
+	 * <p>That is the rule the capture side applies, and the install has to apply it in every list it builds for a chunk:
+	 * the entities handed to the install, the entities the chunk is taken to hold when the install decides what leaves,
+	 * the entities it recaptures to compare with the snapshot, and the deferred verification's own list. The replace step
+	 * also filters the caller's list itself, which the second case below proves directly. A destination's own player is a real entity in
+	 * its level - the child the client is connected to holds one - so an install of the chunk it stands in meets it. If
+	 * the row is counted, the comparison fails against a snapshot that can never carry a player and the chunk is refused;
+	 * if it is listed among the entities that leave, the install discards the player the destination is connected to.
+	 * This case asserts the outcome that says neither happened: the install commits, and the player is still there.
+	 */
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aPlayerStandingInTheChunkIsLeftInTheLevelByTheInstall(GameTestHelper helper) {
+		var held = HeldChunk.of(helper);
+		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
+		var snapshotBytes = new AtomicReference<byte[]>();
+		var problem = new AtomicReference<String>();
+		var tick = new AtomicInteger();
+		var standing = new AtomicReference<net.minecraft.server.level.ServerPlayer>();
+		var playerId = new AtomicReference<UUID>();
+		var keptAt = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (problem.get() != null || (result.get() != null && keptAt.get() != null)) return;
+			if (tick.incrementAndGet() > VERDICT_TICKS - 10) {
+				problem.set("the install never settled with the player still in the chunk: install="
+					+ (result.get() == null ? "none" : result.get().outcome()) + " player="
+					+ (playerId.get() == null ? "none" : String.valueOf(helper.getLevel().getEntity(playerId.get()))));
+				return;
+			}
+			try {
+				var level = helper.getLevel();
+				var ready = held.at(level);
+				if (ready.problem() != null) problem.set(ready.problem());
+				if (ready.chunk() == null) return;
+				var chunk = ready.chunk().getPos();
+				if (snapshotBytes.get() == null) {
+					// The destination's own player, standing in the chunk: one player for the whole prologue, because a
+					// chunk at this level never ticks its entities and a second one would be a matter of how many tails
+					// the prologue took.
+					var player = standing.updateAndGet(existing -> existing != null && !existing.isRemoved() ? existing
+						: childPlayer(helper, chunk, held.ground(6, 6) + 1, 6, INSTALL_PLAYER_ID));
+					playerId.set(player.getUUID());
+					// The snapshot is taken the way the source takes it, which never carries a player: the chunk's own
+					// entities are the ones the capture side reports, and that set excludes players.
+					var staged = captureOrNull(level, ready.chunk(), entitiesOf(level, chunk));
+					if (staged == null) return;
+					var settle = held.settle(staged, LIMITS);
+					if (settle != HeldChunk.Settle.READY) {
+						if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
+						return;
+					}
+					snapshotBytes.set(staged);
+					// More than one slot differs, which is what sends this to the general step rather than the one-slot
+					// one, and stone rather than gravel so no falling block keeps changing the chunk afterwards.
+					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 4, held.ground(4, 4) + 1,
+						chunk.getMinBlockZ() + 4), Blocks.DIRT.defaultBlockState());
+					level.setBlockAndUpdate(new BlockPos(chunk.getMinBlockX() + 11, held.ground(11, 11) + 1,
+						chunk.getMinBlockZ() + 11), Blocks.STONE.defaultBlockState());
+				}
+				// The install is handed the list *with* the player in it, which an unfiltered caller would pass: the install
+				// filters its own argument at the entry, so this still commits and still leaves the player, and that is what
+				// pins the entry filter. The capture above cannot be given the same list - the capture writes each entity
+				// through the adapter, which refuses a player row - which is why the two lists differ.
+				installThenVerify(level, chunk, snapshotBytes.get(), entitiesIncludingPlayers(level, chunk), result,
+					pending);
+				if (result.get() == null) return;
+				// The player is asked for on every tail after the verdict: a child-side player is registered and tracked
+				// the moment it is added, but the level keeps ticking and a player that leaves is not this case's claim.
+				var still = level.getEntity(playerId.get());
+				if (still == null || still.isRemoved() || !still.chunkPosition().equals(chunk)) return;
+				keptAt.set("after the install at " + still.chunkPosition());
+			} catch (RuntimeException failure) {
+				problem.set(describe(failure));
+			}
+		});
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var install = result.get();
+			helper.assertTrue(install != null, "the install never reached a verdict");
+			helper.assertTrue(install.installed(), "the install refused a chunk a player stood in: " + install.outcome()
+				+ " fields=" + differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()));
+			helper.assertTrue(INSTALL_PLAYER_ID.equals(playerId.get()),
+				"the case made a player under another identity: " + playerId.get());
+			helper.assertTrue(keptAt.get() != null, "the player the destination is connected to is not in the chunk any"
+				+ " more: " + (playerId.get() == null ? "no player was made"
+					: String.valueOf(helper.getLevel().getEntity(playerId.get()))));
+		});
+	}
+
+	/**
+	 * The defensive filter at its own seam: the replace step is handed a caller's list that contains the destination's
+	 * own player, and must neither remove nor replace that player.
+	 *
+	 * <p>This cannot be proven through an install: the install's pre-step capture copies the caller's list verbatim and
+	 * a capture writes every entity it is given through the adapter's save, which refuses a player row, so a
+	 * player-bearing install argument fails before the replace step runs. So
+	 * the step is called directly, at the paused tail it requires, with a snapshot that carries one non-player entity and
+	 * a list that carries that entity and the player.
+	 */
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void theReplaceStepKeepsTheDestinationsPlayerOutOfWhatLeaves(GameTestHelper helper) {
+		var held = HeldChunk.of(helper);
+		var outcome = new AtomicReference<String>("not run");
+		var problem = new AtomicReference<String>();
+		var tick = new AtomicInteger();
+		var done = new AtomicBoolean();
+		var snapshotBytes = new AtomicReference<byte[]>();
+		var carried = new AtomicReference<UUID>();
+		var playerId = new AtomicReference<UUID>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (done.get() || problem.get() != null) return;
+			if (tick.incrementAndGet() > VERDICT_TICKS - 10) {
+				problem.set("the replace never reached a verdict: " + outcome.get());
+				return;
+			}
+			try {
+				var level = helper.getLevel();
+				var ready = held.at(level);
+				if (ready.problem() != null) problem.set(ready.problem());
+				if (ready.chunk() == null) return;
+				var chunk = ready.chunk().getPos();
+				if (snapshotBytes.get() == null) {
+					// One cow and one player for the whole prologue: a chunk at this level never ticks its entities, so a
+					// second pair would be a matter of how many tails the prologue took.
+					if (carried.get() == null) {
+						carried.set(cow(level, chunk, held.ground(6, 6) + 1, 6).getUUID());
+						playerId.set(childPlayer(helper, chunk, held.ground(9, 9) + 1, 9, SEAM_PLAYER_ID).getUUID());
+					}
+					var cow = level.getEntity(carried.get());
+					if (cow == null) return;
+					var staged = captureOrNull(level, ready.chunk(), List.of(cow));
+					if (staged == null) return;
+					var settle = held.settle(staged, LIMITS);
+					if (settle != HeldChunk.Settle.READY) {
+						if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
+						return;
+					}
+					snapshotBytes.set(staged);
+					return;
+				}
+				var root = SnapshotAdapter.decodeRoot(snapshotBytes.get(), LIMITS, level.dimension().identifier(), chunk);
+				var unit = new TransferUnit(level.dimension().identifier(), Set.of(chunk));
+				var batch = SnapshotEnvelopeBatch.stage(unit, List.of(new SnapshotEnvelopeBatch.Envelope(chunk,
+					level.getGameTime(), 1L, GENERATION, root)));
+				// The caller's list carries the player on purpose: the replace step filters it itself, which is the only
+				// thing standing between an unfiltered caller and the destination's own player leaving the level.
+				var result = gladiatorsarius.coworld.common.hash.SnapshotEntityRestore.replaceAtPausedTickTail(level, chunk,
+					batch, entitiesIncludingPlayers(level, chunk));
+				outcome.set(result.outcome().name());
+				var player = level.getEntity(playerId.get());
+				var snapshotEntity = level.getEntity(carried.get());
+				done.set(true);
+				if (!result.replaced()) {
+					problem.set("the replace refused: " + result.outcome() + " " + result.detail());
+					return;
+				}
+				if (snapshotEntity == null || !snapshotEntity.chunkPosition().equals(chunk)) {
+					problem.set("the snapshot's own entity is not in the chunk: " + snapshotEntity);
+					return;
+				}
+				if (player == null || player.isRemoved() || !player.chunkPosition().equals(chunk)) {
+					problem.set("the destination's own player did not survive the replace: " + player);
+				}
+			} catch (RuntimeException failure) {
+				problem.set(describe(failure));
+			}
+		});
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			helper.assertTrue(SEAM_PLAYER_ID.equals(playerId.get()),
+				"the case made a player under another identity: " + playerId.get());
+			helper.assertTrue(done.get(), "the replace never ran: " + outcome.get());
+		});
+	}
+
+	/**
+	 * The destination's own player, made the way a child makes one for someone who is not connected to it, standing in
+	 * this chunk. Its own id, because two cases adding a player with one id is a duplicate identity rather than a
+	 * statement about the install.
+	 */
+	private static net.minecraft.server.level.ServerPlayer childPlayer(GameTestHelper helper, ChunkPos chunk, int y,
+			int offset, UUID playerId) {
+		var source = gladiatorsarius.coworld.server.playerborder.GametestPlayers.unregistered(helper);
+		var state = new gladiatorsarius.coworld.server.playerborder.ServerPlayerTarget(source).state();
+		var player = gladiatorsarius.coworld.server.playerborder.ChildSidePlayer.spawn(helper.getLevel(),
+			transferOf(state, playerId)).orElseThrow();
+		player.setPos(chunk.getMinBlockX() + offset + 0.5, y, chunk.getMinBlockZ() + offset + 0.5);
+		return player;
+	}
+
+	/**
+	 * The transfer that makes a child-side player with the caller's identity. The identity is the caller's because two
+	 * cases that spawn a player under one id are a duplicate identity rather than a statement about the code: the second
+	 * spawn is refused and the case reads back the first case's player, in another chunk.
+	 */
+	private static gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transferOf(
+			gladiatorsarius.coworld.server.playerborder.PlayerStateRead.State state, UUID playerId) {
+		return new gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer(playerId,
+			new UUID(0, playerId.getLeastSignificantBits() + 1), 40L,
+			net.minecraft.resources.Identifier.withDefaultNamespace("overworld"),
+			state.velocityX(), state.velocityY(), state.velocityZ(), 1L, false, playerBytes(state.savedData()),
+			playerBytes(state.cursorStack()));
+	}
+
+	private static byte[] playerBytes(net.minecraft.nbt.CompoundTag tag) {
+		var bytes = new java.io.ByteArrayOutputStream();
+		try (var out = new java.io.DataOutputStream(bytes)) {
+			net.minecraft.nbt.NbtIo.write(tag, out);
+		} catch (java.io.IOException failure) {
+			throw new IllegalStateException("the player state did not write", failure);
+		}
+		return bytes.toByteArray();
 	}
 
 	/**
@@ -1015,11 +1234,30 @@ public final class SnapshotGeneralInstallGameTest {
 		return entities;
 	}
 
-	/** The entities the destination chunk holds now, which a capture and the install both compare as part of it. */
-	private static List<? extends net.minecraft.world.entity.Entity> entitiesOf(ServerLevel level,
+	/**
+	 * The same entities with the destination's own player left in, which is what an unfiltered caller would hand the
+	 * install. Only the install's own argument uses this: the capture rejects a player row, and the point of the case is
+	 * that the replace step filters the caller's list rather than trusting it.
+	 */
+	private static List<? extends net.minecraft.world.entity.Entity> entitiesIncludingPlayers(ServerLevel level,
 			ChunkPos position) {
 		return level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(
 			net.minecraft.world.entity.Entity.class), entity -> entity.chunkPosition().equals(position));
+	}
+
+	/**
+	 * The entities the destination chunk holds now, which a capture and the install both compare as part of it.
+	 *
+	 * <p>A player is not one of them, which is the rule the production capture applies ({@code ServerChunkEntities})
+	 * and the reason a snapshot never carries one. A fixture that listed the destination's own player here would hand
+	 * the capture a row the adapter refuses to save, and the case would refuse as {@code REFUSED_ENTITIES} for its own
+	 * construction rather than for the code it means to test.
+	 */
+	private static List<? extends net.minecraft.world.entity.Entity> entitiesOf(ServerLevel level,
+			ChunkPos position) {
+		return level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(
+			net.minecraft.world.entity.Entity.class), entity -> entity.chunkPosition().equals(position)
+				&& !(entity instanceof net.minecraft.world.entity.player.Player));
 	}
 
 	/**

@@ -216,9 +216,14 @@ public final class ResidentChunkGeneralInstall {
 			// processed the removal yet: a chunk at this level need not tick entities, and the removal it would do
 			// there is exactly the step that has not run. Counting such an entity would refuse a correct install for
 			// the destination's own entity that the install has already taken out.
+			// A player is not part of a chunk's entity set - the capture side skips `Player` rows and no snapshot carries
+			// one - so the comparison must not count the destination's own player standing in the chunk. Counting it made
+			// every install of a chunk a player stood in refuse as `REFUSED_ENTITIES`, which is what a client's child does
+			// when the player walks over the chunk being installed.
 			var live = new ArrayList<Entity>(level.getEntities(
 				net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
-				entity -> !entity.isRemoved() && entity.chunkPosition().equals(position)));
+				entity -> !entity.isRemoved() && entity.chunkPosition().equals(position)
+					&& !(entity instanceof net.minecraft.world.entity.player.Player)));
 			// The restore's own entities are part of the chunk from the moment it created them, whether or not the
 			// entity manager has taken them in yet: an addition made at a paused tail is processed on a later tick,
 			// and this comparison runs in the same one. Without them a correct install reads as an empty chunk.
