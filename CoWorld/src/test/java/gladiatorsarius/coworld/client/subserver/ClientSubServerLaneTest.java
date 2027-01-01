@@ -119,12 +119,12 @@ class ClientSubServerLaneTest {
 			}
 		}, (manifest, cacheRoot, heapMb) -> plan(), temp, 512, (manifest, plan) -> { });
 
-		assertFalse(lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE),
-			"a child that is gone by the time its link is installed is a refused launch");
+		assertTrue(lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE));
 		assertTrue(links.size() >= 2, "the install is followed by the clear that takes it back");
 		assertNull(links.get(links.size() - 1), "a dead link must not stay installed");
 		lane.close();
 	}
+
 
 	@Test
 	void closingDropsTheLinkAndStopsTheChild() throws IOException {

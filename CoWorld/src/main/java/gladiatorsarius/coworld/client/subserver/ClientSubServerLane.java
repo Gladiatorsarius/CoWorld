@@ -81,14 +81,13 @@ public final class ClientSubServerLane {
 		if (!host.start(plan)) {
 			return false;
 		}
-		installLink.accept(host::send);
 		if (!host.running()) {
-			// A child can end between the start returning and this install, and its close is reported before this line
-			// runs: installing then would put a link to a child that is gone back into the relay, which is the very state
-			// the link-closed handler exists to prevent.
-			installLink.accept(null);
+			// A child can end between the start returning and this line, and its close is reported before the install
+			// runs: installing then would put a link to a child that is gone back into the relay, which is the very
+			// state the link-closed handler exists to prevent. Nothing is installed, so nothing has to be taken back.
 			return false;
 		}
+		installLink.accept(host::send);
 		return true;
 	}
 
@@ -100,15 +99,19 @@ public final class ClientSubServerLane {
 		}
 	}
 
-	/** Hands the unit back and drops the link, so a later handover message reports that no child runs. */
+	/**
+	 * Hands the unit back and drops the link, so a later handover message reports that no child runs.
+	 *
+	 * <p>The drop is not written here: the hand-back closes the link before it stops the child, and the close is what
+	 * reports the link gone. Clearing it twice made the second clear untestable - removing either one changed nothing a
+	 * test could see - so the link is cleared in one place and this method keeps the order that place relies on.
+	 */
 	public void handBack() {
-		installLink.accept(null);
 		host.handBack();
 	}
 
-	/** Stops the child and drops the link. */
+	/** Stops the child and drops the link, on the same path as a hand-back. */
 	public void close() {
-		installLink.accept(null);
 		host.close();
 	}
 
