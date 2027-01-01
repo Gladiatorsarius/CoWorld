@@ -127,7 +127,7 @@ public final class ClaimRounds {
      * admitted session before its catch-up finishes is "ready or admitted", not "ready" alone. {@code pending}
      * counts the components held back because a seam of theirs was still queued for capture.
      */
-    public record Measure(int components, int units, int noGraph, int unresolved, int noRevision,
+    public record Measure(int components, int units, int noGraph, int unresolved,
                           int pending, int readyCandidates, int largest, boolean refused, int offers,
                           int unresolvedOwned) {
     }
@@ -152,7 +152,6 @@ public final class ClaimRounds {
     private int measureUnresolved;
     /** How many of the unresolved components this round met are refused by a seam this server cannot read. */
     private int measureUnresolvedOwned;
-    private int measureNoRevision;
     /** How many components this round held back because one of their seams was still queued for capture. */
     private int measurePending;
     private boolean measureRefused;
@@ -319,7 +318,7 @@ public final class ClaimRounds {
      */
     public Measure measure() {
         return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved,
-            measureNoRevision, measurePending, measureReady.size(), measureLargest, measureRefused, measureOffers,
+            measurePending, measureReady.size(), measureLargest, measureRefused, measureOffers,
             measureUnresolvedOwned);
     }
 
@@ -329,7 +328,6 @@ public final class ClaimRounds {
         measureNoGraph = 0;
         measureUnresolved = 0;
         measureUnresolvedOwned = 0;
-        measureNoRevision = 0;
         measurePending = 0;
         measureRefused = false;
         measureOffers = 0;
@@ -472,10 +470,6 @@ public final class ClaimRounds {
         }
         var chunks = new HashSet<ChunkPos>(capacityForMembers(component.chunks().size()));
         for (var chunk : component.chunks()) {
-            if (topology.revision(key, chunk) == null) {
-                measureNoRevision++;
-                return null;
-            }
             chunks.add(new ChunkPos(chunk.x(), chunk.z()));
         }
         var unit = new TransferUnit(dimension, chunks);

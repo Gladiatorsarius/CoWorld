@@ -383,7 +383,7 @@ class ClaimRoundsTest {
         assertEquals(1, measure.readyCandidates(), "the claimant the readiness answered for is counted");
         assertEquals(1, measure.offers(), "the offer the round reserved is counted");
         assertFalse(measure.refused(), "a reserved round was not refused");
-        assertEquals(0, measure.noGraph() + measure.unresolved() + measure.noRevision(),
+        assertEquals(0, measure.noGraph() + measure.unresolved(),
             "nothing was skipped, got " + measure);
         assertEquals(offers.getFirst().offer().unit().chunks().size(), measure.largest(),
             "the largest sampled unit is the one that was offered");
