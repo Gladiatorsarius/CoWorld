@@ -438,7 +438,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[handshake]` | `accept refused version={} announced={}` | An Accept named a protocol version this client did not announce, so no session is established; the client keeps its normal play connection. |
 | `CoWorldClient` | `[cache]` | `eviction unavailable detail={}` | The cache could not be ranked or evicted; admission continues with the allowance it can compute. |
 | `CoWorldClient` | `[cache]` | `metadata write failed detail={}` | The compatibility record could not be written; the next join syncs in full. |
-| `CoWorldClient` | `[cache]` | `record not queued revision={} reason=the write queue refused it` | A publish whose record never reached the write queue, so the next join has nothing to declare and reads exactly like a cache that was never written. |
 | `CoWorldClient` | `[cache]` | `declared cache unavailable detail={}` | The cache record could not be read, so nothing is declared. |
 | `CoWorldClient` | `[config]` | `invalid CoWorld client config {}; offloading disabled` | Client config failed closed. |
 | `CoWorldClient` | `[config]` | `could not write CoWorld client config {}` | Client default config could not be written. |
@@ -481,7 +480,6 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[sync]` | `manifest for an unaccepted session; refusing it` | The offered revision is not bound to the accepted session. |
 | `CoWorldClient` | `[sync]` | `manifest while an attempt is open; ignoring it` | A second offer cannot replace the attempt. |
 | `CoWorldClient` | `[sync]` | `part without an open attempt` | A file part arrived without an active offer. |
-| `CoWorldClient` | `[sync]` | `payload dropped reason=not current id={}` | The attempt a payload belonged to is no longer the live one, so it was dropped instead of sent. |
 | `CoWorldClient` | `[sync]` | `repeated Accept for the same session; keeping the current attempt` | An Accept repeat does not replace or restart the attempt. |
 | `CoWorldServer` | `[ownership]` | `no client can be admitted reason=missing mods root {}; offloading stays off until it exists` | The installation has no `mods/` folder, so no mod set can be described and every session is declined. |
 | `CoWorldServer` | `[subserver]` | `snapshot anchor refused chunk={} tick={} version={}` | An installed snapshot's boundary would not move the chunk forward, so the boundary keeps its older number and every stop reply for that chunk will refuse; the install itself still happened. |
