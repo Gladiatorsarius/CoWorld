@@ -409,11 +409,14 @@ public final class BorderTopology {
         return dimensionSnapshot;
     }
 
-    /** The chunks one dimension tracks, as a snapshot the caller may iterate. A pass that has to ask every tracked
-     * chunk a question reads this instead of the revision map it is kept in. */
-    public Set<Chunk> trackedChunks(String dimension) {
+    /**
+     * The chunks one dimension tracks, as a list the caller may iterate and keep across ticks. A pass that has to
+     * ask every tracked chunk a question reads this instead of the revision map it is kept in, and the copy is made
+     * here so a caller walking it across ticks does not read a map another tick can change under it.
+     */
+    public List<Chunk> trackedChunks(String dimension) {
         var store = dimensions.get(dimension);
-        return store == null ? Set.of() : Set.copyOf(store.revisions.keySet());
+        return store == null ? List.of() : List.copyOf(store.revisions.keySet());
     }
 
     /** The revision a tracked chunk is at, or null when this server does not track it. */

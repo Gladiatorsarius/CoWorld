@@ -482,7 +482,7 @@ public final class BorderBandCaptureDriver {
                     return;
                 }
                 sweepDimensionKey = sweepDimensions.get(sweepDimension++);
-                sweepChunks = List.copyOf(topology.trackedChunks(sweepDimensionKey));
+                sweepChunks = topology.trackedChunks(sweepDimensionKey);
                 sweepChunk = 0;
                 if (sweepChunks.isEmpty()) {
                     continue;

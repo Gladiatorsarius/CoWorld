@@ -130,9 +130,69 @@ class OwnershipCommitSweepCompositionTest {
     private long restamped(java.util.List<Chunk> chunks) {
         return chunks.stream().filter(chunk -> topology.revision(DIMENSION, chunk).generation() == 1L).count();
     }
+    @Test
+    void aCommitThatLandsDuringAPassStartsTheNextPass() {
+        wire();
+        var chunks = spaced(20, DIMENSION);
+        driver.tick(null);
+        offloadIn(WORLD, chunks);
+        driver.tick(null);
+        assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, restamped(DIMENSION, chunks),
+            "the first tick spends the budget");
 
-    private void offload(java.util.List<Chunk> chunks) {
-        var unit = unit(chunks.toArray(new Chunk[0]));
+        var late = new Chunk(400, 0);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, late);
+        offloadIn(WORLD, java.util.List.of(late));
+        driver.tick(null);
+        assertEquals(chunks.size(), restamped(DIMENSION, chunks), "the pass the commit landed in finishes first");
+        assertEquals(0L, topology.revision(DIMENSION, late).generation(),
+            "the commit that landed mid-pass is not swept by the pass already walking");
+
+        driver.tick(null);
+        assertEquals(1L, topology.revision(DIMENSION, late).generation(),
+            "the commit that landed mid-pass starts the next pass");
+    }
+
+    @Test
+    void theBudgetIsSpentAcrossDimensionsRatherThanPerDimension() {
+        wire();
+        var first = spaced(12, "test:one");
+        var second = spaced(12, "test:two");
+        offloadIn(Identifier.parse("test:one"), first);
+        offloadIn(Identifier.parse("test:two"), second);
+
+        driver.tick(null);
+        assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK,
+            restamped("test:one", first) + restamped("test:two", second),
+            "one tick spends the budget across both dimensions");
+
+        driver.tick(null);
+        assertEquals(first.size() + second.size(), restamped("test:one", first) + restamped("test:two", second),
+            "the next tick finishes both dimensions");
+    }
+
+    /** Chunks four apart in one dimension, so no two share a boundary and only the sweep re-stamps them. */
+    private List<Chunk> spaced(int count, String dimension) {
+        var chunks = new java.util.ArrayList<Chunk>(count);
+        for (int index = 0; index < count; index++) {
+            var chunk = new Chunk(index * 4, 0);
+            chunks.add(chunk);
+            driver.observe(dimension, MIN_Y, HEIGHT, chunk);
+        }
+        return chunks;
+    }
+
+    private long restamped(String dimension, java.util.List<Chunk> chunks) {
+        return chunks.stream().filter(chunk -> topology.revision(dimension, chunk).generation() == 1L).count();
+    }
+
+    private long restamped(java.util.List<Chunk> chunks) {
+        return restamped(DIMENSION, chunks);
+    }
+
+    private void offloadIn(Identifier dimension, java.util.List<Chunk> chunks) {
+        var unit = new TransferUnit(dimension, chunks.stream()
+                .map(chunk -> new ChunkPos(chunk.x(), chunk.z())).collect(Collectors.toSet()));
         var offer = ledger.offer(unit, INSTANCE, ALICE, TICK).orElseThrow();
         assertTrue(ledger.ready(offer, ALICE, boundary(unit, 0), TICK + 1));
         assertTrue(ledger.requestStop(offer, true, TICK + 2));
@@ -140,6 +200,10 @@ class OwnershipCommitSweepCompositionTest {
             position -> 0L)), boundary(unit, 1), new UUID(0, offer.id()));
         assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, TICK + 3));
         ledger.destinationInstalled(offer, ALICE, stopped, TICK + 3).orElseThrow();
+    }
+
+    private void offload(java.util.List<Chunk> chunks) {
+        offloadIn(WORLD, chunks);
     }
 
     private void offloadEastToAlice() {
