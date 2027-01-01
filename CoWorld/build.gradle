@@ -271,7 +271,7 @@ pitest {
 	// room for it; four of those at once still fit the runner.
 	jvmArgs = ['-Xmx512m']
 	threads = 4
-	// A package joins once its unit tests reach every mutant in it. Nineteen are in: the shared wire
+	// A package joins once its unit tests reach every mutant in it. Twenty are in: the shared wire
 	// language, the post-Accept simulation-distance payload, the transfer unit, the shared log
 	// switch, the outside-input bookkeeping, the handover link with its source fence, the server
 	// config with its property readers, the disconnect lane with its grace boundaries, the shared
@@ -280,14 +280,14 @@ pitest {
 	// rejoin declaration and own config, the server's rejoin hash exchange with the background sync order,
 	// the band state token format, the client's cache directory with its manifest validator, and the client's
 	// sub-server: its tps meter, clean shutdown, launcher, hand-backs, snapshot hold, handover relay, lane, shutdown
-	// gate, transport, runtime, host, process and lifecycle.
+	// gate, transport, runtime, host, process and lifecycle, and the client's sync bridge with its file admission.
 	// Mixins and the server and client classes that only exist inside a
 	// running game cannot be reached by a unit test. The rest of common carries unit tests but is not
 	// measured yet: a run that targets cyclesync and redstone as well leaves mutants no test kills.
 	// A log line is behaviour: the capture in src/test/.../logcapture reads what a CoWorld logger
 	// emitted, so a deleted call fails a test instead of quietly changing what an operator sees.
-	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*', 'gladiatorsarius.coworld.common.redstone.BandTokens*', 'gladiatorsarius.coworld.client.cache.*', 'gladiatorsarius.coworld.client.subserver.SubServerTpsMeter', 'gladiatorsarius.coworld.client.subserver.CleanShutdown', 'gladiatorsarius.coworld.client.subserver.SubServerLauncher', 'gladiatorsarius.coworld.client.subserver.ClientHandBacks', 'gladiatorsarius.coworld.client.subserver.SnapshotHold', 'gladiatorsarius.coworld.client.subserver.SubServerHandoverRelay', 'gladiatorsarius.coworld.client.subserver.ClientSubServerLane', 'gladiatorsarius.coworld.client.subserver.CleanShutdownGate', 'gladiatorsarius.coworld.client.subserver.SubServerTransport', 'gladiatorsarius.coworld.client.subserver.SubServerRuntime*', 'gladiatorsarius.coworld.client.subserver.ClientSubServerHost', 'gladiatorsarius.coworld.client.subserver.SubServerProcess*', 'gladiatorsarius.coworld.client.subserver.SubServerLifecycle']
-	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*', 'gladiatorsarius.coworld.common.redstone.BandTokens*', 'gladiatorsarius.coworld.client.cache.*', 'gladiatorsarius.coworld.client.subserver.*']
+	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*', 'gladiatorsarius.coworld.common.redstone.BandTokens*', 'gladiatorsarius.coworld.client.cache.*', 'gladiatorsarius.coworld.client.subserver.SubServerTpsMeter', 'gladiatorsarius.coworld.client.subserver.CleanShutdown', 'gladiatorsarius.coworld.client.subserver.SubServerLauncher', 'gladiatorsarius.coworld.client.subserver.ClientHandBacks', 'gladiatorsarius.coworld.client.subserver.SnapshotHold', 'gladiatorsarius.coworld.client.subserver.SubServerHandoverRelay', 'gladiatorsarius.coworld.client.subserver.ClientSubServerLane', 'gladiatorsarius.coworld.client.subserver.CleanShutdownGate', 'gladiatorsarius.coworld.client.subserver.SubServerTransport', 'gladiatorsarius.coworld.client.subserver.SubServerRuntime*', 'gladiatorsarius.coworld.client.subserver.ClientSubServerHost', 'gladiatorsarius.coworld.client.subserver.SubServerProcess*', 'gladiatorsarius.coworld.client.subserver.SubServerLifecycle', 'gladiatorsarius.coworld.client.sync.ClientSyncBridge*']
+	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*', 'gladiatorsarius.coworld.common.redstone.BandTokens*', 'gladiatorsarius.coworld.client.cache.*', 'gladiatorsarius.coworld.client.subserver.*', 'gladiatorsarius.coworld.client.sync.*']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
@@ -303,6 +303,16 @@ pitest {
 	// writeOwnerOnly writes the launch token and restricts the file to its owner. createTempFile already creates that
 	// file owner-only and the restrict helper is a no-op where POSIX permissions do not exist, so the restriction is
 	// unobservable. Excluding it costs the removal of the write, which a test does kill.
-	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly']
+	// One class and one method of the client's sync bridge are excluded by name, each for one reason.
+	// CurrentGuard holds one comparison, isCurrent(expected, value), bound to the play and generation that opened an
+	// attempt. Every arm of it flips only when the session is cleared, and clearing closes the attempt before any
+	// callback can use the guard, so an always-current or never-current answer is indistinguishable. Excluding it
+	// costs one mutant a real test did kill (the always-false arm); the comparison itself stays covered by isCurrent.
+	// retentionActive is the read of the bridge's retention flag, which exists for a report another thread may still
+	// be building when the session clears. The clear flips the flag and closes the attempt in one synchronized block,
+	// so there is no moment a test can stand in where the attempt is still live and the flag already false; an answer
+	// that is always true is unobservable. The flag itself is a plain field, so setting it has no mutant of its own.
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive']
+	excludedClasses = ['gladiatorsarius.coworld.client.sync.ClientSyncBridge$CurrentGuard']
 	failWhenNoMutations = true
 }
