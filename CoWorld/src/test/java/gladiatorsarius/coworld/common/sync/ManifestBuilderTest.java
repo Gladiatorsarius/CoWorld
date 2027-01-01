@@ -77,6 +77,22 @@ class ManifestBuilderTest {
 	}
 
 	@Test
+	void mapsARuntimeArtifactThatChangesWhileHashingToARevisionChange() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp);
+		Path artifact = roots.runtimeArtifact();
+		ManifestBuilder builder = new ManifestBuilder((file, size) -> {
+			if (file.equals(artifact)) {
+				throw new ManifestBuilder.ChangedDuringBuildException("file changed while hashing: " + file);
+			}
+			return new byte[32];
+		});
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> builder.build(roots));
+
+		assertEquals(SyncPackets.REJECT_REVISION_CHANGED, failure.reason());
+	}
+
+	@Test
 	void rejectsAWindowsReservedRuntimeArtifactNameAsAnUnsupportedEntry() throws Exception {
 		SelectedRoots roots = Fixtures.roots(temp);
 		Path artifact = temp.resolve("CON.jar");

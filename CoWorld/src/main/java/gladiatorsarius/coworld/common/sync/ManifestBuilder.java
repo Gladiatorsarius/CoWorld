@@ -90,16 +90,19 @@ public final class ManifestBuilder {
 		Map<Path, Stamp> stamps = new HashMap<>();
 		EntryBudget budget = new EntryBudget(entryBudget);
 		EntrySink sink = (kind, path, length, hash) -> entries.add(new ManifestEntry(kind, path, length, hash));
+		RuntimeArtifact artifact;
 		try {
 			for (ExecutionRoot root : roots.roots()) {
 				collect(root.rootKind(), root.base(), List.of(), sink, aliases, stamps, budget);
 			}
+			// The artifact is hashed by the same funnel as the entries: a file that changes while it is being
+			// hashed is a revision change here too, not an unchecked exception out of the builder.
+			artifact = artifact(roots.runtimeArtifact(), aliases, stamps);
 		} catch (UnsupportedEntryException exception) {
 			throw SyncFailure.unsupported(exception.getMessage(), exception.getCause());
 		} catch (ChangedDuringBuildException exception) {
 			throw SyncFailure.revisionChanged(exception.getMessage());
 		}
-		RuntimeArtifact artifact = artifact(roots.runtimeArtifact(), aliases, stamps);
 		entries.sort(ORDER);
 		long total = artifact.storedLength();
 		for (ManifestEntry entry : entries) {
@@ -355,8 +358,8 @@ public final class ManifestBuilder {
 		}
 	}
 
-	private static final class ChangedDuringBuildException extends RuntimeException {
-		private ChangedDuringBuildException(String message) {
+	static final class ChangedDuringBuildException extends RuntimeException {
+		ChangedDuringBuildException(String message) {
 			super(message);
 		}
 	}
