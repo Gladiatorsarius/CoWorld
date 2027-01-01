@@ -392,6 +392,25 @@ public final class EntityCapture {
 		throw new IllegalStateException("target is not a living entity");
 	}
 
+	/**
+	 * A saved reference this restore could not resolve, named by the identity it asked for.
+	 *
+	 * <p>The identity is carried rather than only written into the message: the caller is the only place that knows
+	 * what the lookup was made of, so it is the place that can say which kind of missing target this is.
+	 */
+	static final class UnresolvedTarget extends IllegalStateException {
+		private final UUID identity;
+
+		UnresolvedTarget(UUID identity) {
+			super("unresolved mob target UUID " + identity);
+			this.identity = identity;
+		}
+
+		UUID identity() {
+			return identity;
+		}
+	}
+
 	static UUID readUuid(Tag value) {
 		if (!(value instanceof ByteArrayTag encoded) || encoded.getAsByteArray().length != 16) {
 			throw new IllegalStateException("invalid mob target UUID");
@@ -403,9 +422,7 @@ public final class EntityCapture {
 	static Entity resolveEntityReference(Tag value, Function<UUID, ? extends Entity> lookup) {
 		UUID id = readUuid(value);
 		Entity target = lookup.apply(id);
-		if (target == null || !id.equals(target.getUUID())) {
-			throw new IllegalStateException("unresolved mob target UUID");
-		}
+		if (target == null || !id.equals(target.getUUID())) throw new UnresolvedTarget(id);
 		return target;
 	}
 

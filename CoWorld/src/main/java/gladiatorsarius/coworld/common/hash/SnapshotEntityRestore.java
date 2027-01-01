@@ -395,7 +395,13 @@ public final class SnapshotEntityRestore {
 			var type = BuiltInRegistries.ENTITY_TYPE.getOptional(member.type()).orElse(null);
 			if (type == null) return new Result(Outcome.REFUSED_UNKNOWN_TYPE, member.type().toString());
 			var data = graph.copyData(member.uuid()).orElseThrow();
-			var created = EntityRestoreCore.create(level, member.uuid(), member.type(), data);
+			java.util.Optional<Entity> created;
+			try {
+				created = EntityRestoreCore.create(level, member.uuid(), member.type(), data);
+			} catch (EntityCapture.UnresolvedTarget unresolved) {
+				logUnresolvedTarget(level, position, member, memberIds, unresolved.identity());
+				throw unresolved;
+			}
 			if (created.isEmpty()) {
 				return new Result(Outcome.REFUSED_UNLOADABLE, member.type() + " " + member.uuid());
 			}
@@ -468,6 +474,29 @@ public final class SnapshotEntityRestore {
 		}
 	}
 
+
+	/**
+	 * Diagnostic only: what this restore knew about an identity a member's saved data named and the restore could not
+	 * resolve.
+	 *
+	 * <p>The three ways a reference fails are told apart here rather than guessed at from a refusal. A target that is a
+	 * member of this unit is this restore's own ordering problem - the member was not staged yet when the reference was
+	 * applied, which is a different defect from a target that is not part of the unit at all. A target the level does
+	 * not answer for is either in a chunk this level does not hold or one its manager does not track. A target that is
+	 * a player is the third case: a player is never a snapshot member, so a mob chasing one can only be resolved
+	 * through the level, and only while that level holds the player.
+	 */
+	private static void logUnresolvedTarget(ServerLevel level, ChunkPos position, SnapshotEntityGraph.Member member,
+			java.util.Set<UUID> memberIds, UUID target) {
+		var inLevel = level.getEntity(target);
+		var server = level.getServer();
+		var player = server == null ? null : server.getPlayerList().getPlayer(target);
+		CoWorldLog.info("[install] unresolved target chunk={} member={} type={} target={} unit_member={} level={}"
+				+ " player={}", position.x() + "," + position.z(), member.uuid(), member.type(), target,
+			memberIds.contains(target),
+			inLevel == null ? "absent" : inLevel.isRemoved() ? "removed" : "live " + inLevel.chunkPosition(),
+			player == null ? "absent" : "present");
+	}
 
 	/**
 	 * How many entities this chunk's own lookup holds that this snapshot does not carry. A player is not part of a
