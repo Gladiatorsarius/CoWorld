@@ -143,8 +143,7 @@ public final class ClaimRounds {
     private final Map<UUID, Integer> awayUnitsThisRound = new HashMap<>();
     /** The seeds of each dimension, kept while the tracked boundaries of that dimension are unchanged. */
     private final Map<Identifier, TrackedSeeds> seedCache = new HashMap<>();
-    /** The seed list and dimension set of the previous round, so a repeat round over the same list rebuilds neither. */
-    private List<Seed> lastSeeds;
+    /** The dimension set the cached reservations were built for, so a round over the same dimensions rebuilds nothing. */
     private Set<Identifier> lastDimensions = Set.of();
     /** The counters of the round that ran last, reset at its start and read by the caller afterwards. */
     private int measureComponents;
@@ -536,14 +535,13 @@ public final class ClaimRounds {
      * the new instance, which is why a rebuild only happens before that tick's round is reserved.
      */
     private ArbitrationRoundReservations reservations(List<Seed> seeds) {
-        if (seeds == lastSeeds && reservations != null && lastDimensions.equals(graphs.keySet())) {
-            return reservations;
-        }
         var wanted = new HashSet<Identifier>();
         for (var seed : seeds) wanted.add(seed.dimension());
-        lastSeeds = seeds;
-        lastDimensions = Set.copyOf(wanted);
-        if (reservations != null && wanted.equals(graphs.keySet())) {
+        var wantedSet = Set.copyOf(wanted);
+        // Reuse only reservations built for exactly this request: the same dimension set, and a graph for every one
+        // of them. The middle test is what makes a per-dimension caller correct - the server loops over dimensions,
+        // so a round for B must not read the reservations that closed the tick for A.
+        if (reservations != null && wantedSet.equals(lastDimensions) && wantedSet.equals(graphs.keySet())) {
             return reservations;
         }
         var current = new HashMap<Identifier, RedstoneSetGraph>();
@@ -551,8 +549,12 @@ public final class ClaimRounds {
             var graph = topology.graph(dimension.toString());
             if (graph != null) current.put(dimension, graph);
         }
-        graphs = Map.copyOf(current);
-        reservations = new ArbitrationRoundReservations(ledger, arbiter, graphs);
+        var rebuiltGraphs = Map.copyOf(current);
+        // Built before anything is assigned, so a constructor failure leaves the cache exactly as it was.
+        var rebuilt = new ArbitrationRoundReservations(ledger, arbiter, rebuiltGraphs);
+        graphs = rebuiltGraphs;
+        reservations = rebuilt;
+        lastDimensions = wantedSet;
         return reservations;
     }
 
