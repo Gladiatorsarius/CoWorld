@@ -354,10 +354,12 @@ pitest {
 	// be building when the session clears. The clear flips the flag and closes the attempt in one synchronized block,
 	// so there is no moment a test can stand in where the attempt is still live and the flag already false; an answer
 	// that is always true is unobservable. The flag itself is a plain field, so setting it has no mutant of its own.
-	// The diode rule's neitherStepCrosses is excluded by method: the two steps of its two-step rear read are monotone
-	// along one axis, so a crossing at the rear cell implies one at the far cell, and the only inputs where the two
-	// comparisons could disagree are those where neither crosses - where the edge would not cross the boundary and
-	// the index cannot carry it.
+	// The diode rule's neitherStepCrosses is excluded by method, and all three of its mutants are one equivalence. The
+	// two steps of the two-step rear read are monotone along one axis, so a crossing at the rear cell implies one at
+	// the far cell. The rear negation differs only in a state that implication rules out; the true-return asks only
+	// whether the far cell stays inside, which by that same implication is the condition it replaces; and the
+	// false-return differs only where neither step crosses, whose edge does not cross the boundary either, so the
+	// index cannot carry it.
 	// Two comparisons of the piston move rule are excluded by method, each in a helper of its own so the rest of its
 	// method stays gated. aboveBand is the band's exclusive height: a cell there cannot reach the rule, because the
 	// index refuses a proposal cell outside the dimension's height before the rule runs and a band summary cannot
