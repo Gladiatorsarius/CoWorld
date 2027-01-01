@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.CancelEvidence;
 import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.Cancellation;
 import gladiatorsarius.coworld.server.ownership.ConsolidationAttempts.CommitPlan;
@@ -723,23 +724,63 @@ public final class OwnershipLedger {
 		return true;
 	}
 
-	/** Record the authenticated source's final marker after it processes this attempt's stop. */
+	/**
+	 * Record the authenticated source's final marker after it processes this attempt's stop.
+	 *
+	 * <p>A refusal here is the reason a handover's chain waits out its budget with the stop tick never named: the
+	 * coordinator reports it as one sentence, {@code final marker refused}, which names neither the clause nor the
+	 * numbers it compared (runs 53102149092 and #614's 53105408878: {@code stop sent}, {@code source stopped}, and then
+	 * {@code final marker refused}, with the marker never relayed). Every clause that answers no names itself and what it
+	 * compared, so a refused marker is read rather than guessed at. The decision is unchanged.
+	 */
 	public boolean sourceStopped(Offer offer, Owner reporter, FinalState stopped, long now) {
 		var attempt = inPhase(offer, Phase.STOP_REQUESTED, now);
-		if (attempt == null || !offer.source().equals(reporter) || stopped == null) return false;
+		if (attempt == null) return refuseSourceStop(offer, "phase", "tick=" + now);
+		if (!offer.source().equals(reporter)) {
+			return refuseSourceStop(offer, "reporter", "reporter=" + reporter + " source=" + offer.source());
+		}
+		if (stopped == null) return refuseSourceStop(offer, "state", "no final state");
 		var members = offer.unit().chunks();
 		var frontiers = stopped.boundary().chunks();
 		var atStop = stopped.lastCompletedTicksAtStop();
-		if (!members.equals(frontiers.keySet()) || !members.equals(atStop.keySet())) return false;
+		if (!members.equals(frontiers.keySet())) {
+			return refuseSourceStop(offer, "members", "unit=" + members + " frontiers=" + frontiers.keySet());
+		}
+		if (!members.equals(atStop.keySet())) {
+			return refuseSourceStop(offer, "stop-ticks", "unit=" + members + " atStop=" + atStop.keySet());
+		}
 		for (var entry : attempt.ready.chunks().entrySet()) {
 			long stopBase = atStop.get(entry.getKey());
 			var finalFrontier = frontiers.get(entry.getKey());
-			if (stopBase < entry.getValue().completedTick() || finalFrontier.completedTick() == Long.MAX_VALUE
-					|| finalFrontier.completedTick() - 1 != stopBase || !finalFrontier.atOrAfter(entry.getValue())) return false;
+			var ready = entry.getValue();
+			if (stopBase < ready.completedTick()) {
+				return refuseSourceStop(offer, "stop-before-ready", entry.getKey() + " stop=" + stopBase
+					+ " ready=" + ready.completedTick());
+			}
+			if (finalFrontier.completedTick() == Long.MAX_VALUE) {
+				return refuseSourceStop(offer, "frontier-unset", entry.getKey() + " frontier=" + finalFrontier);
+			}
+			if (finalFrontier.completedTick() - 1 != stopBase) {
+				return refuseSourceStop(offer, "frontier-tick", entry.getKey() + " frontier="
+					+ finalFrontier.completedTick() + " stop=" + stopBase);
+			}
+			if (!finalFrontier.atOrAfter(ready)) {
+				return refuseSourceStop(offer, "frontier-behind-ready", entry.getKey() + " frontier=" + finalFrontier
+					+ " ready=" + ready);
+			}
 		}
 		attempt.stopped = stopped;
 		attempt.phase = Phase.STOPPED;
 		return true;
+	}
+
+	/**
+	 * One line per refused final marker, naming the clause and the numbers it compared. The coordinator's own sentence
+	 * says only that the marker was refused, and the state that decided it belongs here, where the comparison happens.
+	 */
+	private boolean refuseSourceStop(Offer offer, String clause, String detail) {
+		CoWorldLog.debug("[handover] source stop refused attempt={} clause={} detail={}", offer.id(), clause, detail);
+		return false;
 	}
 
 	/**
