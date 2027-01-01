@@ -390,7 +390,7 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/** The frame that threw, for a failure whose message alone does not say which call it came from. */
-	private static String frame(Throwable failure) {
+	static String frame(Throwable failure) {
 		var frames = failure.getStackTrace();
 		return frames.length == 0 ? "?" : frames[0].toString();
 	}
@@ -599,7 +599,7 @@ public final class ResidentChunkGeneralInstall {
 	}
 
 	/** The sub-tick counter a canonical capture states, for the log a refused verification leaves behind. */
-	private static Object subTickCountOf(byte[] canonical, CanonicalReader.Limits limits) {
+	static Object subTickCountOf(byte[] canonical, CanonicalReader.Limits limits) {
 		try {
 			return CanonicalReader.decodeRoot(canonical, limits).getCompound("extra").orElseThrow()
 				.getLongOr("sub_tick_count", Long.MIN_VALUE);

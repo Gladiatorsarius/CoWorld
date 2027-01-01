@@ -101,6 +101,37 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void aFailureWithoutAFrameIsNamedWithAQuestionMark() {
+		// The log line names the frame that threw. A throwable built without a stack has no frame to name, and the
+		// line has to say so rather than fail on the missing element.
+		var failure = new IllegalStateException("no frames");
+		failure.setStackTrace(new StackTraceElement[0]);
+
+		assertEquals("?", ResidentChunkGeneralInstall.frame(failure));
+	}
+
+	@Test
+	void aFailureWithAFrameIsNamedByThatFrame() {
+		var failure = new IllegalStateException("one frame");
+		failure.setStackTrace(new StackTraceElement[] {new StackTraceElement("A", "b", "A.java", 12)});
+
+		assertEquals("A.b(A.java:12)", ResidentChunkGeneralInstall.frame(failure));
+	}
+
+	@Test
+	void theSubTickCountACaptureStatesIsReadFromIt() {
+		byte[] snapshot = installRoot(7L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertEquals(7L, ResidentChunkGeneralInstall.subTickCountOf(snapshot, LIMITS));
+	}
+
+	@Test
+	void aCaptureThatCannotBeDecodedHasNoSubTickCount() {
+		assertEquals("undecodable",
+			ResidentChunkGeneralInstall.subTickCountOf(new byte[] {(byte) 0xFF, 0, 0, 0}, LIMITS));
+	}
+
+	@Test
 	void forgettingAColumnsRequeuesClearsItsCount() throws ReflectiveOperationException {
 		// A column whose verification ended without a verdict starts from zero, or the next install into it inherits
 		// re-queues it never spent.
