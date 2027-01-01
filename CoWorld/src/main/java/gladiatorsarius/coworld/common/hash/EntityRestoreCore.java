@@ -264,6 +264,29 @@ public final class EntityRestoreCore {
 		}
 	}
 
+	/**
+	 * The level knows this identity and refuses to hold a second copy of it, while its own lookup cannot find the copy
+	 * it already knows: the copy is registered somewhere no reader and no removal reaches, which is what a chunk's
+	 * entity manager does between an entity moving and the move being registered. Nothing was added - the refusal is
+	 * the level's own identity guard - so this is not a duplicate, it is a member that cannot be installed yet.
+	 *
+	 * <p>It is retryable rather than terminal: the manager registers a move on a later tick than the one that made it,
+	 * so a later attempt at a later state can find the copy where the lookup can see it and relocate it.
+	 */
+	public static final class IdentityUnreachable extends IllegalStateException {
+		private final java.util.UUID identity;
+
+		public IdentityUnreachable(java.util.UUID identity, String detail) {
+			super("level refused a snapshot entity " + detail + " known but not findable");
+			this.identity = identity;
+		}
+
+		/** The identity whose copy the level knows but cannot find. */
+		public java.util.UUID identity() {
+			return identity;
+		}
+	}
+
 	/** Adds every member whose vehicle is not part of this set, then its passengers, until nothing is left. */
 	public static void addVehiclesFirst(ServerLevel level, Map<UUID, Loaded> loaded) {
 		Objects.requireNonNull(level, "level");
@@ -292,10 +315,13 @@ public final class EntityRestoreCore {
 				if (!level.addFreshEntity(member.entity())) {
 					// The level refuses an identity it already knows. Whether its own lookup can find that identity
 					// decides what the refusal is: not findable means the identity is registered somewhere no reader
-					// and no removal reaches, and every later attempt at this member is refused the same way.
+					// and no removal reaches, which is the one case named as its own refusal.
 					var known = level.getEntity(member.entity().getUUID());
+					if (known == null) {
+						throw new IdentityUnreachable(member.entity().getUUID(), identity(member.entity()));
+					}
 					throw new IllegalStateException("level refused a snapshot entity " + identity(member.entity())
-						+ (known == null ? " known but not findable" : " findable as " + known.chunkPosition()));
+						+ " findable as " + known.chunkPosition());
 				}
 				// An add the level accepts but its own identity lookup cannot find is the anomaly this path can produce
 				// and nothing else reports: the chunk holds the member, the chunk reports entity ticking, and

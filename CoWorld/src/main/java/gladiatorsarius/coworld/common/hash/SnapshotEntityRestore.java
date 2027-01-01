@@ -52,6 +52,12 @@ public final class SnapshotEntityRestore {
 		REFUSED_INCOMPLETE_GROUP,
 		/** A member's identity already exists somewhere else in this level. */
 		REFUSED_IDENTITY_IN_USE,
+		/**
+		 * The level knows a member's identity and its lookup cannot find the copy, so the snapshot's copy was refused
+		 * rather than added beside it. The chunk is past its removal step, so the caller drops it; the unit stays
+		 * offerable, because the manager registers a move on a later tick than the one that made it.
+		 */
+		REFUSED_IDENTITY_UNREACHABLE,
 		/** The level refused an entity it was asked to hold. */
 		FAILED
 	}
@@ -414,6 +420,10 @@ public final class SnapshotEntityRestore {
 					incoming.version(), move.owned());
 			}
 			return new Result(Outcome.REPLACED, loaded.size() + " entities", created);
+		} catch (EntityRestoreCore.IdentityUnreachable unreachable) {
+			// Named as itself rather than as a throw: the identity is known to the level and its lookup cannot see it,
+			// which a later attempt can find once the move is registered.
+			return new Result(Outcome.REFUSED_IDENTITY_UNREACHABLE, unreachable.getMessage());
 		} catch (RuntimeException failure) {
 			return new Result(Outcome.FAILED, String.valueOf(failure.getMessage()));
 		}

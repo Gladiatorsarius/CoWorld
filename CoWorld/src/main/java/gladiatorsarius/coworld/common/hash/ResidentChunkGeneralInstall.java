@@ -58,6 +58,11 @@ public final class ResidentChunkGeneralInstall {
 		REFUSED_LIGHT,
 		/** The entity set could not be replaced; the chunk's state is already partly the snapshot's. */
 		REFUSED_ENTITIES,
+		/**
+		 * A member's identity is known to the level and its own lookup cannot find the copy, so the snapshot's copy was
+		 * refused instead of being added beside it. Nothing was duplicated; a later attempt can relocate the copy.
+		 */
+		REFUSED_IDENTITY_UNREACHABLE,
 		/** The recapture does not equal the snapshot: the chunk is neither its old state nor the snapshot's. */
 		REFUSED_VERIFICATION,
 		/**
@@ -206,6 +211,11 @@ public final class ResidentChunkGeneralInstall {
 				leaving);
 			created = entityResult.installed();
 			if (!entityResult.replaced()) {
+				if (entityResult.outcome() == SnapshotEntityRestore.Outcome.REFUSED_IDENTITY_UNREACHABLE) {
+					CoWorldLog.info("[install] identity unreachable chunk={} detail={}",
+						position.x() + "," + position.z(), entityResult.detail());
+					return Outcome.REFUSED_IDENTITY_UNREACHABLE;
+				}
 				CoWorldLog.info("[install] entities refused chunk={} reason={} detail={}",
 					position.x() + "," + position.z(), entityResult.outcome(), entityResult.detail());
 				return Outcome.REFUSED_ENTITIES;
