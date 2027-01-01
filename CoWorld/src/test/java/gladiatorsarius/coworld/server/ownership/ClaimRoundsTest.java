@@ -81,6 +81,41 @@ class ClaimRoundsTest {
     }
 
     @Test
+    void aUnitThatWonNothingSaysWhyWithEveryFieldThatSaysWhereToLook() {
+        resolveBothSides();
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(), Map.of()));
+            var firstRound = capture.lines().stream().map(Object::toString).toList();
+            rounds.round(101, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(), Map.of()));
+
+            // The revision versions come from the shared topology clock and the unit's chunks come out of a set, so
+            // the fields are asserted by presence rather than by a pinned whole line: a pinned version or chunk order
+            // would only hold while no other test had advanced the clock or built the same set first.
+            var lines = capture.lines().stream().map(Object::toString).toList();
+            assertEquals(1, firstRound.size(),
+                "the first round that won nothing writes the line, not the second: " + firstRound);
+            assertEquals(1, lines.size(),
+                "a second round on the same unit adds nothing: " + lines);
+            var line = firstRound.getFirst();
+            assertTrue(line.startsWith("INFO [ownership] claim unit unranked"
+                    + " unit=TransferUnit[dimension=minecraft:overworld, chunks=[["),
+                "the line names the unit: " + line);
+            assertTrue(line.contains("chunks=2 nearest=0 radius=8 caught_up=false reserved=false"),
+                "the line says the unit's size, the nearest candidate, the radius, that the session was not caught up"
+                    + " and that no member is reserved: " + line);
+            assertTrue(line.contains("owned=INSTANCE@0,INSTANCE@0"), "the line names each member's owner: " + line);
+            assertTrue(line.contains("revisions=[") && line.contains("[-2, -2]@Revision[generation=")
+                    && line.contains("[-1, -2]@Revision[generation="),
+                "the line names each member's revision beside its chunk: " + line);
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
     void anUnprovenSeamIsReportedWithEveryFieldThatSaysWhereToLook() {
         // A seam no other test in this JVM reports: the "one line per boundary" memory is process-wide, so a test
         // that reuses another test's boundary sees nothing and would prove nothing.
