@@ -156,4 +156,37 @@ class SubServerCatchUpTest {
 		assertTrue(catchUp.reached(DIMENSION, POSITION).isEmpty());
 		assertEquals(0, catchUp.followedChunks());
 	}
+
+	@Test
+	void theSameFrontierAgainAdvancesNothing() {
+		var catchUp = new SubServerCatchUp();
+		var slots = new Slots();
+		catchUp.apply(cycle(1, 5, 3, Map.of(CHUNK, change(CHUNK, 5, 2))), slots);
+
+		// No records at all: the frontier is the same one, and nothing can be dropped on the way to it.
+		var again = catchUp.apply(cycle(2, 5, 3, Map.of()), slots);
+
+		assertEquals(0, again.advanced(), "a frontier that did not move was counted as advanced");
+	}
+
+	@Test
+	void aChunkThisChildNeverFollowedDropsNothingAndTheCountFollowsWhatItHas() {
+		var catchUp = new SubServerCatchUp();
+
+		assertFalse(catchUp.drop(DIMENSION, POSITION), "dropping a chunk it never followed dropped something");
+		assertFalse(catchUp.drop(null, POSITION), "dropping with no dimension dropped something");
+		assertFalse(catchUp.drop(DIMENSION, null), "dropping with no position dropped something");
+		assertEquals(0, catchUp.followedChunks(), "nothing followed yet");
+		catchUp.apply(cycle(1, 5, 3, Map.of(CHUNK, change(CHUNK, 5, 2))), new Slots());
+		assertEquals(1, catchUp.followedChunks(), "the count of followed chunks did not follow the cycle");
+	}
+
+	@Test
+	void aFrontierAtTheFirstTickIsAllowed() {
+		var reached = new SubServerCatchUp.Reached(0, 0);
+
+		assertEquals(0, reached.completedTick(), "a frontier at tick zero is not negative");
+		assertEquals(0, reached.version());
+	}
+
 }

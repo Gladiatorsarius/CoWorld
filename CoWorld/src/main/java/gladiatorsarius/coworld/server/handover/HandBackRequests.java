@@ -49,7 +49,6 @@ public final class HandBackRequests {
 	 */
 	public List<UUID> drain() {
 		synchronized (pending) {
-			if (pending.isEmpty() && continuing.isEmpty()) return List.of();
 			var drained = new LinkedHashSet<UUID>(pending.size() + continuing.size());
 			drained.addAll(pending);
 			drained.addAll(continuing);

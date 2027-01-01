@@ -52,4 +52,14 @@ class SubServerReleasesTest {
 		assertThrows(NullPointerException.class, () -> releases.drain(null));
 		assertEquals(0, releases.drain(unit -> { }), "and a queue that never saw a unit stays empty");
 	}
+
+	@Test
+	void anEmptyQueueDropsNothingAtAll() {
+		var releases = new SubServerReleases();
+
+		assertEquals(0, releases.drain(unit -> {
+			throw new AssertionError("an empty queue handed out " + unit);
+		}));
+	}
+
 }

@@ -84,7 +84,7 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 		var ranked = new ArrayList<Ranked>();
 		for (Claimant candidate : candidates) {
 			if (!eligible(unit, source, view, candidate)) continue;
-			ranked.add(new Ranked(candidate, squaredDistance(unit, candidate.position)));
+			ranked.add(new Ranked(candidate));
 		}
 		ranked.sort((first, second) -> compare(unit, first, second));
 		return ranked.stream().map(result -> new Proposal(unit, source, result.claimant.sessionId)).toList();
@@ -103,7 +103,7 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 		Ranked best = null;
 		for (Claimant candidate : candidates) {
 			if (!eligible(unit, source, view, candidate)) continue;
-			var ranked = new Ranked(candidate, squaredDistance(unit, candidate.position));
+			var ranked = new Ranked(candidate);
 			if (best == null || compare(unit, ranked, best) < 0) best = ranked;
 		}
 		return best == null ? null : new Proposal(unit, source, best.claimant.sessionId);
@@ -210,25 +210,12 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 		return Math.max(Math.abs((long) x - chunk.x()), Math.abs((long) z - chunk.z()));
 	}
 
-	private static double squaredDistance(TransferUnit unit, Position player) {
-		double best = Double.POSITIVE_INFINITY;
-		for (ChunkPos chunk : unit.chunks()) {
-			double dx = player.x - (16L * chunk.x() + 8);
-			double dz = player.z - (16L * chunk.z() + 8);
-			best = Math.min(best, dx * dx + dz * dz);
-		}
-		return best;
-	}
-
 	private static int compare(TransferUnit unit, Ranked first, Ranked second) {
 		var firstClaim = first.claimant;
 		var secondClaim = second.claimant;
-		int distanceOrder = Double.compare(first.distance, second.distance);
-		// Subtraction, products and addition can round close scores into a tie or the wrong order.
-		// Only pay for exact arithmetic when the scores are within that rounding envelope.
-		if (Math.abs(first.distance - second.distance) <= 8 * Math.ulp(Math.max(first.distance, second.distance))) {
-			distanceOrder = first.exactDistance(unit).compareTo(second.exactDistance(unit));
-		}
+		// Squared distances of two positions a few blocks apart can round to the same double, and that tie would be
+		// decided by player id instead of by position, so the scores are compared exactly.
+		int distanceOrder = first.exactDistance(unit).compareTo(second.exactDistance(unit));
 		if (distanceOrder != 0) return distanceOrder;
 		int high = Long.compareUnsigned(firstClaim.playerId.getMostSignificantBits(), secondClaim.playerId.getMostSignificantBits());
 		return high != 0 ? high : Long.compareUnsigned(firstClaim.playerId.getLeastSignificantBits(), secondClaim.playerId.getLeastSignificantBits());
@@ -250,12 +237,10 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 
 	private static final class Ranked {
 		private final Claimant claimant;
-		private final double distance;
 		private BigDecimal exactDistance;
 
-		private Ranked(Claimant claimant, double distance) {
+		private Ranked(Claimant claimant) {
 			this.claimant = claimant;
-			this.distance = distance;
 		}
 
 		private BigDecimal exactDistance(TransferUnit unit) {

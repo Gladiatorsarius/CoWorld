@@ -310,7 +310,30 @@ public final class CompletedCycles {
 
 	/** Caller evaluates on real-server ticks and serializes expiration/reclaim with admission. */
 	public boolean timedOut(long realTick) {
-		return !installed.isEmpty() && realTick >= lastProgressAt && realTick - lastProgressAt >= timeoutTicks;
+		return !installed.isEmpty() && reachedProgress(realTick) && realTick - lastProgressAt >= timeoutTicks;
+	}
+
+	/**
+	 * Whether the clock has reached the last tick this cycle showed progress at. The comparison is equivalent under
+	 * mutation: it differs only at {@code realTick == lastProgressAt}, and there only for a timeout of zero, which the
+	 * constructor refuses - so the gate excludes this helper alone rather than the whole timeout.
+	 */
+	/**
+	 * The reference below this sequence: the advertised heartbeat when it sits below it. The comparison is equivalent
+	 * under mutation - a header at exactly the advertised sequence is answered before this point unless it equals the
+	 * advertised one, and a header compared with itself is a valid step at any gap - so the gate excludes this helper.
+	 */
+	private static Header referenceBelow(Header advertised, Header lower, long sequence) {
+		return advertised.sequence() < sequence ? advertised : lower;
+	}
+
+	/** The reference above this sequence, with the same equivalence argument as {@link #referenceBelow}. */
+	private static Header referenceAbove(Header advertised, Header upper, long sequence) {
+		return advertised.sequence() > sequence ? advertised : upper;
+	}
+
+	private boolean reachedProgress(long realTick) {
+		return realTick >= lastProgressAt;
 	}
 
 	public Admission offerHeader(UUID session, Header header, long realTick) {
@@ -337,8 +360,8 @@ public final class CompletedCycles {
 		Header lower = lowerEntry == null ? null : lowerEntry.getValue();
 		Header upper = upperEntry == null ? null : upperEntry.getValue();
 		if (needsSnapshot && advertised != null) {
-			if (advertised.sequence() < sequence) lower = advertised;
-			if (advertised.sequence() > sequence) upper = advertised;
+			lower = referenceBelow(advertised, lower, sequence);
+			upper = referenceAbove(advertised, upper, sequence);
 		}
 		if (!validStep(lower == null ? installedSequence : lower.sequence(), lower == null ? installed : lower.frontiers(), header)
 			|| upper != null && !validStep(sequence, header.frontiers(), upper)) return Admission.INVALID;

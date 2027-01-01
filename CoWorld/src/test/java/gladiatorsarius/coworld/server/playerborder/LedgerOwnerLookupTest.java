@@ -46,6 +46,20 @@ class LedgerOwnerLookupTest {
     }
 
     @Test
+    void aDimensionNameIsResolvedOnceAndRemembered() {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var counting = new LedgerOwnerLookup(ledger, name -> {
+            calls.incrementAndGet();
+            return DIMENSIONS.get(name);
+        });
+
+        assertEquals(new Assignment<>(SERVER, 0), counting.assignmentAt(OVERWORLD, -1, 2));
+        assertEquals(new Assignment<>(SERVER, 0), counting.assignmentAt(OVERWORLD, -1, 2));
+
+        assertEquals(1, calls.get(), "the dimension name was resolved again after the first time");
+    }
+
+    @Test
     void refusesUnknownAndInvalidDimensionsInsteadOfDefaultingToServer() {
         assertThrows(IllegalArgumentException.class, () -> lookup.assignmentAt("custom:unknown", -1, 2));
         assertThrows(IllegalArgumentException.class, () -> lookup.assignmentAt("not a dimension", -1, 2));

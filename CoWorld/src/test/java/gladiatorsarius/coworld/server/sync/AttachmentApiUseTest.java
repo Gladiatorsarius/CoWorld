@@ -222,4 +222,81 @@ class AttachmentApiUseTest {
         }
         return file;
     }
+
+    @Test
+    void aModFileThatCannotBeReadIsNeverCertifiable() throws IOException {
+        Path notAJar = mods.resolve("broken.jar");
+        Files.writeString(notAJar, "this is not a zip");
+
+        assertTrue(AttachmentApiUse.registersTypes(notAJar), "an unreadable mod file must count as a user of the API");
+        assertTrue(AttachmentApiUse.registersTypes(mods.resolve("missing.jar")), "a missing mod file must count too");
+    }
+
+    @Test
+    void aNestedJarThatUsesTheApiIsFound() throws IOException {
+        var inner = nested("libs/helper.jar", classEntry("example/Helper.class", REGISTRY + " create"));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar("bundled.jar", inner)),
+            "a nested jar's own use of the API was not found");
+    }
+
+    @Test
+    void aModThatCarriesNoClassesAndNoNestedJarsIsCertifiable() throws IOException {
+        assertFalse(AttachmentApiUse.registersTypes(jar("plain.jar", new Entry("readme.txt", new byte[] {1}))),
+            "a jar with nothing to read was read as a user of the API");
+    }
+
+    @Test
+    void aNestedJarThatIsNotAJarAtAllIsTreatedAsUse() throws IOException {
+        var broken = new Entry("libs/broken.jar", "not a zip".getBytes(StandardCharsets.ISO_8859_1));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar("broken-nested.jar", broken)),
+            "an unreadable nested jar must count as a user of the API");
+    }
+
+    @Test
+    void theChecksOwnClassIsSkippedEvenWhenItIsTheOnlyEntry() throws IOException {
+        var own = classEntry("gladiatorsarius/coworld/server/sync/AttachmentApiUse.class", REGISTRY);
+
+        assertFalse(AttachmentApiUse.registersTypes(jar("check.jar", own)),
+            "the check's own class file was read as a mod's use");
+    }
+
+    @Test
+    void aDescriptorThatIsNotAJsonObjectIsReadLikeAnyOtherJar() throws IOException {
+        var bundled = nested("libs/module.jar", descriptorJson("[1, 2]"),
+            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar("array.jar", bundled)),
+            "a descriptor that is not an object must not exempt the jar");
+    }
+
+    @Test
+    void aDescriptorWithNoIdIsReadLikeAnyOtherJar() throws IOException {
+        var bundled = nested("libs/module.jar", descriptorJson("{}"),
+            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar("noid.jar", bundled)),
+            "a descriptor with no id must not exempt the jar");
+    }
+
+    @Test
+    void aDescriptorWhoseIdIsNotAStringIsReadLikeAnyOtherJar() throws IOException {
+        var bundled = nested("libs/module.jar", descriptorJson("{\"id\": 7}"),
+            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar("numeric.jar", bundled)),
+            "an id that is not a string must not exempt the jar");
+    }
+
+
+    @Test
+    void aDescriptorThatIsNotJsonAtAllIsReadLikeAnyOtherJar() throws IOException {
+        var bundled = nested("libs/module.jar", descriptorJson("{not json"),
+            classEntry("net/fabricmc/fabric/api/attachment/v1/AttachmentRegistry.class", REGISTRY));
+
+        assertTrue(AttachmentApiUse.registersTypes(jar("malformed.jar", bundled)),
+            "an unparsable descriptor must not exempt the jar");
+    }
+
 }

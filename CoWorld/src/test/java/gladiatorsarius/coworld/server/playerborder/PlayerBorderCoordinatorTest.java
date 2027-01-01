@@ -10,6 +10,8 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -21,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerBorderCoordinatorTest {
@@ -157,6 +160,101 @@ class PlayerBorderCoordinatorTest {
 		assertEquals(DESTINATION, crossing.destination());
 		assertEquals(1L, crossing.destinationGeneration());
 		assertEquals(22L, crossing.completedTick());
+	}
+
+	@Test
+	void aZeroPredictionHorizonIsAllowedAndANegativeOneIsNot() {
+		assertNotNull(new PlayerBorderCoordinator(ledger, Map.of(OVERWORLD, OVERWORLD_ID)::get, 0));
+		assertThrows(IllegalArgumentException.class,
+			() -> new PlayerBorderCoordinator(ledger, Map.of(OVERWORLD, OVERWORLD_ID)::get, -1));
+	}
+
+	@Test
+	void aCrossingLineNamesBothOwners() {
+		commit(new ChunkPos(1, 0), 10);
+		coordinator.tick(20, List.of(sample(14.0, 8)));
+		coordinator.tick(21, List.of(sample(15.5, 8)));
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(22, List.of(sample(16.2, 8)));
+
+			String line = capture.lines().stream().map(logLine -> logLine.message())
+				.filter(message -> message.contains("crossing player=")).findFirst().orElseThrow();
+			assertTrue(line.contains("from=server"), "the source did not render as the real server: " + line);
+			assertTrue(line.contains("to=session:" + ((SubServer) DESTINATION).sessionId()),
+				"the destination did not render as its session: " + line);
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void aStandbyLineNamesTheDestinationAndNoPrevious() {
+		commit(new ChunkPos(1, 0), 10);
+		coordinator.tick(20, List.of(sample(14.0, 8)));
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(21, List.of(sample(15.5, 8)));
+
+			String line = capture.lines().stream().map(logLine -> logLine.message())
+				.filter(message -> message.contains("standby player=")).findFirst().orElseThrow();
+			assertTrue(line.contains("previous=none"), "a standby with nothing before it did not say so: " + line);
+			assertTrue(line.contains("destination=session:" + ((SubServer) DESTINATION).sessionId()),
+				"the predicted destination did not render as its session: " + line);
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void aCrossingSaysTheAuthorityFollowedTheLedger() {
+		commit(new ChunkPos(1, 0), 10);
+		coordinator.tick(20, List.of(sample(14.0, 8)));
+		coordinator.tick(21, List.of(sample(15.5, 8)));
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(22, List.of(sample(16.2, 8)));
+
+			assertTrue(capture.lines().stream()
+					.anyMatch(logLine -> logLine.message().contains("authority follows ledger")),
+				"the crossing did not report the authority following the ledger: " + capture.lines());
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void aJumpOnTheOtherAxisIsRecordedAsATeleport() {
+		commit(new ChunkPos(0, -2), 10);
+		coordinator.tick(20, List.of(sample(8.0, 20)));
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(21, List.of(sample(8.0, -20)));
+
+			String line = capture.lines().stream().map(logLine -> logLine.message())
+				.filter(message -> message.contains("crossing player=")).findFirst().orElseThrow();
+			assertTrue(line.contains("teleport=true"),
+				"a jump of forty blocks along z was not recorded as a teleport: " + line);
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void aStepOfExactlyTheTeleportLimitStillPredictsAlongThatAxis() {
+		commit(new ChunkPos(1, 0), 10);
+		commit(new ChunkPos(0, 1), 10);
+		coordinator.tick(20, List.of(sample(-8.0, 8)));
+		coordinator.tick(21, List.of(sample(8.0, 8)));
+
+		assertEquals(DESTINATION, coordinator.view(PLAYER).standby(),
+			"a step of exactly the teleport limit on x was read as a jump");
+
+		coordinator.tick(30, List.of(sample(8.0, -8)));
+		coordinator.tick(31, List.of(sample(8.0, 8)));
+
+		assertEquals(DESTINATION, coordinator.view(PLAYER).standby(),
+			"a step of exactly the teleport limit on z was read as a jump");
 	}
 
 	@Test

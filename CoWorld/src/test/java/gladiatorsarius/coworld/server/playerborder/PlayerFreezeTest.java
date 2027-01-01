@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.playerborder;
 
+import gladiatorsarius.coworld.logcapture.CapturedLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -8,6 +10,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerFreezeTest {
@@ -15,6 +18,108 @@ class PlayerFreezeTest {
 	private static final UUID SESSION = new UUID(0, 102);
 
 	private final PlayerFreeze freeze = enabledFreeze();
+
+	@Test
+	void theServersOwnTableIsAvailable() {
+		assertNotNull(PlayerFreeze.server());
+	}
+
+	@Test
+	void aCancelledTickIsCountedForThePlayerItStopped() {
+		assertEquals(0, freeze.cancelledTicks(PLAYER));
+
+		freeze.noteCancelledTick(PLAYER);
+		freeze.noteCancelledTick(PLAYER);
+
+		assertEquals(2, freeze.cancelledTicks(PLAYER));
+		assertEquals(0, freeze.cancelledTicks(new UUID(0, 103)));
+	}
+
+	@Test
+	void reclaimingFreezesAlsoForgetsTheirCancelledTicks() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		freeze.noteCancelledTick(PLAYER);
+
+		assertEquals(1, freeze.reclaim(PlayerFreeze.Reason.RECLAIMED));
+
+		assertFalse(freeze.frozen(PLAYER));
+		assertEquals(0, freeze.cancelledTicks(PLAYER));
+	}
+
+	@Test
+	void aSecondFreezeFromAnotherChildIsRefusedAndSaidSo() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var other = new UUID(0, 104);
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertFalse(freeze.freeze(PLAYER, other, 2L));
+			assertEquals(1, capture.lines().size(), "one line about the refusal: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().startsWith("[playerborder] second freeze refused"));
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void liftingAFreezeSaysWhyItEnded() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertTrue(freeze.unfreeze(PLAYER, PlayerFreeze.Reason.RETURNED));
+			assertEquals(1, capture.lines().size(), "one line about the lift: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().contains("freeze lifted"));
+			assertTrue(capture.lines().getFirst().message().contains("returned"));
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void endingASessionSaysHowManyFreezesItLifted() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertEquals(1, freeze.unfreezeSession(SESSION, PlayerFreeze.Reason.CHILD_GONE));
+			assertEquals(1, capture.lines().size(), "one line about the session: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().contains("freezes lifted for a session"));
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void reclaimingSaysHowManyItLifted() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertEquals(1, freeze.reclaim(PlayerFreeze.Reason.RECLAIMED));
+			assertEquals(1, capture.lines().size(), "one line about the reclaim: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().contains("freezes reclaimed"));
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void aListenerThatThrowsIsReportedAndTheRestStillRun() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var second = new UUID(0, 105);
+		freeze.freeze(second, SESSION, 2L);
+		var seen = new ArrayList<UUID>();
+		freeze.onLifted((playerId, sessionId, reason) -> {
+			if (playerId.equals(PLAYER)) throw new IllegalStateException("connection lost");
+			seen.add(playerId);
+		});
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertEquals(2, freeze.reclaim(PlayerFreeze.Reason.RECLAIMED));
+			assertEquals(2, capture.lines().size(), "the reclaim and the failure: " + capture.lines());
+			assertTrue(capture.lines().get(1).message().contains("release for a lifted freeze failed"));
+			assertTrue(seen.contains(second), "the second report never ran");
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
 
 	@Test
 	void aFrozenPlayerIsNotPublishedAndIsFrozenOnce() {

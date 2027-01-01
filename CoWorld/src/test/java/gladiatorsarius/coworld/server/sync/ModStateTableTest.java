@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.sync;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.UUID;
@@ -9,6 +10,8 @@ import java.util.UUID;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ModStateVerdict;
 import gladiatorsarius.coworld.common.sync.ExecutionRoot;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import org.junit.jupiter.api.Test;
 
 class ModStateTableTest {
@@ -113,4 +116,43 @@ class ModStateTableTest {
     private static ManifestEntry mod(String path, String digest) {
         return new ManifestEntry(ExecutionRoot.MODS, path, 1, java.util.HexFormat.of().parseHex(digest));
     }
+
+    @Test
+    void aPrefixEntryMatchesTheFileItNamesAndNothingElse() {
+        var table = ModStateTable.parse("""
+            {"mods": [{"file_prefix": "coworld", "behaviors": {"block-ticks": "TRANSFERABLE_SIMULATION"}}]}
+            """);
+
+        assertEquals(ModStateVerdict.COMPATIBLE,
+            TableModStateEvidence.of(table, List.of(mod("coworld-1.2.3.jar", OTHER))).verdict(SESSION),
+            "a file the prefix names was not matched by it");
+        assertEquals(ModStateVerdict.VETOED,
+            TableModStateEvidence.of(table, List.of(mod("sodium.jar", OTHER))).verdict(SESSION),
+            "a file the prefix does not name was matched anyway");
+    }
+
+    @Test
+    void theStartupVerdictIsTheSessionsVerdict() {
+        var evidence = TableModStateEvidence.of(ModStateTable.empty(), List.of(mod("sodium.jar", DIGEST)));
+
+        assertEquals(evidence.verdict(SESSION), evidence.verdict(),
+            "the startup line's verdict disagrees with the session's");
+    }
+
+    @Test
+    void aDeclinedLaunchNamesTheModAndTheBehaviorItCouldNotGround() {
+        CoWorldLog.configure("debug");
+        try (var capture = CapturedLog.attach("CoWorldServer")) {
+            var evidence = TableModStateEvidence.of(ModStateTable.empty(), List.of(mod("sodium.jar", DIGEST)));
+
+            assertEquals(ModStateVerdict.VETOED, evidence.verdict(SESSION));
+
+            assertEquals(1, capture.lines().size(), "one line about the decline: " + capture.lines());
+            assertTrue(capture.lines().getFirst().message().contains("mod-state declined"), capture.lines().toString());
+            assertTrue(capture.lines().getFirst().message().contains("sodium"), capture.lines().toString());
+        } finally {
+            CoWorldLog.configure("normal");
+        }
+    }
+
 }

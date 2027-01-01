@@ -2,6 +2,8 @@ package gladiatorsarius.coworld.server.playerborder;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
@@ -75,6 +77,95 @@ class PlayerBorderFreezesTest {
 
 		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
 		assertEquals(1, freeze.frozenPlayers());
+	}
+
+	@Test
+	void aSecondCrossingForTheSameChildSaysNothing() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> crossing(16L, OwnershipLedger.RealServer.INSTANCE,
+			new OwnershipLedger.SubServer(SESSION)));
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+			assertEquals(0, capture.lines().size(),
+				"a second decision about the same child said something: " + capture.lines());
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void aCrossingForAnotherChildSaysWhyItIsRefused() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var other = new UUID(0, 905);
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> crossing(17L, OwnershipLedger.RealServer.INSTANCE,
+			new OwnershipLedger.SubServer(other)));
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+			assertEquals(1, capture.lines().size(), "one line about the refusal: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().contains("player frozen for another child"));
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void aChildThatAlreadyHoldsAPlayerSaysSo() {
+		var other = new UUID(0, 903);
+		freeze.freeze(other, SESSION, 5L);
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> crossing(15L, OwnershipLedger.RealServer.INSTANCE,
+			new OwnershipLedger.SubServer(SESSION)));
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+			assertEquals(1, capture.lines().size(), "one line about the refusal: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().contains("child already holds a player"));
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void freezingSwitchedOffDuringTheCrossingLeavesThePlayerHere() {
+		var freezes = new PlayerBorderFreezes(freeze, playerId -> {
+			freeze.setEnabled(false);
+			return crossing(18L, OwnershipLedger.RealServer.INSTANCE, new OwnershipLedger.SubServer(SESSION));
+		});
+
+		assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+		assertFalse(freeze.frozen(PLAYER), "a crossing froze a player after freezing was switched off");
+	}
+
+	@Test
+	void aStateThatCannotBeSentSaysWhy() {
+		var freezes = new PlayerBorderFreezes(freeze,
+			playerId -> crossing(19L, OwnershipLedger.RealServer.INSTANCE,
+				new OwnershipLedger.SubServer(SESSION)),
+			new PlayerBorderFreezes.Transfers() {
+				@Override
+				public java.util.Optional<gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer> stateFor(
+						UUID playerId, UUID sessionId, long destinationGeneration) {
+					return java.util.Optional.of(new gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer(
+						playerId, sessionId, 41L, OVERWORLD, 0.0, 0.0, 0.0, destinationGeneration, false,
+						new byte[] {1}, new byte[] {2}));
+				}
+
+				@Override
+				public void send(UUID playerId,
+						gladiatorsarius.coworld.common.protocol.PlayerStatePackets.Transfer transfer) {
+					throw new IllegalStateException("the link is gone");
+				}
+			});
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertEquals(PlayerBorderFreezes.Outcome.UNCHANGED, freezes.accept(moved()));
+			assertEquals(2, capture.lines().size(), "the lift and the lost state: " + capture.lines());
+			assertTrue(capture.lines().get(1).message().contains("state did not reach the child"));
+			assertTrue(capture.lines().get(1).message().contains("the link is gone"));
+		} finally {
+			CoWorldLog.configure("normal");
+		}
 	}
 
 	private static PlayerBorderMoves.Crossing moved() {

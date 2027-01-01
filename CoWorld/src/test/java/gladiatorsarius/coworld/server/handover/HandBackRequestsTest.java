@@ -43,6 +43,7 @@ class HandBackRequestsTest {
 
 		assertFalse(requests.waiting(), "a hand-back in progress is not a new trigger");
 		assertEquals(List.of(SESSION), requests.drain(), "it is still work for the next tick");
+		assertTrue(requests.drain().isEmpty(), "a drained continuation is not work again");
 	}
 
 	@Test

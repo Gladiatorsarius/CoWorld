@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -12,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -32,6 +34,37 @@ class ChunkSnapshotSenderTest {
 		@Override
 		public long completedTick() {
 			return tick++;
+		}
+	}
+
+	/** A clock a test can push forward, for the windows measured in ticks. */
+	private static final class SettableClock implements ServerChunkBoundaries.Ticks {
+		private long tick = 10L;
+
+		@Override
+		public long completedTick() {
+			return tick;
+		}
+	}
+
+	/** Records the digests a declaration is answered from, and sends every capture. */
+	private static final class RecordingHashes implements ChunkSnapshotSender.Hashes {
+		private final java.util.List<gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey> asked =
+			new java.util.ArrayList<>();
+		private final java.util.List<byte[]> digests = new java.util.ArrayList<>();
+
+		@Override
+		public boolean reuse(UUID session, gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk,
+				byte[] canonical) {
+			return false;
+		}
+
+		@Override
+		public boolean reuseDigest(UUID session,
+				gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk, byte[] digest) {
+			asked.add(chunk);
+			digests.add(digest);
+			return false;
 		}
 	}
 
@@ -378,5 +411,341 @@ class ChunkSnapshotSenderTest {
 
 		assertEquals(0, budget.waitingCount(), "a retired session must not keep waiting for a capture");
 		assertEquals(0, sender.sessionCount());
+	}
+
+	@Test
+	void aMovedPlayerRestartsThePlanOnceTheDeliveryWindowHasPassed() {
+		var first = new ChunkPos(2, 0);
+		var second = new ChunkPos(3, 0);
+		var third = new ChunkPos(4, 0);
+		var view = List.of(first, second, third);
+		var still = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 1.0, 1.0, false);
+		var later = new BackgroundSyncQueue.PlayerSample(31L, DIMENSION, 1.0, 1.0, false);
+		var nudged = new BackgroundSyncQueue.PlayerSample(32L, DIMENSION, 15.0, 1.0, false);
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		for (int call = 0; call < 3; call++) sender.next(SESSION, null, still, List.of(OWNED), view, Map.of());
+		sender.next(SESSION, null, later, List.of(OWNED), view, Map.of());
+		var afterMove = sender.next(SESSION, null, nudged, List.of(OWNED), view, Map.of());
+
+		assertEquals(OWNED, new ChunkPos(afterMove.orElseThrow().x(), afterMove.orElseThrow().z()),
+			"a player who moved inside one chunk did not restart the plan at the ownership chunk");
+	}
+
+	@Test
+	void aDifferentViewSetAfterTheWindowRestartsThePlanAndTheSameSetDoesNot() {
+		var first = new ChunkPos(2, 0);
+		var second = new ChunkPos(3, 0);
+		var third = new ChunkPos(4, 0);
+		var other = new ChunkPos(5, 0);
+		var view = List.of(first, second, third);
+		var still = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 1.0, 1.0, false);
+		var later = new BackgroundSyncQueue.PlayerSample(31L, DIMENSION, 1.0, 1.0, false);
+
+		var sameSender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+		for (int call = 0; call < 3; call++) sameSender.next(SESSION, null, still, List.of(OWNED), view, Map.of());
+		var continued = sameSender.next(SESSION, null, later, List.of(OWNED), view, Map.of());
+		assertEquals(third, new ChunkPos(continued.orElseThrow().x(), continued.orElseThrow().z()),
+			"an unchanged view set restarted the plan");
+
+		var changedSender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+		for (int call = 0; call < 3; call++) changedSender.next(SESSION, null, still, List.of(OWNED), view, Map.of());
+		var restarted = changedSender.next(SESSION, null, later, List.of(OWNED), List.of(first, second, other), Map.of());
+		assertEquals(OWNED, new ChunkPos(restarted.orElseThrow().x(), restarted.orElseThrow().z()),
+			"a different view set did not restart the plan");
+	}
+
+	@Test
+	void aChunkBeingPreparedIsNotOfferedAgainInsideTheResendWindowAndIsAfterTheWindowIsCleared() {
+		var prepared = new ChunkPos(9, -9);
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var first = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		assertEquals(prepared, new ChunkPos(first.orElseThrow().x(), first.orElseThrow().z()),
+			"the chunk being prepared was not offered first");
+		var second = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		assertEquals(VIEWED, new ChunkPos(second.orElseThrow().x(), second.orElseThrow().z()),
+			"a chunk still inside the resend window was offered again");
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of());
+		var afterClearing = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		assertEquals(prepared, new ChunkPos(afterClearing.orElseThrow().x(), afterClearing.orElseThrow().z()),
+			"the window was not cleared when nothing was being prepared");
+	}
+
+	@Test
+	void aUnitWithANewerBoundaryTakesTheTurnOfAnOlderUnitOfTheSameAttempt() {
+		var older = new ChunkPos(2, 2);
+		var newer = new ChunkPos(3, 3);
+		var sender = sender(chunk -> Optional.of(chunk.position().equals(newer)
+			? new ChunkSnapshotSender.Boundary(11L, 3L, 0L)
+			: new ChunkSnapshotSender.Boundary(10L, 3L, 0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(older, newer));
+		assertEquals(newer, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"the older unit took the turn ahead of the newer one");
+	}
+
+	@Test
+	void aChunkBeingPreparedIsOfferedAgainOnceTheResendWindowHasPassed() {
+		var prepared = new ChunkPos(9, -9);
+		var clock = new SettableClock();
+		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), new ServerCaptureBudget(), clock);
+
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		clock.tick += ChunkSnapshotSender.RESEND_TICKS;
+		var again = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		assertEquals(prepared, new ChunkPos(again.orElseThrow().x(), again.orElseThrow().z()),
+			"a chunk was not offered again after the resend window");
+	}
+
+	@Test
+	void theNewestBoundaryOfTheAttemptWinsByTickAndThenByVersion() {
+		var chosen = new ChunkPos(2, 2);
+		var olderTick = new ChunkPos(3, 3);
+		var newerTickLowerVersion = new ChunkPos(4, 4);
+		var newerTickHigherVersion = new ChunkPos(5, 5);
+		var sameTickLowerVersion = new ChunkPos(6, 6);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			olderTick, new ChunkSnapshotSender.Boundary(9L, 9L, 0L),
+			newerTickLowerVersion, new ChunkSnapshotSender.Boundary(11L, 2L, 0L),
+			newerTickHigherVersion, new ChunkSnapshotSender.Boundary(11L, 5L, 0L),
+			sameTickLowerVersion, new ChunkSnapshotSender.Boundary(10L, 2L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(chosen, olderTick, newerTickLowerVersion, newerTickHigherVersion, sameTickLowerVersion));
+		assertEquals(newerTickHigherVersion, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"the newest boundary of the attempt did not take the turn");
+	}
+
+	@Test
+	void anOlderBoundaryNeverTakesTheTurnEvenWithAHigherVersion() {
+		var chosen = new ChunkPos(2, 2);
+		var older = new ChunkPos(3, 3);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			older, new ChunkSnapshotSender.Boundary(9L, 99L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(chosen, older));
+		assertEquals(chosen, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"an older boundary took the turn from a newer tick");
+	}
+
+	@Test
+	void theHigherVersionWinsAtTheSameTickEvenWhenItIsTheFirstCandidate() {
+		var chosen = new ChunkPos(2, 2);
+		var higher = new ChunkPos(3, 3);
+		var lower = new ChunkPos(4, 4);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			higher, new ChunkSnapshotSender.Boundary(11L, 5L, 0L),
+			lower, new ChunkSnapshotSender.Boundary(11L, 2L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(chosen, higher, lower));
+		assertEquals(higher, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"a lower version at the same tick took the turn from a higher one");
+	}
+
+	@Test
+	void theFirstCandidateOfTwoWithTheSameTickAndVersionTakesTheTurn() {
+		var chosen = new ChunkPos(2, 2);
+		var first = new ChunkPos(3, 3);
+		var second = new ChunkPos(4, 4);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			first, new ChunkSnapshotSender.Boundary(11L, 5L, 0L),
+			second, new ChunkSnapshotSender.Boundary(11L, 5L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(chosen, first, second));
+		assertEquals(first, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"a later candidate with the same tick and version displaced the first one");
+	}
+
+	@Test
+	void aCandidateWithAnOlderTickThanTheBestOneDoesNotDisplaceIt() {
+		var chosen = new ChunkPos(2, 2);
+		var best = new ChunkPos(3, 3);
+		var olderTickHigherVersion = new ChunkPos(4, 4);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			best, new ChunkSnapshotSender.Boundary(11L, 5L, 0L),
+			olderTickHigherVersion, new ChunkSnapshotSender.Boundary(10L, 9L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(chosen, best, olderTickHigherVersion));
+		assertEquals(best, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"a candidate with an older tick displaced a newer best");
+	}
+
+	@Test
+	void aCandidateAtTheSameTickWithAHigherVersionTakesTheTurn() {
+		var chosen = new ChunkPos(2, 2);
+		var sameTickHigher = new ChunkPos(3, 3);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			sameTickHigher, new ChunkSnapshotSender.Boundary(10L, 9L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(chosen, sameTickHigher));
+		assertEquals(sameTickHigher, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"a candidate at the same tick with a higher version did not take the turn");
+	}
+
+	@Test
+	void aCandidateAtTheSameTickWithTheSameVersionDoesNotTakeTheTurn() {
+		var chosen = new ChunkPos(2, 2);
+		var sameTickSameVersion = new ChunkPos(3, 3);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			sameTickSameVersion, new ChunkSnapshotSender.Boundary(10L, 3L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(chosen, sameTickSameVersion));
+		assertEquals(chosen, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"a candidate with the same tick and version took the turn");
+	}
+
+	@Test
+	void aStreamedChunksDigestAnswersADeclarationThatArrivesLater() {
+		var streamed = new ChunkPos(9, -9);
+		var hashes = new RecordingHashes();
+		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}),
+			new ServerCaptureBudget(), new Clock(), hashes);
+
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(streamed));
+		sender.settle(SESSION, DIMENSION, streamed);
+
+		assertEquals(1, hashes.asked.size(), "the declaration was not answered from the remembered digest");
+		assertEquals(streamed, hashes.asked.getFirst().position());
+		assertArrayEquals(
+			gladiatorsarius.coworld.common.hash.CanonicalChunkHasher.comparison(new byte[]{1, 2, 3}),
+			hashes.digests.getFirst(), "the remembered digest was not the comparison digest of the capture");
+	}
+
+	@Test
+	void aDeclarationForAChunkThisServerNeverStreamedAnswersNothing() {
+		var hashes = new RecordingHashes();
+		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}),
+			new ServerCaptureBudget(), new Clock(), hashes);
+
+		sender.settle(SESSION, DIMENSION, new ChunkPos(40, 40));
+
+		assertTrue(hashes.asked.isEmpty(), "a chunk that was never streamed was answered from a remembered digest");
+	}
+
+	@Test
+	void aCaptureDeclaresWhatItCarriesAndWhyItDeclined() {
+		var captured = ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2});
+		assertTrue(captured.bytes().isPresent(), "a capture reported no bytes");
+		assertArrayEquals(new byte[]{1, 2}, captured.bytes().orElseThrow());
+		assertTrue(captured.declinedBecause().isEmpty(), "a capture that did not decline named a cause");
+
+		var declined = ChunkSnapshotSender.Captures.Captured.declined(false, "not loaded");
+		assertTrue(declined.bytes().isEmpty(), "a decline reported bytes");
+		assertEquals("not loaded", declined.declinedBecause().orElseThrow());
+
+		assertTrue(ChunkSnapshotSender.Captures.Captured.declined(true).declinedBecause().isEmpty(),
+			"a decline with no recorded cause named one");
+	}
+
+	@Test
+	void aCaptureWithCarriedMembersFallsBackToThePlainCaptureAndNoDigestAnswersWithoutOne() {
+		var key = new gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey(DIMENSION, OWNED);
+		var expected = ChunkSnapshotSender.Captures.Captured.of(new byte[]{7});
+		ChunkSnapshotSender.Captures captures = (chunk, at) -> expected;
+
+		assertEquals(expected, captures.capture(key, boundary(0L), java.util.Set.of(UUID.randomUUID())),
+			"the capture that carries member identities did not fall back to the plain capture");
+		assertFalse(ChunkSnapshotSender.Hashes.NEVER.reuseDigest(SESSION, key, new byte[]{1}),
+			"the default digest answer confirmed a declaration it never saw");
+	}
+
+	@Test
+	void aPlayerWhoMovedSinceTheLastTickReplansWhereAStillOneDoesNot() {
+		var at10 = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 1.0, 1.0, false);
+		var at11Moved = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 15.0, 1.0, false);
+		var at11Still = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 1.0, 1.0, false);
+		var first = new ChunkPos(2, 0);
+		var second = new ChunkPos(3, 0);
+		var view = List.of(first, second);
+
+		var moved = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+		var still = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+		for (var each : List.of(moved, still)) {
+			each.next(SESSION, null, at10, List.of(OWNED), view, Map.of());
+			each.next(SESSION, at10, at10, List.of(OWNED), view, Map.of());
+		}
+		var movedNext = moved.next(SESSION, at10, at11Moved, List.of(OWNED), view, Map.of());
+		var stillNext = still.next(SESSION, at10, at11Still, List.of(OWNED), view, Map.of());
+
+		assertTrue(movedNext.isPresent() && stillNext.isPresent(), "a plan with work left returned nothing");
+		assertEquals(OWNED, new ChunkPos(movedNext.orElseThrow().x(), movedNext.orElseThrow().z()),
+			"a player who moved did not replan from the ownership chunk");
+		assertEquals(second, new ChunkPos(stillNext.orElseThrow().x(), stillNext.orElseThrow().z()),
+			"a still player restarted the plan instead of carrying on");
+	}
+
+	@Test
+	void aHeldBackUnitSaysWhichUnitTookItsTurn() {
+		var chosen = new ChunkPos(2, 2);
+		var newer = new ChunkPos(3, 3);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			newer, new ChunkSnapshotSender.Boundary(11L, 3L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(chosen, newer));
+
+			assertEquals("[sync] unit held back for a newer unit session=" + SESSION
+				+ " chunk=2,2 tick=10 version=3 newer=3,3 newer_tick=11 newer_version=3",
+				capture.lines().getFirst().message(), "the hold was not reported with the boundaries it compared");
+		}
+	}
+
+	@Test
+	void aUnitCarryingAnIdentityAnotherUnitCarriesSaysSo() {
+		var first = new ChunkPos(2, 2);
+		var second = new ChunkPos(3, 3);
+		var shared = UUID.randomUUID();
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}, List.of(shared)));
+
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(first));
+			sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(second));
+
+			assertEquals("[sync] unit carries an identity another unit carries session=" + SESSION
+				+ " uuid=" + shared + " chunk=3,3 tick=10 version=3 other=2,2 other_tick=10 other_version=3",
+				capture.lines().getFirst().message(), "a shared identity was not reported");
+		}
 	}
 }

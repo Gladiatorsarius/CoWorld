@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.protocol.GroupPackets;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.GroupPackets.EntityGroupState;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -88,4 +90,24 @@ class SubServerGroupInstallTest {
 		});
 		assertEquals(List.of(2L), next, "the group that arrived mid-tail waits for the next one");
 	}
+
+	@Test
+	void aFailedInstallIsLoggedWithItsReasonAndAnsweredAsFailed() {
+		var intake = new SubServerGroupInstall(1);
+		assertTrue(intake.accept(group(1)));
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			var outcomes = intake.drainAtTickTail(group -> {
+				throw new IllegalStateException("boom");
+			});
+
+			assertEquals(List.of(SubServerGroupInstall.Outcome.FAILED), outcomes, "a throwing install is a failed one");
+			assertEquals(1, capture.lines().size(), "one line about the failure: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().contains("entity group install failed"), capture.lines().toString());
+			assertTrue(capture.lines().getFirst().message().contains("boom"), capture.lines().toString());
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
 }

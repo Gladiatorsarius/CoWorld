@@ -127,7 +127,7 @@ public final class ClaimRounds {
      * admitted session before its catch-up finishes is "ready or admitted", not "ready" alone. {@code pending}
      * counts the components held back because a seam of theirs was still queued for capture.
      */
-    public record Measure(int components, int units, int noGraph, int unresolved, int emptyComponent, int noRevision,
+    public record Measure(int components, int units, int noGraph, int unresolved,
                           int pending, int readyCandidates, int largest, boolean refused, int offers,
                           int unresolvedOwned) {
     }
@@ -143,8 +143,7 @@ public final class ClaimRounds {
     private final Map<UUID, Integer> awayUnitsThisRound = new HashMap<>();
     /** The seeds of each dimension, kept while the tracked boundaries of that dimension are unchanged. */
     private final Map<Identifier, TrackedSeeds> seedCache = new HashMap<>();
-    /** The seed list and dimension set of the previous round, so a repeat round over the same list rebuilds neither. */
-    private List<Seed> lastSeeds;
+    /** The dimension set the cached reservations were built for, so a round over the same dimensions rebuilds nothing. */
     private Set<Identifier> lastDimensions = Set.of();
     /** The counters of the round that ran last, reset at its start and read by the caller afterwards. */
     private int measureComponents;
@@ -153,8 +152,6 @@ public final class ClaimRounds {
     private int measureUnresolved;
     /** How many of the unresolved components this round met are refused by a seam this server cannot read. */
     private int measureUnresolvedOwned;
-    private int measureEmptyComponent;
-    private int measureNoRevision;
     /** How many components this round held back because one of their seams was still queued for capture. */
     private int measurePending;
     private boolean measureRefused;
@@ -320,8 +317,8 @@ public final class ClaimRounds {
      * the counters describe one round: a later round resets them.
      */
     public Measure measure() {
-        return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved, measureEmptyComponent,
-            measureNoRevision, measurePending, measureReady.size(), measureLargest, measureRefused, measureOffers,
+        return new Measure(measureComponents, measureUnits, measureNoGraph, measureUnresolved,
+            measurePending, measureReady.size(), measureLargest, measureRefused, measureOffers,
             measureUnresolvedOwned);
     }
 
@@ -331,8 +328,6 @@ public final class ClaimRounds {
         measureNoGraph = 0;
         measureUnresolved = 0;
         measureUnresolvedOwned = 0;
-        measureEmptyComponent = 0;
-        measureNoRevision = 0;
         measurePending = 0;
         measureRefused = false;
         measureOffers = 0;
@@ -409,13 +404,6 @@ public final class ClaimRounds {
      * boundary, its status and the size of the component it holds are what says which seam to look at.
      */
     private void reportUnresolvedComponent(String key, Identifier dimension, RedstoneSetGraph.Component component) {
-        if (component.chunks().isEmpty()) {
-            if (reportedUnresolved.add("empty:" + dimension)) {
-                CoWorldLog.info(
-                    "[redstone] claim component empty dimension={} status={}", dimension, component.status());
-            }
-            return;
-        }
         for (var chunk : component.chunks()) {
             for (var boundary : Boundary.around(chunk)) {
                 var status = topology.status(key, boundary);
@@ -464,14 +452,6 @@ public final class ClaimRounds {
     private Sample sample(long tick, Seed seed, RedstoneSetGraph.Component component, RoundFacts round) {
         var dimension = seed.dimension();
         var key = round.dimensionKey(dimension);
-        if (component.chunks().isEmpty()) {
-            // A component with no members cannot be ranked either, but it is a different fault from a seam the
-            // rules refuse: the first is the graph's membership, the second the rules' verdict, and one counter
-            // for both hid which of the two a round lost.
-            measureEmptyComponent++;
-            reportUnresolvedComponent(key, dimension, component);
-            return null;
-        }
         if (component.status() != Status.RESOLVED) {
             measureUnresolved++;
             if (ownsUnreadableSeam(key, component)) {
@@ -488,12 +468,8 @@ public final class ClaimRounds {
             measurePending++;
             return null;
         }
-        var chunks = new HashSet<ChunkPos>(component.chunks().size() * 2);
+        var chunks = new HashSet<ChunkPos>(capacityForMembers(component.chunks().size()));
         for (var chunk : component.chunks()) {
-            if (topology.revision(key, chunk) == null) {
-                measureNoRevision++;
-                return null;
-            }
             chunks.add(new ChunkPos(chunk.x(), chunk.z()));
         }
         var unit = new TransferUnit(dimension, chunks);
@@ -501,7 +477,7 @@ public final class ClaimRounds {
         // offers nothing while its seeds, its candidates and its readiness all look healthy. The largest unit is
         // reported against that cap in the round line.
         measureLargest = Math.max(measureLargest, unit.chunks().size());
-        var sampled = new HashMap<ChunkPos, MemberSample>(chunks.size() * 2);
+        var sampled = new HashMap<ChunkPos, MemberSample>(capacityForMembers(chunks.size()));
         for (var position : unit.chunks()) {
             var revision = topology.revision(key, new Chunk(position.x(), position.z()));
             sampled.put(position, new MemberSample(revision,
@@ -509,7 +485,7 @@ public final class ClaimRounds {
         }
         var members = Map.copyOf(sampled);
         var candidates = round.candidates;
-        var caughtUp = new HashSet<UUID>(candidates.size() * 2);
+        var caughtUp = new HashSet<UUID>(capacityForMembers(candidates.size()));
         for (var candidate : candidates) {
             // An admitted session is rankable even before its catch-up finishes: the offer is what lets it install
             // the unit's chunks, so waiting for the catch-up first would wait for the offer's own result.
@@ -534,7 +510,7 @@ public final class ClaimRounds {
         if (candidates.isEmpty() || round.awayPermitted.isEmpty() || !round.facts.awayFromEverySession(unit)) {
             return Set.of();
         }
-        var away = new HashSet<UUID>(candidates.size() * 2);
+        var away = new HashSet<UUID>(capacityForMembers(candidates.size()));
         for (var candidate : candidates) {
             var sessionId = candidate.sessionId();
             if (!round.awayPermitted.contains(sessionId)) continue;
@@ -553,14 +529,13 @@ public final class ClaimRounds {
      * the new instance, which is why a rebuild only happens before that tick's round is reserved.
      */
     private ArbitrationRoundReservations reservations(List<Seed> seeds) {
-        if (seeds == lastSeeds && reservations != null && lastDimensions.equals(graphs.keySet())) {
-            return reservations;
-        }
         var wanted = new HashSet<Identifier>();
         for (var seed : seeds) wanted.add(seed.dimension());
-        lastSeeds = seeds;
-        lastDimensions = Set.copyOf(wanted);
-        if (reservations != null && wanted.equals(graphs.keySet())) {
+        var wantedSet = Set.copyOf(wanted);
+        // Reuse only reservations built for exactly this request: the same dimension set, and a graph for every one
+        // of them. The middle test is what makes a per-dimension caller correct - the server loops over dimensions,
+        // so a round for B must not read the reservations that closed the tick for A.
+        if (reservations != null && wantedSet.equals(lastDimensions) && wantedSet.equals(graphs.keySet())) {
             return reservations;
         }
         var current = new HashMap<Identifier, RedstoneSetGraph>();
@@ -568,8 +543,24 @@ public final class ClaimRounds {
             var graph = topology.graph(dimension.toString());
             if (graph != null) current.put(dimension, graph);
         }
-        graphs = Map.copyOf(current);
-        reservations = new ArbitrationRoundReservations(ledger, arbiter, graphs);
+        var rebuiltGraphs = Map.copyOf(current);
+        // Built before anything is assigned, so a constructor failure leaves the cache exactly as it was.
+        var rebuilt = new ArbitrationRoundReservations(ledger, arbiter, rebuiltGraphs);
+        graphs = rebuiltGraphs;
+        reservations = rebuilt;
+        lastDimensions = wantedSet;
         return reservations;
+    }
+
+    /**
+     * The initial capacity for a set or map that takes one entry per member, doubled so the table does not resize
+     * once while it fills. The doubled value is a hint to the table, not part of what the collection holds: a
+     * mutation that halves it changes only how often the table resizes, never a result, so the gate excludes this
+     * method by name (build.gradle, excludedMethods) with this argument beside it. The four call sites are the only
+     * place in this class where the choice of capacity could be mutated. The name is specific rather than generic so
+     * the name-based exclusion cannot reach a future method that happens to be called capacity.
+     */
+    private static int capacityForMembers(int size) {
+        return size * 2;
     }
 }

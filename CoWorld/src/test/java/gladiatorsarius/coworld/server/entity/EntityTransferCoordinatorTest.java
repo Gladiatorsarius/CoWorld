@@ -8,6 +8,7 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Ownership;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
@@ -801,5 +802,239 @@ class EntityTransferCoordinatorTest {
 			states(true)));
 		assertEquals(3, delivery.sent.getFirst().members().size());
 		assertFalse(coordinator.mayTick(TRAILING));
+	}
+
+	@Test
+	void aGroupHeldBackByAPlayerPassengerSaysWhyInTheLog() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery,
+			(dimension, members) -> members);
+		var player = new UUID(0L, 0x44);
+		var roster = new Roster().at(LEAD, 1, 1).riding(LEAD, player);
+		roster.players.add(player);
+		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(OVERWORLD, 41, roster, committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+
+			assertEquals(List.of("INFO [entity] group not sent dimension=minecraft:overworld lead=" + LEAD
+				+ " reason=player passenger"), capture.lines().stream().map(Object::toString).toList(),
+				"the reason a group was not sent was not reported");
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+
+	@Test
+	void aSentGroupReportsWhatItSent() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(OVERWORLD, 41, horseAndRider(), committed.owns(new ChunkPos(0, 0), OFFLOADED),
+				states(true));
+
+			assertEquals(List.of("INFO [entity] group sent dimension=minecraft:overworld lead=" + LEAD
+				+ " members=2 tick=41 attempt=1"), capture.lines().stream().map(Object::toString).toList(),
+				"what was sent was not reported");
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aGroupWhoseMembersChangedInFlightIsReleasedAndSaysWhy() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var regrouped = new Roster().at(LEAD, 1, 1).at(RIDER, 2, 2).at(TRAILING, 3, 3).riding(LEAD, RIDER, TRAILING);
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(OVERWORLD, 42, regrouped, committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+
+			assertTrue(capture.lines().stream().map(Object::toString)
+				.anyMatch(line -> line.startsWith("INFO [entity] group released dimension=minecraft:overworld lead="
+					+ LEAD + " reason=")),
+				"a group whose members changed in flight was not reported as released: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aGroupWhoseDestinationMovedInFlightIsReleasedAndSaysWhy() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var moved = new Ownership(new SubServer(SESSION), 8);
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(OVERWORLD, 42, horseAndRider(), committed.owns(new ChunkPos(0, 0), moved),
+				states(true));
+
+			assertTrue(capture.lines().stream().map(Object::toString)
+				.anyMatch(line -> line.startsWith("INFO [entity] group released dimension=minecraft:overworld lead="
+					+ LEAD + " reason=destination moved")),
+				"a group whose destination moved was not reported as released: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void theLastAttemptOfAGroupSaysItWasAbandoned() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 39, horseAndRider(), committed, states(true));
+		var offloaded = committed.owns(new ChunkPos(0, 0), OFFLOADED);
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			long tick = 40;
+			for (int attempt = 1; attempt <= 4; attempt++) {
+				assertEquals(1, coordinator.tick(OVERWORLD, tick, horseAndRider(), offloaded, states(true)));
+				assertTrue(coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, tick, tick,
+					new SubServer(SESSION)));
+				tick += EntityTransferCoordinator.RETRY_TICKS;
+			}
+			assertEquals(0, coordinator.tick(OVERWORLD, tick - 10, new Roster(), offloaded, states(true)));
+			assertEquals(1, coordinator.tick(OVERWORLD, tick, horseAndRider(), offloaded, states(true)));
+			assertTrue(coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, tick, tick,
+				new SubServer(SESSION)));
+
+			assertEquals(List.of("INFO [entity] group abandoned dimension=minecraft:overworld lead=" + LEAD
+				+ " reason=refused"),
+				capture.lines().stream().map(Object::toString).filter(line -> line.contains("abandoned")).toList(),
+				"the last attempt of a group was not reported as abandoned: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aGroupTheProtocolCannotDescribeSaysItWasNotSentAndWhy() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		var hugeLead = new UUID(0L, 0x900);
+		var passengers = new UUID[GroupPackets.MAX_MEMBERS];
+		var roster = new Roster().at(hugeLead, 1, 1).at(LEAD, 145, 145);
+		for (int index = 0; index < passengers.length; index++) {
+			passengers[index] = new UUID(0L, 0x1000L + index);
+			roster.at(passengers[index], 2, 2);
+		}
+		roster.riding(hugeLead, passengers);
+		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(OVERWORLD, 41, roster,
+				committed.owns(new ChunkPos(0, 0), OFFLOADED).owns(new ChunkPos(9, 9), OFFLOADED), states(true));
+
+			assertEquals(List.of("INFO [entity] group not sent dimension=minecraft:overworld lead=" + hugeLead
+				+ " reason=too large"),
+				capture.lines().stream().map(Object::toString).filter(line -> line.contains("not sent")).toList(),
+				"a group the protocol cannot describe was not reported: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aHoldNobodyAnsweredIsReleasedAndSaysNoInstallCame() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.expire(41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS);
+
+			assertEquals(List.of("INFO [entity] group released dimension=minecraft:overworld lead=" + LEAD
+				+ " reason=no install"),
+				capture.lines().stream().map(Object::toString).filter(line -> line.contains("released")).toList(),
+				"a hold nobody answered was not reported: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aHoldInALevelThatStoppedBeingOffloadedIsReleasedAndSaysSo() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.releaseDimensionsNotIn(Set.of());
+
+			assertEquals(List.of("INFO [entity] group released dimension=minecraft:overworld lead=" + LEAD
+				+ " reason=no longer offloaded"),
+				capture.lines().stream().map(Object::toString).filter(line -> line.contains("released")).toList(),
+				"a hold in a level that stopped being offloaded was not reported: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aGroupOfExactlyTheProtocolMaximumTravels() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		var hugeLead = new UUID(0L, 0x900);
+		var passengers = new UUID[GroupPackets.MAX_MEMBERS - 1];
+		var roster = new Roster().at(hugeLead, 1, 1);
+		for (int index = 0; index < passengers.length; index++) {
+			passengers[index] = new UUID(0L, 0x1000L + index);
+			roster.at(passengers[index], 2, 2);
+		}
+		roster.riding(hugeLead, passengers);
+		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+
+		int begun = coordinator.tick(OVERWORLD, 41, roster,
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true));
+
+		assertEquals(1, begun, "a group of exactly the protocol maximum was refused");
+		assertEquals(hugeLead, delivery.sent.getFirst().lead());
+	}
+
+	@Test
+	void aGroupGoneExactlyTheAuthorityWindowIsStillRemembered() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+
+		long edge = 41 + EntityTransferCoordinator.AUTHORITY_WINDOW_TICKS;
+		assertEquals(0, coordinator.tick(OVERWORLD, edge, new Roster(), committed, states(true)));
+		assertEquals(1, coordinator.tick(OVERWORLD, edge + 1, horseAndRider(), committed, states(true)));
+
+		assertEquals(2, delivery.sent.size(),
+			"a member gone exactly the window is still remembered, so its return is a crossing");
 	}
 }

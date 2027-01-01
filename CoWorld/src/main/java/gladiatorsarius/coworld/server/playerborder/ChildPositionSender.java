@@ -107,7 +107,9 @@ public final class ChildPositionSender {
 		ChildPositionPublisher current = publisher;
 		ServerPlayer simulated = player;
 		if (current == null || simulated == null) return false;
-		return current.publish(simulated, tick, position -> sends.frame(frame(position)));
+		return current.publish(new PlayerPosition(current.sessionId(), simulated.getUUID(), tick, simulated.getX(),
+			simulated.getY(), simulated.getZ(), simulated.getYRot(), simulated.getXRot()),
+			position -> sends.frame(frame(position)));
 	}
 
 	/** One position as the link carries it. */

@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.ownership;
 import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -78,6 +79,168 @@ class ClaimRoundsTest {
 
         assertTrue(rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of())).isEmpty());
         assertSame(INSTANCE, ledger.ownership(WORLD, A_POS).owner());
+    }
+
+    @Test
+    void aSeamTowardAChunkThisServerOwnsButDoesNotTrackIsReportedAsUnreadable() {
+        // A neighbour this server retired but still owns is not the region edge: no capture on this server can ever
+        // produce its band, so the seam refuses and the round says which kind of refusal it is.
+        var left = new Chunk(20, 20);
+        var right = new Chunk(21, 20);
+        topology.observe(DIMENSION, -64, 384, left);
+        topology.observe(DIMENSION, -64, 384, right);
+        topology.ownedElsewhere((dimension, chunk) -> chunk.equals(left));
+        topology.retire(DIMENSION, left);
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            var offers = rounds.round(100, true, List.of(new Seed(WORLD, new ChunkPos(right.x(), right.z()))),
+                facts(Set.of(SESSION), Map.of()));
+
+            assertTrue(offers.isEmpty(), "an unreadable seam ranks nothing");
+            var measure = rounds.measure();
+            assertTrue(measure.unresolved() > 0, "the component is unresolved, got " + measure);
+            assertTrue(measure.unresolvedOwned() > 0,
+                "the refusal is one this server can never read, not a capture that has not happened yet: " + measure);
+            var line = capture.lines().stream().map(Object::toString).toList().getFirst();
+            assertTrue(line.contains("first_tracked=false") && line.contains("first_owned=true")
+                    && line.contains("second_tracked=true"),
+                "the line says the untracked side is the one this server owns: " + line);
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
+    void aSeamTowardAnOwnedChunkOnTheOtherSideIsReportedToo() {
+        // The same rule, with the untracked owner on the boundary's second side: the guard names both sides
+        // separately, so a seam that is unreadable only on the second one must still be reported.
+        var left = new Chunk(30, 30);
+        var right = new Chunk(31, 30);
+        topology.observe(DIMENSION, -64, 384, left);
+        topology.observe(DIMENSION, -64, 384, right);
+        topology.ownedElsewhere((dimension, chunk) -> chunk.equals(right));
+        topology.retire(DIMENSION, right);
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            var offers = rounds.round(100, true, List.of(new Seed(WORLD, new ChunkPos(left.x(), left.z()))),
+                facts(Set.of(SESSION), Map.of()));
+
+            assertTrue(offers.isEmpty(), "an unreadable seam ranks nothing");
+            assertTrue(rounds.measure().unresolvedOwned() > 0,
+                "the refusal is one this server can never read: " + rounds.measure());
+            var line = capture.lines().stream().map(Object::toString).toList().getFirst();
+            assertTrue(line.contains("first_tracked=true") && line.contains("second_tracked=false")
+                    && line.contains("second_owned=true"),
+                "the line says the second side is the one this server owns and does not track: " + line);
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
+    void oneRoundClosesTheTickUntilTheReservationsAreRebuiltForANewDimension() {
+        resolveBothSides();
+        var seeds = List.of(new Seed(WORLD, A_POS));
+        var withOtherDimension = List.of(new Seed(WORLD, A_POS),
+            new Seed(Identifier.withDefaultNamespace("the_nether"), A_POS));
+
+        assertTrue(rounds.round(100, true, seeds, facts(Set.of(SESSION), Map.of())).isPresent(),
+            "the first round of a tick reserves");
+        assertTrue(rounds.round(100, true, seeds, facts(Set.of(SESSION), Map.of())).isEmpty(),
+            "the tick stays closed while the reservations that closed it are still in hand, which is what keeps one"
+                + " tick from reserving twice");
+        assertTrue(rounds.round(100, true, withOtherDimension, facts(Set.of(SESSION), Map.of())).isPresent(),
+            "a round that names a dimension the reservations were not built for rebuilds them, and a rebuilt"
+                + " reservations object has not closed the tick yet");
+    }
+
+    @Test
+    void theSeedListIsReusedWhileTheTrackedBoundariesHoldAndRebuiltWhenTheyChange() {
+        resolveBothSides();
+
+        var first = rounds.seeds(WORLD);
+        assertFalse(first.isEmpty(), "a resolved topology has seeds");
+        assertEquals(first.size(), new HashSet<>(first).size(),
+            "a chunk appears once however many tracked boundaries join it");
+        assertTrue(first.stream().allMatch(seed -> seed.dimension().equals(WORLD)));
+        assertSame(first, rounds.seeds(WORLD),
+            "an unchanged topology reads the list it built rather than rebuilding it");
+
+        topology.observe(DIMENSION, -64, 384, new Chunk(1, -2));
+        var rebuilt = rounds.seeds(WORLD);
+        assertNotSame(first, rebuilt, "a topology that changed rebuilds the list");
+        assertEquals(first.size() + 1, rebuilt.size(),
+            "the chunk that started being tracked is one more seed, and only one");
+    }
+
+    @Test
+    void aUnitThatWonNothingSaysWhyWithEveryFieldThatSaysWhereToLook() {
+        resolveBothSides();
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(), Map.of()));
+            var firstRound = capture.lines().stream().map(Object::toString).toList();
+            rounds.round(101, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(), Map.of()));
+
+            // The revision versions come from the shared topology clock and the unit's chunks come out of a set, so
+            // the fields are asserted by presence rather than by a pinned whole line: a pinned version or chunk order
+            // would only hold while no other test had advanced the clock or built the same set first.
+            var lines = capture.lines().stream().map(Object::toString).toList();
+            assertEquals(1, firstRound.size(),
+                "the first round that won nothing writes the line, not the second: " + firstRound);
+            assertEquals(1, lines.size(),
+                "a second round on the same unit adds nothing: " + lines);
+            var line = firstRound.getFirst();
+            assertTrue(line.startsWith("INFO [ownership] claim unit unranked"
+                    + " unit=TransferUnit[dimension=minecraft:overworld, chunks=[["),
+                "the line names the unit: " + line);
+            assertTrue(line.contains("chunks=2 nearest=0 radius=8 caught_up=false reserved=false"),
+                "the line says the unit's size, the nearest candidate, the radius, that the session was not caught up"
+                    + " and that no member is reserved: " + line);
+            assertTrue(line.contains("owned=INSTANCE@0,INSTANCE@0"), "the line names each member's owner: " + line);
+            assertTrue(line.contains("revisions=[") && line.contains("[-2, -2]@Revision[generation=")
+                    && line.contains("[-1, -2]@Revision[generation="),
+                "the line names each member's revision beside its chunk: " + line);
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
+    void anUnprovenSeamIsReportedWithEveryFieldThatSaysWhereToLook() {
+        // A seam no other test in this JVM reports: the "one line per boundary" memory is process-wide, so a test
+        // that reuses another test's boundary sees nothing and would prove nothing.
+        var left = new Chunk(10, 10);
+        var right = new Chunk(11, 10);
+        var seam = new Boundary(left, right);
+        topology.observe(DIMENSION, -64, 384, left);
+        topology.observe(DIMENSION, -64, 384, right);
+        topology.accept(new Summary(DIMENSION, seam, left, new Revision(0, 1), ID, -64, 320, Map.of()));
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            var seed = new Seed(WORLD, new ChunkPos(left.x(), left.z()));
+            var first = rounds.round(100, true, List.of(seed), facts(Set.of(SESSION), Map.of()));
+            var second = rounds.round(101, true, List.of(seed), facts(Set.of(SESSION), Map.of()));
+
+            assertTrue(first.isEmpty() && second.isEmpty(), "an unproven seam ranks nothing in either round");
+            assertEquals(List.of("INFO [redstone] claim component unresolved dimension=minecraft:overworld"
+                    + " status=MISSING boundary=Boundary[first=Chunk[x=10, z=10], second=Chunk[x=11, z=10]] chunks=1"
+                    + " first_tracked=true first_summary=true first_owned=false"
+                    + " second_tracked=true second_summary=false second_owned=false queued=0 visits=0"),
+                capture.lines().stream().map(Object::toString).toList(),
+                "an unproven seam is named with the side whose summary is missing, and a second round on the same "
+                    + "seam adds nothing: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
     }
 
     @Test
@@ -164,8 +327,6 @@ class ClaimRoundsTest {
         assertEquals(0, measure.units(), "no unit was sampled");
         assertEquals(0, measure.noGraph(), "the dimension is tracked, so the graph exists");
         assertTrue(measure.unresolved() > 0, "the counter must name the unresolved component, got " + measure);
-        assertEquals(0, measure.emptyComponent(),
-            "an unresolved component has members, so it must not be counted as an empty one: " + measure);
         assertEquals(0, measure.unresolvedOwned(),
             "both sides are tracked here, so the seam is a capture that has not happened yet, not one a unit owns: "
                 + measure);
@@ -222,7 +383,7 @@ class ClaimRoundsTest {
         assertEquals(1, measure.readyCandidates(), "the claimant the readiness answered for is counted");
         assertEquals(1, measure.offers(), "the offer the round reserved is counted");
         assertFalse(measure.refused(), "a reserved round was not refused");
-        assertEquals(0, measure.noGraph() + measure.unresolved() + measure.noRevision(),
+        assertEquals(0, measure.noGraph() + measure.unresolved(),
             "nothing was skipped, got " + measure);
         assertEquals(offers.getFirst().offer().unit().chunks().size(), measure.largest(),
             "the largest sampled unit is the one that was offered");

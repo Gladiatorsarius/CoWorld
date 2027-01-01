@@ -234,4 +234,16 @@ class ServerCaptureBudgetTest {
 
 		assertFalse(budget.tracked(session));
 	}
+
+	@Test
+	void refundingTickZeroIsAllowedAndDoesNotUnspendAnotherTick() {
+		var budget = new ServerCaptureBudget();
+		assertTrue(budget.tryTake(10L));
+
+		budget.refund(0L);
+
+		assertTrue(budget.spent(10L), "a refund for a tick the budget never reached un-spent this one");
+		assertThrows(IllegalArgumentException.class, () -> budget.refund(-1L));
+	}
+
 }

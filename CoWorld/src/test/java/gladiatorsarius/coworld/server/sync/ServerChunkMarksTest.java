@@ -195,6 +195,23 @@ class ServerChunkMarksTest {
 	}
 
 	@Test
+	void aSecondTickSourceDoesNotForgetTheFirst() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		Object first = new Object();
+		Object second = new Object();
+		ServerChunkMarks.registerTickSource(first, DIMENSION);
+		ServerChunkMarks.registerTickSource(second, DIMENSION);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.onScheduledTick(first, new net.minecraft.core.BlockPos(16, 5, 16));
+
+		assertEquals(Set.of(ServerChunkMarks.Family.SCHEDULED_TICK), marks.marked(CHUNK),
+			"registering a second tick source forgot the first");
+		ServerChunkMarks.clear();
+	}
+
+	@Test
 	void aScheduledTickFromAnUnknownContainerMarksNothing() {
 		var marks = new ServerChunkMarks();
 		ServerChunkMarks.install(marks);

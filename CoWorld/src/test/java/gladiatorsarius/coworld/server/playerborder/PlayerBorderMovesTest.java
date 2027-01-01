@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerBorderMovesTest {
@@ -23,6 +24,17 @@ class PlayerBorderMovesTest {
 
 	private final Map<ChunkPos, TransferUnit> units = new HashMap<>();
 	private final PlayerBorderMoves moves = new PlayerBorderMoves();
+
+	@Test
+	void theLedgerSeamIsTheLedgersOwnAnswer() {
+		var ledger = new OwnershipLedger(10);
+
+		var units = PlayerBorderMoves.unitsOf(ledger);
+
+		assertNotNull(units);
+		assertEquals(ledger.unitAt(OVERWORLD, FROM), units.unitAt(OVERWORLD, FROM));
+		assertEquals(Optional.empty(), units.unitAt(OVERWORLD, FROM));
+	}
 
 	@Test
 	void aCrossingOutOfOneUnitAndIntoAnotherMovesBoth() {
