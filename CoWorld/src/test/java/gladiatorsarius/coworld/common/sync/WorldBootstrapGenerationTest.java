@@ -29,6 +29,18 @@ class WorldBootstrapGenerationTest {
 	}
 
 	@Test
+	void aGenerationIsTheFoldOfTheDigestOverNamesSizesAndTimes() throws Exception {
+		Path save = save();
+		FileTime fixed = FileTime.fromMillis(1_700_000_000_000L);
+		Files.setLastModifiedTime(save.resolve("level.dat"), fixed);
+		Files.setLastModifiedTime(save.resolve("players").resolve("player.dat"), fixed);
+
+		// Names, sizes and times are the whole input, so a fixed save has one generation forever: this is the value a
+		// staging compares against, and it must not drift with a change to the fold.
+		assertEquals(4704764531942939992L, new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed());
+	}
+
+	@Test
 	void theSameSaveReportsTheSameGeneration() throws Exception {
 		Path save = save();
 
