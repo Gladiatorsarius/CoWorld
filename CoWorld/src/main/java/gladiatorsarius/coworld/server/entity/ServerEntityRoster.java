@@ -9,6 +9,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Leashable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -33,33 +34,30 @@ public final class ServerEntityRoster implements EntityTransferCoordinator.Roste
 	private final List<Riding> riding = new ArrayList<>();
 	private final List<Leash> leashes = new ArrayList<>();
 
-	private ServerEntityRoster(ServerLevel level) {
-		for (ServerPlayer player : level.players()) players.add(player.getUUID());
+	private ServerEntityRoster(Collection<UUID> playerIds, List<View> entities) {
+		players.addAll(playerIds);
 		// One read of the level for both walks: the entities are the same list twice, and a level is read every tick.
-		var entities = level.getAllEntities();
-		for (Entity entity : entities) {
-			if (entity instanceof ServerPlayer || entity.isRemoved()) continue;
-			nonPlayers.put(entity.getUUID(), new Position(entity.getX(), entity.getZ()));
+		for (View entity : entities) {
+			if (entity.player() || entity.removed()) continue;
+			nonPlayers.put(entity.uuid(), new Position(entity.x(), entity.z()));
 		}
 		// A link whose other end this level does not hold is not a link the group rules can follow: they refuse a
 		// whole topology over it, which would leave this level unreconciled. So both ends are checked against what was
 		// read, and a link with an end that is not here is left out. A fence knot is an entity and is kept: a group
 		// leashed to one travels with it, exactly as it does for any other holder.
-		for (Entity entity : entities) {
-			if (entity instanceof ServerPlayer || entity.isRemoved()) continue;
-			var passengers = entity.getPassengers();
+		for (View entity : entities) {
+			if (entity.player() || entity.removed()) continue;
+			var passengers = entity.passengers();
 			if (!passengers.isEmpty()) {
 				var ids = new ArrayList<UUID>(passengers.size());
-				for (Entity passenger : passengers) {
-					if (holds(passenger.getUUID())) ids.add(passenger.getUUID());
+				for (UUID passenger : passengers) {
+					if (holds(passenger)) ids.add(passenger);
 				}
-				if (!ids.isEmpty()) riding.add(new Riding(entity.getUUID(), ids));
+				if (!ids.isEmpty()) riding.add(new Riding(entity.uuid(), ids));
 			}
-			if (entity instanceof Leashable leashable) {
-				var holder = leashable.getLeashHolder();
-				if (holder != null && holds(holder.getUUID())) {
-					leashes.add(new Leash(entity.getUUID(), holder.getUUID()));
-				}
+			var holder = entity.leashHolder();
+			if (holder != null && holds(holder)) {
+				leashes.add(new Leash(entity.uuid(), holder));
 			}
 		}
 	}
@@ -71,7 +69,76 @@ public final class ServerEntityRoster implements EntityTransferCoordinator.Roste
 
 	/** Take one dimension's entities as they stand now. */
 	public static ServerEntityRoster of(ServerLevel level) {
-		return new ServerEntityRoster(Objects.requireNonNull(level, "level"));
+		Objects.requireNonNull(level, "level");
+		var playerIds = new ArrayList<UUID>();
+		for (ServerPlayer player : level.players()) playerIds.add(player.getUUID());
+		var entities = new ArrayList<View>();
+		for (Entity entity : level.getAllEntities()) entities.add(new LevelView(entity));
+		return of(playerIds, entities);
+	}
+
+	/** The same classification over entities a test can build, with the level read left to the caller. */
+	static ServerEntityRoster of(Collection<UUID> playerIds, List<View> entities) {
+		return new ServerEntityRoster(List.copyOf(playerIds), List.copyOf(entities));
+	}
+
+	/** One entity as the roster reads it: what the level holds, without the level. */
+	interface View {
+		UUID uuid();
+
+		boolean player();
+
+		boolean removed();
+
+		double x();
+
+		double z();
+
+		List<UUID> passengers();
+
+		UUID leashHolder();
+	}
+
+	/** The view of a live entity, read when the classification asks for it and not before. */
+	private record LevelView(Entity entity) implements View {
+		@Override
+		public UUID uuid() {
+			return entity.getUUID();
+		}
+
+		@Override
+		public boolean player() {
+			return entity instanceof ServerPlayer;
+		}
+
+		@Override
+		public boolean removed() {
+			return entity.isRemoved();
+		}
+
+		@Override
+		public double x() {
+			return entity.getX();
+		}
+
+		@Override
+		public double z() {
+			return entity.getZ();
+		}
+
+		@Override
+		public List<UUID> passengers() {
+			var passengers = entity.getPassengers();
+			var ids = new ArrayList<UUID>(passengers.size());
+			for (Entity passenger : passengers) ids.add(passenger.getUUID());
+			return ids;
+		}
+
+		@Override
+		public UUID leashHolder() {
+			var holder = entity instanceof Leashable leashable ? leashable.getLeashHolder() : null;
+			return holder == null ? null : holder.getUUID();
+		}
 	}
 
 	@Override
