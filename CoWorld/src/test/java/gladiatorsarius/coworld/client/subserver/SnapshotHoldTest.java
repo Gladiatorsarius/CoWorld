@@ -120,6 +120,51 @@ class SnapshotHoldTest {
 		assertEquals(1, hold.take(0).size() + hold.size(), "a take of zero takes nothing");
 	}
 
+	@Test
+	void aHoldNeedsAPositiveCapacity() {
+		org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new SnapshotHold(0));
+	}
+
+	@Test
+	void aNewPreferenceReplacesTheOldOne() {
+		var hold = new SnapshotHold(8);
+		hold.prefer(WORLD, List.of(new net.minecraft.world.level.ChunkPos(1, 1)));
+		hold.prefer(WORLD, List.of(new net.minecraft.world.level.ChunkPos(2, 2)));
+		hold.hold(snapshot(1, 1, 1));
+
+		assertFalse(hold.holdsPreferred(), "the first preference is gone once a second one names the unit");
+	}
+
+	@Test
+	void takeStopsExactlyAtItsLimit() {
+		var hold = new SnapshotHold(8);
+		hold.prefer(WORLD, List.of(new net.minecraft.world.level.ChunkPos(1, 1),
+			new net.minecraft.world.level.ChunkPos(2, 2)));
+		hold.hold(snapshot(1, 1, 1));
+		hold.hold(snapshot(2, 2, 2));
+		hold.hold(snapshot(3, 3, 3));
+
+		assertEquals(1, hold.take(1).size(), "the preferred pass stops at the limit");
+		assertEquals(2, hold.take(2).size(), "the arrival pass stops at the limit");
+	}
+
+	@Test
+	void aTakeReportsWhatItHeldWhenDebugIsOn() {
+		var hold = new SnapshotHold(4);
+		hold.hold(snapshot(1, 1, 1));
+		gladiatorsarius.coworld.client.log.CoWorldLog.configure("debug");
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldClient")) {
+			hold.take(4);
+
+			assertEquals("INFO", log.only("[subserver] hold take"));
+			// A take of nothing returns before it looks at the hold, so it says nothing.
+			assertTrue(hold.take(0).isEmpty());
+			assertEquals(1, log.lines().size(), log.lines().toString());
+		} finally {
+			gladiatorsarius.coworld.client.log.CoWorldLog.configure("info");
+		}
+	}
+
 	private static SnapshotPackets.Snapshot snapshot(int x, int z, long version) {
 		return new SnapshotPackets.Snapshot(SESSION, WORLD, x, z, 0L, version, 0L, new byte[] {1});
 	}

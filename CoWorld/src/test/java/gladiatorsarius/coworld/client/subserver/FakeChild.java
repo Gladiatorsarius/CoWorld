@@ -6,7 +6,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 /** A child process the test controls, so supervision is checked without starting a JVM. */
-final class FakeChild extends Process {
+class FakeChild extends Process {
 	private final InputStream stdout;
 	private final InputStream stderr;
 	private final Stdin stdin = new Stdin();
@@ -16,6 +16,7 @@ final class FakeChild extends Process {
 	private volatile int exitCode;
 	private volatile boolean destroyed;
 	private volatile boolean destroyedForcibly;
+	private boolean staysAliveWhenForced;
 
 	FakeChild(String stdoutText, String stderrText, boolean exitsOnStdinClose, boolean exitsOnDestroy) {
 		this(new ByteArrayInputStream(stdoutText.getBytes(StandardCharsets.UTF_8)),
@@ -86,10 +87,17 @@ final class FakeChild extends Process {
 		}
 	}
 
+	/** A child that does not go away even when it is killed, so the parent's forced-kill path is reached. */
+	void staysAliveWhenForced() {
+		this.staysAliveWhenForced = true;
+	}
+
 	@Override
 	public Process destroyForcibly() {
 		destroyedForcibly = true;
-		alive = false;
+		if (!staysAliveWhenForced) {
+			alive = false;
+		}
 		return this;
 	}
 

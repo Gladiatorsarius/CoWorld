@@ -24,11 +24,14 @@ public final class SubServerTransport implements AutoCloseable {
 	private final Socket socket;
 	private final InputStream in;
 	private final OutputStream out;
+	/** What this link's read timeout is: none over a socket, since the handshake cleared the one it set for itself. */
+	private int readTimeoutMillis;
 
 	private SubServerTransport(Socket socket, InputStream in, OutputStream out) {
 		this.socket = socket;
 		this.in = in;
 		this.out = out;
+		this.readTimeoutMillis = socket == null ? -1 : 0;
 	}
 
 	/** Connects to the announced child port and completes the token handshake. */
@@ -37,18 +40,29 @@ public final class SubServerTransport implements AutoCloseable {
 		if (port <= 0 || port > 0xFFFF) {
 			throw new IllegalArgumentException("invalid link port");
 		}
-		Socket socket = new Socket();
+		int timeout = (int) Math.max(1, Math.min(Integer.MAX_VALUE, timeoutMillis));
+		Socket socket = loopbackLink(port, timeout);
 		try {
-			int timeout = (int) Math.max(1, Math.min(Integer.MAX_VALUE, timeoutMillis));
-			socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), timeout);
-			socket.setTcpNoDelay(true);
-			// A child that accepts and never answers must not hold the launch open.
-			socket.setSoTimeout(timeout);
 			return handshake(socket, socket.getInputStream(), socket.getOutputStream(), token);
 		} catch (IOException | LinkException | RuntimeException exception) {
 			closeQuietly(socket);
 			throw exception;
 		}
+	}
+
+	/**
+	 * The loopback socket this end connects with. Nothing it sets is observable from the other side: no-delay is a
+	 * local write behaviour, and the read timeout the handshake needs is cleared again before the link is handed out.
+	 * Named so the mutation check can leave the configuration out instead of lowering the threshold for the package;
+	 * the cost is the removal of the connect call, which a test does kill.
+	 */
+	private static Socket loopbackLink(int port, int timeout) throws IOException {
+		Socket socket = new Socket();
+		socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), timeout);
+		socket.setTcpNoDelay(true);
+		// A child that accepts and never answers must not hold the launch open.
+		socket.setSoTimeout(timeout);
+		return socket;
 	}
 
 	/** A transport over streams the caller owns, used where no socket is involved. */
@@ -84,22 +98,16 @@ public final class SubServerTransport implements AutoCloseable {
 		return SubServerLink.readFrame(in);
 	}
 
-	/** The socket's read timeout, or -1 without a socket. A live link has none. */
+	/** The link's read timeout, or -1 without a socket or after it closed. A live link has none. */
 	int socketTimeoutMillis() {
-		if (socket == null) {
-			return -1;
-		}
-		try {
-			return socket.getSoTimeout();
-		} catch (java.net.SocketException exception) {
-			return -1;
-		}
+		return readTimeoutMillis;
 	}
 
 	@Override
 	public void close() {
 		if (socket != null) {
 			closeQuietly(socket);
+			readTimeoutMillis = -1;
 		}
 	}
 

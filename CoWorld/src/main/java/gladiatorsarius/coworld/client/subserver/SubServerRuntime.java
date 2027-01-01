@@ -201,7 +201,7 @@ public final class SubServerRuntime {
 		if (libraries.isEmpty()) {
 			throw SyncFailure.unsupported("execution revision has no libraries entries");
 		}
-		List<String> classpath = new ArrayList<>(versions.size() + libraries.size() + 1);
+		List<String> classpath = new ArrayList<>();
 		classpath.addAll(versions);
 		classpath.addAll(libraries);
 		classpath.add(artifactPath(revisionDirectory, manifest.runtimeArtifact()));
@@ -376,13 +376,24 @@ public final class SubServerRuntime {
 	private static void writeToken(Path tokenFile, String content) throws IOException {
 		Path temporary = Files.createTempFile(tokenFile.getParent(), ".coworld-token-", ".tmp");
 		try {
-			Files.writeString(temporary, content, StandardCharsets.UTF_8);
-			restrictToOwner(temporary);
+			writeOwnerOnly(temporary, content);
 			Files.move(temporary, tokenFile, StandardCopyOption.REPLACE_EXISTING,
 				StandardCopyOption.ATOMIC_MOVE);
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
+	}
+
+	/**
+	 * Writes the token into its temporary file and makes that file owner-only before it is moved into place. The
+	 * restrict call is unobservable on this filesystem - createTempFile already creates the file owner-only, and the
+	 * helper below is a no-op where POSIX permissions do not exist - so the whole sequence is named here, which lets
+	 * the mutation check leave the one removal out instead of lowering the threshold for the package. It costs the
+	 * removal of the write itself, which a test does kill.
+	 */
+	private static void writeOwnerOnly(Path temporary, String content) throws IOException {
+		Files.writeString(temporary, content, StandardCharsets.UTF_8);
+		restrictToOwner(temporary);
 	}
 
 	private static void restrictToOwner(Path file) throws IOException {

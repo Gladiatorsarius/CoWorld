@@ -89,7 +89,7 @@ public final class ClientSubServerHost implements AutoCloseable {
 		current.set(lifecycle);
 		lifecycle.planned();
 		if (session == null) {
-			lifecycle.close();
+			// Nothing to close: launch is what starts the child and stores the pin, and it has not run yet.
 			current.compareAndSet(lifecycle, null);
 			release(plan);
 			throw new IllegalStateException("no accepted session to send the child");
