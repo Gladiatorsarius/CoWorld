@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.server.deltasync;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -41,6 +42,22 @@ class PlayerInputActionTest {
 
 		assertTrue(seen.get(), "the action's own thread sees the mark");
 		assertFalse(PlayerInputAction.active(), "a write on this thread is not that action's");
+	}
+
+	@Test
+	void thePlayerOfAnActionInProgressIsTheOneWhoStartedIt() {
+		var player = new UUID(0L, 77L);
+		PlayerInputAction.begin(player, 9L);
+		try {
+			assertEquals(player, PlayerInputAction.player());
+		} finally {
+			PlayerInputAction.end();
+		}
+	}
+
+	@Test
+	void askingForAPlayerOutsideAnActionIsRefused() {
+		assertThrows(IllegalStateException.class, PlayerInputAction::player);
 	}
 
 	@Test
