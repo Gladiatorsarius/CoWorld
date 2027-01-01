@@ -3,6 +3,8 @@ package gladiatorsarius.coworld.server.sync;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
+import gladiatorsarius.coworld.common.log.CoWorldLog;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
@@ -38,11 +40,107 @@ class ServerChunkSnapshotChainTest {
 			"a second read of the same object sees it, so an installed cycle and a snapshot share one boundary");
 	}
 
+	@Test
+	void theChainReportsItsCompletedTick() {
+		var fixture = new Fixture();
+
+		assertEquals(7L, fixture.chain.completedTick());
+	}
+
+	@Test
+	void settleAndResendIgnoreAMissingArgument() {
+		var fixture = new Fixture();
+
+		assertDoesNotThrow(() -> fixture.chain.settleDeclared(null, DIMENSION, CENTER));
+		assertDoesNotThrow(() -> fixture.chain.settleDeclared(SESSION, null, CENTER));
+		assertDoesNotThrow(() -> fixture.chain.settleDeclared(SESSION, DIMENSION, null));
+		assertDoesNotThrow(() -> fixture.chain.resend(null, DIMENSION, CENTER));
+		assertDoesNotThrow(() -> fixture.chain.resend(SESSION, null, CENTER));
+		assertDoesNotThrow(() -> fixture.chain.resend(SESSION, DIMENSION, null));
+	}
+
+	@Test
+	void aCaptureThatThrowsIsRefusedInsteadOfEscapingTheTick() {
+		var fixture = new Fixture();
+		fixture.captureThrows = true;
+		fixture.chain.join(SESSION);
+
+		assertDoesNotThrow(() -> fixture.chain.tick(fixture.sends));
+
+		assertTrue(fixture.sent.isEmpty(), "a capture that threw still sent a snapshot");
+		assertTrue(fixture.chain.versions().boundary(CHUNK).isEmpty(),
+			"a capture that threw left its anchor behind");
+	}
+
+	@Test
+	void aSentSnapshotSeedsTheListenerAndADefaultListenerIsSilent() {
+		var fixture = new Fixture();
+		var seeded = new ArrayList<String>();
+		fixture.chain.onSeeded((session, dimension, chunk, completedTick, version) ->
+			seeded.add(session + "/" + completedTick + "/" + version));
+		fixture.chain.join(SESSION);
+		fixture.chain.tick(fixture.sends);
+
+		assertEquals(List.of(SESSION + "/7/0"), seeded, "a sent snapshot did not seed the listener");
+
+		var silent = new Fixture();
+		silent.chain.onSeeded(null);
+		silent.chain.join(SESSION);
+		assertDoesNotThrow(() -> silent.chain.tick(silent.sends));
+	}
+
+	@Test
+	void settlingAStreamedChunkReusesItsDigest() {
+		var fixture = new Fixture();
+		fixture.chain.join(SESSION);
+		fixture.chain.tick(fixture.sends);
+		assertEquals(1, fixture.sent.size());
+
+		fixture.chain.settleDeclared(SESSION, DIMENSION, CENTER);
+
+		assertEquals(List.of(CHUNK), fixture.reused, "settling a streamed chunk did not reuse its digest");
+	}
+
+	@Test
+	void aCaptureThatThrowsIsLoggedAndDeclined() {
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			var fixture = new Fixture();
+			fixture.captureThrows = true;
+			fixture.chain.join(SESSION);
+			fixture.chain.tick(fixture.sends);
+
+			assertTrue(capture.lines().stream().anyMatch(line -> line.message().contains("capture threw")),
+				capture.lines().toString());
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void aResentChunkIsOfferedAgainInsideTheResendWindow() {
+		var fixture = new Fixture();
+		fixture.preparing = List.of(CENTER);
+		fixture.chain.join(SESSION);
+		fixture.chain.tick(fixture.sends);
+		assertEquals(1, fixture.sent.size());
+		fixture.tick = 8L;
+		fixture.chain.tick(fixture.sends);
+		assertEquals(1, fixture.sent.size(), "the resend window did not suppress a second snapshot");
+
+		fixture.chain.resend(SESSION, DIMENSION, CENTER);
+		fixture.tick = 9L;
+		fixture.chain.tick(fixture.sends);
+
+		assertEquals(2, fixture.sent.size(), "a resent chunk was not offered again inside the window");
+	}
+
 	/** One assembled chain, its fakes and what it sent. */
 	private static final class Fixture {
 		private final ServerChunkMarks marks = new ServerChunkMarks();
 		private final List<SnapshotPackets.Snapshot> sent = new ArrayList<>();
 		private final List<ChunkHashComparer.ChunkKey> captured = new ArrayList<>();
+		private final List<ChunkHashComparer.ChunkKey> reused = new ArrayList<>();
 		private final SessionSnapshots.Sends sends = (session, snapshot) -> sent.add(snapshot);
 		private long tick = 7L;
 		private boolean ownsTheChunk = true;
@@ -57,12 +155,15 @@ class ServerChunkSnapshotChainTest {
 		private int ownershipLookups;
 		/** How many capture attempts still refuse before the fixture's capture starts producing bytes. */
 		private int refusalsLeft;
+		private boolean captureThrows;
+		private List<ChunkPos> preparing = List.of();
 		private ServerChunkSnapshotChain chain;
 
 		private Fixture() {
 			chain = new ServerChunkSnapshotChain(() -> tick,
 				(chunk, boundary) -> {
 					captured.add(chunk);
+					if (captureThrows) throw new IllegalStateException("unreadable");
 					if (refusalsLeft > 0) {
 						refusalsLeft--;
 						return ChunkSnapshotSender.Captures.Captured.declined(false);
@@ -94,12 +195,28 @@ class ServerChunkSnapshotChainTest {
 					}
 
 					@Override
+					public List<ChunkPos> preparing(UUID session, Identifier dimension) {
+						return preparing;
+					}
+
+					@Override
 					public BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick) {
 						return hasSample
 							? new BackgroundSyncQueue.PlayerSample(completedTick, sampleDimension, sampleX, sampleZ,
 								false) : null;
 					}
-				}, marks);
+				}, marks, new ChunkSnapshotSender.Hashes() {
+					@Override
+					public boolean reuse(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical) {
+						return false;
+					}
+
+					@Override
+					public boolean reuseDigest(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] digest) {
+						reused.add(chunk);
+						return false;
+					}
+				});
 		}
 
 		private void tick() {
