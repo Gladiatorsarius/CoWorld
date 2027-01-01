@@ -41,15 +41,20 @@ public final class MovementTriggerDisconnectGameTest {
 		var start = helper.absolutePos(new BlockPos(8, 100, 8));
 		player.setPos(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
 		var trigger = CoWorldServer.movementTrigger();
+		// The trigger is the server's own, so another case in the same batch may already have sampled a player into it:
+		// this case starts from the count it found, and drops its own player first so the sample below is a join.
+		trigger.forget(PLAYER_ID);
+		int trackedBefore = trigger.tracked();
 
 		helper.assertTrue(trigger.entered(List.of(MovementClaims.standing(player))).isEmpty(),
 			"the first sighting of a player was not a join");
-		helper.assertTrue(trigger.tracked() == 1, "the trigger does not track the player it just sampled");
+		helper.assertTrue(trigger.tracked() == trackedBefore + 1,
+			"the trigger does not track the player it just sampled: before=" + trackedBefore + " after=" + trigger.tracked());
 
 		ServerPlayConnectionEvents.DISCONNECT.invoker().onPlayDisconnect(listener, server);
 
-		helper.assertTrue(trigger.tracked() == 0,
-			"the trigger still tracks the player who left: tracked=" + trigger.tracked());
+		helper.assertTrue(trigger.tracked() == trackedBefore,
+			"the trigger still tracks the player who left: tracked=" + trigger.tracked() + " before=" + trackedBefore);
 		var away = helper.absolutePos(new BlockPos(8 + 16 * 6, 100, 8));
 		player.setPos(away.getX() + 0.5, away.getY(), away.getZ() + 0.5);
 		var seeds = trigger.entered(List.of(MovementClaims.standing(player)));
