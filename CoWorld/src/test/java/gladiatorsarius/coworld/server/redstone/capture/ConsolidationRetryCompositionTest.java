@@ -131,13 +131,12 @@ class ConsolidationRetryCompositionTest {
         consolidation.boundaryChanged(topology, DIMENSION, BORDER, band(BORDER, WEST), band(BORDER, EAST), TICK);
         assertEquals(0, recaptures.get(), "a reserved sample asks for no re-read: its evidence is current");
 
-        // The retry runs while the reservation is still live and is refused again, without reading a band.
-        consolidation.tick(TICK + ConsolidationDriver.RETRY_TICKS);
-        assertEquals(0, recaptures.get(), "a retry that finds the same reservation reads nothing");
-        assertEquals(1, consolidation.holds().size());
+        // The reservation runs to the ledger's own deadline, one tick at a time, the way the server ticks.
+        step(TICK + 1, TICK + 9);
+        assertEquals(1, consolidation.holds().size(), "the reservation is still the answer at its last tick");
+        assertEquals(0, recaptures.get(), "waiting on a reservation reads no band");
 
-        // The reservation ends at the ledger's own deadline, and the retry that follows classifies the change.
-        consolidation.tick(TICK + 10_000);
+        step(TICK + 10, TICK + 12);
         assertEquals(1, consolidation.holds().size(), "the set the change named is held again");
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
         assertEquals(0, recaptures.get(), "no band was read to get there");
@@ -178,13 +177,21 @@ class ConsolidationRetryCompositionTest {
         driver.tick(null);
         assertEquals(1, consolidation.holds().size(), "the hold is still the one it was");
 
-        // The reservation ends at the ledger's own deadline, and the retry that follows names the grown set.
-        consolidation.tick(TICK + 10_000);
+        // The reservation ends at the ledger's own deadline, tick by tick, and the retry that follows names the grown
+        // set. Nothing here jumps past the deadline: that would be a state the server never reaches.
+        step(TICK + 1, TICK + 12);
 
         assertEquals(1, consolidation.holds().size(), "one reservation, for the set the change produced");
         assertNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()), "the unit the old hold covered is not it");
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST, FAR).chunks()),
             "the set the change produced is reserved whole");
+    }
+
+    /** Ticks one at a time across a hold's real deadline, which is what the server does between decisions. */
+    private void step(long from, long to) {
+        for (long now = from; now <= to; now++) {
+            consolidation.tick(now);
+        }
     }
 
     private void wire() {

@@ -109,6 +109,9 @@ public final class ConsolidationDriver {
         }
         var completedRevisions = completedRevisions(topology, graph, dimensionKey, boundary);
         if (completedRevisions == null) {
+            // A side's component is not resolved, or a member is not tracked: the sample cannot be built yet, and the
+            // read that would settle it is the one the refusal asks for.
+            refused(dimensionKey, boundary, serverTick, Outcome.UNRESOLVED_TOPOLOGY);
             return;
         }
         this.topology = topology;
@@ -154,17 +157,27 @@ public final class ConsolidationDriver {
                 }
                 return;
             }
-            refusals.put(key, new Refusal(serverTick + RETRY_TICKS, outcome));
+            refusals.put(key, new Refusal(serverTick + interval(outcome), outcome));
             // A refused classification is a set that is not held, which is the thing this driver exists to prevent, so
             // it is said once when it happens rather than only when the retries run out.
             CoWorldLog.debug("[redstone] consolidation refused boundary={} dimension={} outcome={} retry_at={}",
-                boundary, dimensionKey, outcome, serverTick + RETRY_TICKS);
+                boundary, dimensionKey, outcome, serverTick + interval(outcome));
         } else {
             existing.last = outcome;
         }
         if (reread) {
             recapture.boundary(dimensionKey, boundary);
         }
+    }
+
+    /**
+     * How long a refusal waits before it is classified again. A refusal about the evidence waits
+     * {@link #RETRY_TICKS}, because the read it asked for lands within a tick or two. A reservation cannot change
+     * before the ledger's own offer timeout - that is the deadline the hold it waits on expires at - so a reserved
+     * sample waits exactly that, instead of being given up on while its reservation is still live.
+     */
+    private long interval(Outcome outcome) {
+        return outcome == Outcome.RESERVED ? ledger.offerTimeoutTicks() : RETRY_TICKS;
     }
 
     /**
@@ -238,8 +251,23 @@ public final class ConsolidationDriver {
      * classifies again the changes the classifier refused once their retry is due.
      */
     public void tick(long now) {
+        int held = holds.size();
         holds.removeIf(hold -> expiry.expire(hold, now));
+        if (holds.size() != held) {
+            // A hold ended - expired, aborted, or completed - so a change that was refused because of it may be
+            // decidable now. That is the driver's own signal, and the only one that says a reservation is gone.
+            rearmReserved(now);
+        }
         retry(now);
+    }
+
+    /** Makes every change waiting on a reservation due again, now that a hold has ended. */
+    private void rearmReserved(long now) {
+        for (var refusal : refusals.values()) {
+            if (refusal.last == Outcome.RESERVED) {
+                refusal.retryAt = now;
+            }
+        }
     }
 
     /**
@@ -258,7 +286,10 @@ public final class ConsolidationDriver {
             if (now < refusal.retryAt) {
                 continue;
             }
-            if (refusal.attempts >= RETRY_ATTEMPTS) {
+            // A reserved entry does not spend the attempt budget: every re-arm is a new reservation to wait on, and
+            // the entry ends when the classification succeeds. It stays bounded by the table's capacity, which says
+            // so when it drops one.
+            if (refusal.attempts >= RETRY_ATTEMPTS && refusal.last != Outcome.RESERVED) {
                 refusals.remove(key);
                 // What ended it, not only how often it was tried: a reservation that outlived the retry is not a
                 // classification that failed.
@@ -267,7 +298,7 @@ public final class ConsolidationDriver {
                 continue;
             }
             refusal.attempts++;
-            refusal.retryAt = now + RETRY_TICKS;
+            refusal.retryAt = now + interval(refusal.last);
             var first = topology.summary(key.dimensionKey(), key.boundary(), key.boundary().first());
             var second = topology.summary(key.dimensionKey(), key.boundary(), key.boundary().second());
             if (first == null || second == null) {
