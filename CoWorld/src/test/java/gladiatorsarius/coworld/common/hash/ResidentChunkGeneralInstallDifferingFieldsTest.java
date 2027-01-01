@@ -40,6 +40,31 @@ class ResidentChunkGeneralInstallDifferingFieldsTest {
 	}
 
 	@Test
+	void theDifferingPathsStopAtTheLimit() {
+		// The line that names a difference has room for a fixed number of them, and the walk stops as soon as it
+		// has that many rather than one past it.
+		var wanted = new net.minecraft.nbt.CompoundTag();
+		var after = new net.minecraft.nbt.CompoundTag();
+		for (int key = 0; key < 5; key++) {
+			wanted.putInt("k" + key, key);
+			after.putInt("k" + key, key + 1);
+		}
+
+		var named = ResidentChunkGeneralInstall.differingPaths("extra", wanted, after, 3);
+
+		assertEquals(3, named.size(), "the walk did not stop at the limit: " + named);
+	}
+
+	@Test
+	void aLimitOfZeroNamesNoDifference() {
+		// A caller that has no room names nothing at all rather than one entry.
+		var named = ResidentChunkGeneralInstall.differingPaths("extra",
+			new net.minecraft.nbt.IntTag(1), new net.minecraft.nbt.IntTag(2), 0);
+
+		assertEquals(List.of(), named, "a walk with no room still named a difference: " + named);
+	}
+
+	@Test
 	void aValueThatRendersToTheBriefBoundIsNamedInFull() {
 		// A refusal names a differing value as a bounded fragment: whole up to 160 characters of its own rendering,
 		// cut after that. A StringTag renders with its quotes, so 158 characters render to exactly 160 - the case
