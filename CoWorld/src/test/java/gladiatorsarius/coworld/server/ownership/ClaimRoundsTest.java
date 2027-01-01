@@ -113,6 +113,35 @@ class ClaimRoundsTest {
     }
 
     @Test
+    void aSeamTowardAnOwnedChunkOnTheOtherSideIsReportedToo() {
+        // The same rule, with the untracked owner on the boundary's second side: the guard names both sides
+        // separately, so a seam that is unreadable only on the second one must still be reported.
+        var left = new Chunk(30, 30);
+        var right = new Chunk(31, 30);
+        topology.observe(DIMENSION, -64, 384, left);
+        topology.observe(DIMENSION, -64, 384, right);
+        topology.ownedElsewhere((dimension, chunk) -> chunk.equals(right));
+        topology.retire(DIMENSION, right);
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            var offers = rounds.round(100, true, List.of(new Seed(WORLD, new ChunkPos(left.x(), left.z()))),
+                facts(Set.of(SESSION), Map.of()));
+
+            assertTrue(offers.isEmpty(), "an unreadable seam ranks nothing");
+            assertTrue(rounds.measure().unresolvedOwned() > 0,
+                "the refusal is one this server can never read: " + rounds.measure());
+            var line = capture.lines().stream().map(Object::toString).toList().getFirst();
+            assertTrue(line.contains("first_tracked=true") && line.contains("second_tracked=false")
+                    && line.contains("second_owned=true"),
+                "the line says the second side is the one this server owns and does not track: " + line);
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
     void oneRoundClosesTheTickUntilTheReservationsAreRebuiltForANewDimension() {
         resolveBothSides();
         var seeds = List.of(new Seed(WORLD, A_POS));
