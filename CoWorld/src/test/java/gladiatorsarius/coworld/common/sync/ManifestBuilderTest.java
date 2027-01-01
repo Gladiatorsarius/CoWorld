@@ -17,12 +17,26 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ManifestBuilderTest {
 	@TempDir
 	Path temp;
+
+	@Test
+	void theHashingCallbackOverloadBuildsTheSameManifest() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp);
+		Fixtures.write(roots.root(1).base(), "a.jar", "aaa");
+		ExecutionSnapshot plain = new ManifestBuilder().build(roots);
+		ExecutionSnapshot watched = new ManifestBuilder().build(roots, () -> { });
+
+		assertNotNull(watched, "the callback overload has to answer a snapshot, not nothing");
+		assertNotNull(watched.manifest(), "the callback overload has to answer a manifest, not nothing");
+		assertEquals(plain.manifest().size(), watched.manifest().size(),
+			"the callback overload has to name the same entries as the plain one");
+	}
 
 	@Test
 	void buildsCanonicalManifestWithHashes() throws Exception {
