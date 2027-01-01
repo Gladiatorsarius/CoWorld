@@ -55,6 +55,51 @@ class CycleEnvelopeCodecTest {
 	}
 
 	@Test
+	void writesTheFrontierChunksInXThenZOrder() {
+		var chunks = new LinkedHashMap<Chunk, Boundary>();
+		for (int index = 0; index < 24; index++) {
+			chunks.put(new Chunk("minecraft:overworld", (index * 7) % 11, (index * 5) % 13), new Boundary(index, index));
+		}
+		var header = header(13, Map.of(OVERWORLD, frontier(3, 41, chunks)), Set.of());
+
+		var written = chunkPositionsInHeader(codec.encode(header, Map.<Target, Change>of()));
+		var expected = chunks.keySet().stream()
+			.sorted(java.util.Comparator.comparingInt(Chunk::x).thenComparingInt(Chunk::z))
+			.map(chunk -> new int[]{chunk.x(), chunk.z()})
+			.toList();
+
+		assertEquals(expected.size(), written.size(), "the envelope did not write every chunk");
+		for (int index = 0; index < expected.size(); index++) {
+			assertArrayEquals(expected.get(index), written.get(index), "chunk " + index
+				+ " was not written in x then z order: " + java.util.Arrays.deepToString(written.toArray()));
+		}
+	}
+
+	/**
+	 * The (x, z) of every chunk in the first history of the header frame, in the order the frame carries them. The
+	 * order only exists in the bytes: a frontier copies its chunk map into an immutable one, which loses it.
+	 */
+	private static java.util.List<int[]> chunkPositionsInHeader(byte[] envelope) {
+		var buffer = java.nio.ByteBuffer.wrap(envelope);
+		buffer.position(Integer.BYTES + 2 * Byte.BYTES);
+		buffer.position(buffer.position() + Integer.BYTES);
+		buffer.getLong();
+		assertEquals(1, buffer.getInt(), "the fixture writes one history");
+		int dimensionBytes = buffer.getInt();
+		buffer.position(buffer.position() + dimensionBytes);
+		buffer.position(buffer.position() + Long.BYTES * 2);
+		buffer.getLong();
+		buffer.getLong();
+		int count = buffer.getInt();
+		var positions = new java.util.ArrayList<int[]>(count);
+		for (int index = 0; index < count; index++) {
+			positions.add(new int[]{buffer.getInt(), buffer.getInt()});
+			buffer.position(buffer.position() + Long.BYTES * 2);
+		}
+		return positions;
+	}
+
+	@Test
 	void roundTripsMixedChunkAndGroupInventory() {
 		var header = header(4, Map.of(OVERWORLD, frontier(5, 12, Map.of(A, new Boundary(1, 0)), GROUP_ID)),
 			Set.of(A, GROUP));
