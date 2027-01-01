@@ -1005,15 +1005,41 @@ public final class SubServerAgent {
 		while ((question = hashQuestions.poll()) != null) {
 			int held = hashes.accept(question, tick);
 			var counts = hashes.lastCounts();
+			// The asked set's bounds, because the counts alone could not say whether four questions in one tick carried
+			// one area four times or four areas: run 53128503563 printed four byte-identical lines and the sets were
+			// unknowable from them, while the refused chunks formed one contiguous strip.
 			CoWorldLog.debug("[rejoin] child hash question dimension={} asked={} held={} present={} absent={}"
-				+ " unknown={}", question.dimension(), question.chunks().size(), held, counts.present(),
-				counts.absent(), counts.unknown());
+				+ " unknown={} from={} to={}", question.dimension(), question.chunks().size(), held, counts.present(),
+				counts.absent(), counts.unknown(), firstAsked(question), lastAsked(question));
 		}
 		hashes.tick(tick, reply -> {
 			send(HandoverRelay.frame(reply));
 			CoWorldLog.debug("[rejoin] child hash answered dimension={} chunks={}", reply.dimension(),
 				reply.chunks().size());
 		}, ChildChunkHashes.CAPTURE_BUDGET_NANOS, System::nanoTime);
+	}
+
+	/**
+	 * The asked set's first chunk, as {@code x,z}: the one with the lowest x, and the lowest z among those.
+	 *
+	 * <p>A chunk of the set, not the corner of its bounding box: a set that is not a rectangle has corners that were
+	 * never asked about, and a line naming one of those would report an area the question did not cover.
+	 */
+	private static String firstAsked(HashRelay.Request question) {
+		HashRelay.Ask first = null;
+		for (HashRelay.Ask ask : question.chunks()) {
+			if (first == null || ask.x() < first.x() || (ask.x() == first.x() && ask.z() < first.z())) first = ask;
+		}
+		return first == null ? "none" : first.x() + "," + first.z();
+	}
+
+	/** The asked set's last chunk, as {@code x,z}, by the same order. */
+	private static String lastAsked(HashRelay.Request question) {
+		HashRelay.Ask last = null;
+		for (HashRelay.Ask ask : question.chunks()) {
+			if (last == null || ask.x() > last.x() || (ask.x() == last.x() && ask.z() > last.z())) last = ask;
+		}
+		return last == null ? "none" : last.x() + "," + last.z();
 	}
 
 	/**

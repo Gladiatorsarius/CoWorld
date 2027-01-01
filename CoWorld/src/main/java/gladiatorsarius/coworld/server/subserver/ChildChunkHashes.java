@@ -23,7 +23,8 @@ import java.util.function.LongSupplier;
  * asked chunk, and both are bounded here:
  *
  * <ul>
- * <li>at most {@link #MAX_HELD} chunks are in flight per dimension, whatever the client asks for;</li>
+ * <li>at most {@link #MAX_HELD} chunks are loaded and in flight per dimension, and at most {@link #MAX_UNPROBED}
+ *     are waiting on a probe, whatever the client asks for;</li>
  * <li>at most {@link #LOADS_PER_TICK} chunks are started per tick, so a rejoin cannot stall the child's own tick;</li>
  * <li>a chunk is only ever loaded when the source says it already exists, so a missing chunk is never generated -
  * it is simply left out of the answer and the real server sends it;</li>
@@ -40,6 +41,19 @@ import java.util.function.LongSupplier;
 public final class ChildChunkHashes {
 	/** The most chunks in flight per dimension, so one client cannot make a child hold an unbounded number of them. */
 	public static final int MAX_HELD = 256;
+	/**
+	 * The most chunks one answer may be waiting on a probe for. A chunk nobody has answered for is not held: it is not
+	 * loaded, it has no ticket, and it costs a map entry. Charging those against {@link #MAX_HELD} was the defect: a
+	 * client that asked about a view area in one burst filled the loaded budget with chunks no probe had answered yet,
+	 * and every chunk after that was refused as `held` - the child then answered nothing at all (run 53128503563:
+	 * `asked=64 held=0 present=0 absent=0 unknown=64` four times, then 33 `reason=held`, and the answer carried no
+	 * chunks). The two bounds are separate because the two things are separate: a loaded chunk costs a ticket and a
+	 * capture, an unprobed one costs neither. Refusing a question because a cheap map entry is over a bound sized for
+	 * expensive ones is the same defect one threshold up, so this bound is the size of the biggest view area a client
+	 * can ask about rather than a fraction of the loaded one: {@link RejoinHashExchange#MAX_PENDING} is 4225 for the
+	 * same reason and it is the same square - 65 by 65, the render distance 32 a server can be configured with.
+	 */
+	public static final int MAX_UNPROBED = 4225;
 	/** The most chunks started in one tick: a load and a capture are not free, and the child has a tick to finish. */
 	public static final int LOADS_PER_TICK = 2;
 	/**
@@ -47,8 +61,8 @@ public final class ChildChunkHashes {
 	 *
 	 * <p>Inside {@link RejoinPackets#ANSWER_WAIT_TICKS} (about fifteen seconds at twenty ticks), because the child sends
 	 * its answer only when every chunk it was asked about is answered or given up: a hold that outlasts the client's wait
-	 * is a chunk that keeps the whole answer from arriving. It also drains the hold, which is what keeps
-	 * `holding + unprobed` from filling {@link #MAX_HELD} and refusing the asks the client is still waiting on.
+	 * is a chunk that keeps the whole answer from arriving. It also drains the hold, which is what keeps the loaded set
+	 * from filling {@link #MAX_HELD} and refusing the asks the client is still waiting on.
 	 *
 	 * <p>Wall time and not ticks, for the reason the unprobed bound gives: the two clocks are not the same clock. The
 	 * client's wait is its own ticks, and a child that is installing is not ticking at twenty a second - run 53079906792
@@ -174,9 +188,19 @@ public final class ChildChunkHashes {
 		int unknown = 0;
 		for (HashRelay.Ask ask : request.chunks()) {
 			ChunkPos position = new ChunkPos(ask.x(), ask.z());
-			if (answer.waiting.contains(position) || answer.unprobed.containsKey(position)
-				|| holding.containsKey(position)) continue;
-			if (holding.size() + answer.unprobed.size() >= MAX_HELD) {
+			if (answer.waiting.contains(position) || holding.containsKey(position)) continue;
+			// A chunk this answer is already waiting on a probe for is asked again here rather than skipped: the probe's
+			// answer may have arrived since the last question, and a question that can be resolved now must not be left
+			// for a later tick - or, worse, counted against a budget it no longer occupies.
+			if (answer.unprobed.containsKey(position)) {
+				switch (probe(request.dimension(), position, answer, holding, System.nanoTime())) {
+					case PRESENT -> accepted++;
+					case ABSENT -> absent++;
+					case UNKNOWN -> unknown++;
+				}
+				continue;
+			}
+			if (holding.size() >= MAX_HELD) {
 				CoWorldLog.debug("[rejoin] child hash refused chunk={},{} reason=held", ask.x(), ask.z());
 				continue;
 			}
@@ -187,6 +211,12 @@ public final class ChildChunkHashes {
 					accepted++;
 				}
 				case UNKNOWN -> {
+					if (answer.unprobed.size() >= MAX_UNPROBED) {
+						// Not counted as unknown: this chunk is not waiting on a probe, it was refused, and a count that
+						// mixed the two could not tell "the scan is still running" from "the question was dropped".
+						CoWorldLog.debug("[rejoin] child hash refused chunk={},{} reason=unprobed", ask.x(), ask.z());
+						continue;
+					}
 					answer.unprobed.put(position, tick);
 					answer.askedAtNanos.put(position, System.nanoTime());
 					unknown++;
@@ -196,6 +226,36 @@ public final class ChildChunkHashes {
 		}
 		lastCounts = new Counts(accepted, absent, unknown);
 		return accepted;
+	}
+
+	/**
+	 * Ask the source about a chunk this answer is already waiting on, and take it if the answer is in.
+	 *
+	 * <p>PRESENT moves it out of the unprobed set and into the held set in this call, so the question that resolved it is
+	 * the question that counts it; ABSENT drops it; UNKNOWN leaves it where it is. The chunk is not re-stamped, because
+	 * the deadline it is on is the one its first question started.
+	 */
+	private Presence probe(Identifier dimension, ChunkPos position, Answer answer, Map<ChunkPos, Held> holding,
+			long nowNanos) {
+		Presence presence = source.exists(dimension, position);
+		// A chunk that resolves while the loaded set is full stays unprobed rather than pushing the set past its bound:
+		// the give-up timeout ends it, and the budget it is waiting for is the one the chunks already loaded hold.
+		if (presence == Presence.PRESENT && holding.size() >= MAX_HELD) return Presence.UNKNOWN;
+		switch (presence) {
+			case PRESENT -> {
+				answer.unprobed.remove(position);
+				answer.askedAtNanos.remove(position);
+				holding.put(position, new Held(nowNanos));
+				answer.waiting.add(position);
+			}
+			case ABSENT -> {
+				answer.unprobed.remove(position);
+				answer.askedAtNanos.remove(position);
+			}
+			case UNKNOWN -> {
+			}
+		}
+		return presence;
 	}
 
 	/**
@@ -248,7 +308,11 @@ public final class ChildChunkHashes {
 						position.z());
 					continue;
 				}
-				switch (source.exists(dimension, position)) {
+				Presence presence = source.exists(dimension, position);
+				// The loaded bound holds here too: a question that resolves while the set is full waits for a later tail,
+				// and its deadline is what ends it rather than a set that grows past the number of tickets allowed.
+				if (presence == Presence.PRESENT && holding.size() >= MAX_HELD) continue;
+				switch (presence) {
 					case PRESENT -> {
 						answer.unprobed.remove(position);
 						answer.askedAtNanos.remove(position);
