@@ -870,4 +870,28 @@ class EntityTransferCoordinatorTest {
 			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
 		}
 	}
+
+	@Test
+	void aGroupWhoseDestinationMovedInFlightIsReleasedAndSaysWhy() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var moved = new Ownership(new SubServer(SESSION), 8);
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(OVERWORLD, 42, horseAndRider(), committed.owns(new ChunkPos(0, 0), moved),
+				states(true));
+
+			assertTrue(capture.lines().stream().map(Object::toString)
+				.anyMatch(line -> line.startsWith("INFO [entity] group released dimension=minecraft:overworld lead="
+					+ LEAD + " reason=destination moved")),
+				"a group whose destination moved was not reported as released: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
 }
