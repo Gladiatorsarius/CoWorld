@@ -247,6 +247,8 @@ public final class SnapshotEntityRestore {
 		for (var entry : held.entrySet()) {
 			var elsewhere = entry.getValue();
 			if (playersElsewhere.contains(entry.getKey())) continue;
+			// This chunk's own copy is not held elsewhere: it is one of the entities that leave with `current` below.
+			if (elsewhere.chunkPosition().equals(position)) continue;
 			var installed = anchors.installedAt(elsewhere.chunkPosition());
 			if (decideHeldCopy(elsewhere.isRemoved(), !elsewhere.getPassengers().isEmpty(), installed, incoming)
 				!= HeldCopy.RELOCATE) continue;
