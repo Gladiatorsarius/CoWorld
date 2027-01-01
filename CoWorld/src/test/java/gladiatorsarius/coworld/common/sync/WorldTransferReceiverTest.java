@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -200,6 +201,16 @@ class WorldTransferReceiverTest {
 			byte[] given = revision();
 			given[0] = 0;
 			assertArrayEquals(revision(), receiver.revisionId(), "a caller's later change must not move the revision");
+		}
+	}
+
+	@Test
+	void theManifestIsHandedBackAsItWasGiven() throws Exception {
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", content(4));
+		WorldManifest manifest = manifest(entry);
+		try (WorldTransferReceiver receiver = new WorldTransferReceiver(manifest, revision(),
+			temp.resolve("staging"))) {
+			assertSame(manifest, receiver.manifest(), "the receiver has to answer with the manifest it was given");
 		}
 	}
 
