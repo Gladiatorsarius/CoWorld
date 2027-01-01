@@ -45,6 +45,8 @@ public final class ClientSubServerHost implements AutoCloseable {
 	};
 	private volatile Consumer<byte[]> cycleHandler = frame -> {
 	};
+	private volatile Runnable linkClosedHandler = () -> {
+	};
 	private volatile UUID session;
 
 	public ClientSubServerHost(ProcessFactory processes, SubServerLifecycle.LinkFactory links,
@@ -86,6 +88,7 @@ public final class ClientSubServerHost implements AutoCloseable {
 		lifecycle.onFailure(reason -> failureHandler.accept(reason));
 		lifecycle.onCycle(frame -> cycleHandler.accept(frame));
 		lifecycle.onGroupInstalled(frame -> groupHandler.accept(frame));
+		lifecycle.onLinkClosed(() -> linkClosedHandler.run());
 		current.set(lifecycle);
 		lifecycle.planned();
 		if (session == null) {
@@ -167,6 +170,14 @@ public final class ClientSubServerHost implements AutoCloseable {
 	/** Receives the running child's completed-cycle frames, for a lane that relays them to the real server. */
 	public void onCycle(Consumer<byte[]> handler) {
 		this.cycleHandler = Objects.requireNonNull(handler, "cycle handler");
+	}
+
+	/**
+	 * Tells {@code handler} when this child's link closes, whoever closed it. The lane installs the bridge's link once and
+	 * has no other way to hear that the child ended by itself, so without this the bridge keeps a link that throws.
+	 */
+	public void onLinkClosed(Runnable handler) {
+		this.linkClosedHandler = Objects.requireNonNull(handler, "link closed handler");
 	}
 
 	/** Whether a child is running and has not failed or closed. */

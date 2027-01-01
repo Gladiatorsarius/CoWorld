@@ -56,6 +56,8 @@ public final class SubServerLifecycle implements AutoCloseable {
 	};
 	private volatile Consumer<byte[]> cycleHandler = frame -> {
 	};
+	private volatile Runnable linkClosedHandler = () -> {
+	};
 	private volatile IntConsumer failureHandler = reason -> {
 	};
 	private volatile AutoCloseable retention;
@@ -207,6 +209,15 @@ public final class SubServerLifecycle implements AutoCloseable {
 	}
 
 	/**
+	 * Tells {@code handler} when the link closes, on whichever thread closed it. The link ends by itself when the child
+	 * reports a failure or exits, and nothing about that path runs through the hand-back, so a holder of the link is
+	 * told here or not at all.
+	 */
+	public void onLinkClosed(Runnable handler) {
+		this.linkClosedHandler = Objects.requireNonNull(handler, "link closed handler");
+	}
+
+	/**
 	 * Hands every frame that is neither a reported failure nor a completed cycle to {@code handler}, on the reader
 	 * thread. The handover
 	 * lane sets this so the child's messages reach the real server; until it does, frames are only logged.
@@ -271,6 +282,15 @@ public final class SubServerLifecycle implements AutoCloseable {
 		link = null;
 		if (current != null) {
 			current.close();
+		}
+		// The link is what a caller writes into, so the moment it is gone is the moment the last handle to it must go
+		// too: a holder that kept the old link writes into a child that is no longer there and reports each frame as
+		// a failure of its own making. Run 53124710495 is that - the child failed at 10:27:35 and the disconnect asked
+		// it for cached chunks nineteen seconds later, five frames into a link that had already closed.
+		try {
+			linkClosedHandler.run();
+		} catch (RuntimeException exception) {
+			log.line(SubServerProcess.TAG + " link close not reported reason=" + exception.getMessage());
 		}
 	}
 

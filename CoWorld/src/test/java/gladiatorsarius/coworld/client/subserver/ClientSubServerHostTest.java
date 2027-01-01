@@ -242,6 +242,21 @@ class ClientSubServerHostTest {
 	}
 
 	@Test
+	void aChildThatFailsOnItsOwnClosesTheInstalledLink() throws IOException {
+		// The bridge installs one link for the child's whole life and only the hand-back clears it. A child that fails by
+		// itself never passes through the hand-back, so the lane has to hear the link close here or it keeps writing
+		// into a child that is gone: run 53124710495 asked a dead child for cached chunks nineteen seconds after it died.
+		var closed = new java.util.concurrent.atomic.AtomicInteger();
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, linkWith(SubServerLink.failureFrame(5)));
+		host.onLinkClosed(closed::incrementAndGet);
+
+		assertTrue(host.start(plan()));
+		await(() -> closed.get() > 0, "the installed link is dropped when the child ends by itself", 5_000_000_000L);
+
+		host.close();
+	}
+
+	@Test
 	void aCompletedCycleReachesTheCycleHandler() throws IOException {
 		List<byte[]> cycles = new java.util.concurrent.CopyOnWriteArrayList<>();
 		ClientSubServerHost host = host(FakeChild.announcing(1), true, linkWith(cycleFrame()));

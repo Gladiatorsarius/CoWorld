@@ -49,6 +49,10 @@ public final class ClientSubServerLane {
 		}
 		this.heapMb = heapMb;
 		this.worldBootstrap = Objects.requireNonNull(worldBootstrap, "world bootstrap");
+		// A link that ends by itself never passes through handBack or close, so the bridge would keep writing into it.
+		// Clearing it here is what makes a question asked after the child died refuse instead of reporting five frames
+		// that reached nothing (run 53124710495: the child failed nineteen seconds before the disconnect asked).
+		host.onLinkClosed(() -> installLink.accept(null));
 	}
 
 	/**
