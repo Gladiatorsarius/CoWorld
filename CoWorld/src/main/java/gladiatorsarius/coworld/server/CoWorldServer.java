@@ -468,6 +468,9 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (attemptGroups != null) {
 					attemptGroups.peers(sourcePeers::deliver);
 					consolidation.expiry(attemptGroups::expire);
+					// A set that grew past a hold ends that hold at once rather than at its deadline, and the grown
+					// set is reserved in its place, so the coordinator dispatches the abort the same way it expires.
+					consolidation.abort(attemptGroups::abort);
 				}
 			}
 			claimRadiusChunks = config.redstoneClaimRadiusChunks();

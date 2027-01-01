@@ -266,6 +266,21 @@ public final class ConsolidationCoordinator {
         return true;
     }
 
+    /**
+     * The driver's abort work for one hold whose unit is no longer the unit: the set it was granted on has grown, so
+     * every source was asked to prepare a set that does not exist any more. Immediate, unlike expiry, because a
+     * deadline is not what ends this hold.
+     */
+    public boolean abort(ConsolidationHold hold) {
+        var attempt = attempts.get(hold);
+        if (attempt == null) return ledger.abortConsolidation(hold).isPresent();
+        if (!attempt.cancellations.abort()) return false;
+        for (var cancellation : attempt.cancellations.pending()) {
+            dispatch(attempt, cancellation);
+        }
+        return true;
+    }
+
     Optional<Group> begin(ConsolidationHold hold, long now) {
         var readiness = ledger.bindConsolidationReadiness(hold).orElse(null);
         // Every remote source has to have reported, or there is nothing to prove the destination is prepared.
