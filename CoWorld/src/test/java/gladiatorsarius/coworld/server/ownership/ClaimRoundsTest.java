@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.ownership;
 import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -78,6 +79,25 @@ class ClaimRoundsTest {
 
         assertTrue(rounds.round(100, true, List.of(new Seed(WORLD, A_POS)), facts(Set.of(SESSION), Map.of())).isEmpty());
         assertSame(INSTANCE, ledger.ownership(WORLD, A_POS).owner());
+    }
+
+    @Test
+    void theSeedListIsReusedWhileTheTrackedBoundariesHoldAndRebuiltWhenTheyChange() {
+        resolveBothSides();
+
+        var first = rounds.seeds(WORLD);
+        assertFalse(first.isEmpty(), "a resolved topology has seeds");
+        assertEquals(first.size(), new HashSet<>(first).size(),
+            "a chunk appears once however many tracked boundaries join it");
+        assertTrue(first.stream().allMatch(seed -> seed.dimension().equals(WORLD)));
+        assertSame(first, rounds.seeds(WORLD),
+            "an unchanged topology reads the list it built rather than rebuilding it");
+
+        topology.observe(DIMENSION, -64, 384, new Chunk(1, -2));
+        var rebuilt = rounds.seeds(WORLD);
+        assertNotSame(first, rebuilt, "a topology that changed rebuilds the list");
+        assertEquals(first.size() + 1, rebuilt.size(),
+            "the chunk that started being tracked is one more seed, and only one");
     }
 
     @Test
