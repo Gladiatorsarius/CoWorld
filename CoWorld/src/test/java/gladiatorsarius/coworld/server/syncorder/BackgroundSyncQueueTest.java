@@ -239,6 +239,24 @@ class BackgroundSyncQueueTest {
 	}
 
 	@Test
+	void otherDimensionsAreOrderedByNameWhateverOrderTheMapGives() {
+		var queue = new BackgroundSyncQueue();
+		var there = pos(5, 5);
+		var aaa = dimension("aaa", "z");
+		var mmm = dimension("mmm", "a");
+		var zzz = dimension("zzz", "a");
+		var stored = new java.util.LinkedHashMap<Identifier, java.util.List<ChunkPos>>();
+		stored.put(zzz, List.of(there));
+		stored.put(aaa, List.of(there));
+		stored.put(mmm, List.of(there));
+
+		queue.replan(null, sample(1, HERE, 0, 0, false), List.of(), List.of(), stored);
+
+		assertEquals(List.of(chunk(aaa, there), chunk(mmm, there), chunk(zzz, there)), drain(queue),
+			"the other dimensions are drained in name order, not in the order the map happened to hold them");
+	}
+
+	@Test
 	void aPlayerExactlyAtTheLowestChunkCoordinateIsAccepted() {
 		var queue = new BackgroundSyncQueue();
 		double lowest = 16.0 * Integer.MIN_VALUE;

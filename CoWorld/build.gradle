@@ -271,7 +271,7 @@ pitest {
 	// room for it; four of those at once still fit the runner.
 	jvmArgs = ['-Xmx512m']
 	threads = 4
-	// A package joins once its unit tests reach every mutant in it. Sixteen are in: the shared wire
+	// A package joins once its unit tests reach every mutant in it. Seventeen are in: the shared wire
 	// language, the post-Accept simulation-distance payload, the transfer unit, the shared log
 	// switch, the outside-input bookkeeping, the handover link with its source fence, the server
 	// config with its property readers, the disconnect lane with its grace boundaries, the shared
