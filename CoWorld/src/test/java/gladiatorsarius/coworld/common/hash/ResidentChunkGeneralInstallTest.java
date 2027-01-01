@@ -101,6 +101,35 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void forgettingAColumnsRequeuesClearsItsCount() throws ReflectiveOperationException {
+		// A column whose verification ended without a verdict starts from zero, or the next install into it inherits
+		// re-queues it never spent.
+		var budget = requeueBudget();
+		budget.spend("minecraft:overworld", 7, 8);
+		assertEquals(2, budget.spend("minecraft:overworld", 7, 8));
+
+		ResidentChunkGeneralInstall.forgetLightRequeues("minecraft:overworld", new net.minecraft.world.level.ChunkPos(7, 8));
+
+		assertEquals(1, budget.spend("minecraft:overworld", 7, 8), "the column's re-queue count survived the forget");
+	}
+
+	@Test
+	void forgettingEveryRequeueClearsEveryCount() throws ReflectiveOperationException {
+		var budget = requeueBudget();
+		budget.spend("minecraft:the_nether", 9, 10);
+
+		ResidentChunkGeneralInstall.forgetAllLightRequeues();
+
+		assertEquals(1, budget.spend("minecraft:the_nether", 9, 10), "a re-queue count survived the forget-all");
+	}
+
+	private static LightRequeueBudget requeueBudget() throws ReflectiveOperationException {
+		var field = ResidentChunkGeneralInstall.class.getDeclaredField("lightRequeues");
+		field.setAccessible(true);
+		return (LightRequeueBudget) field.get(null);
+	}
+
+	@Test
 	void aSubTickCountThatDiffersFromTheSnapshotIsReadFromTheLevelsOwn() {
 		// The sub-tick counter is not compared with the snapshot's in the loop: the level's own count is what the
 		// install has to leave behind, so it is read separately at the end of the comparison.
