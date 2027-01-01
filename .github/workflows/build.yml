@@ -873,6 +873,12 @@ jobs:
           cache-read-only: true
       - name: mutation tests
         run: ./gradlew pitest
+      - name: name the test that failed without mutation
+        # PIT reports a suite that is not green only as a count, and the names are in its own debug log, which a
+        # normal run never prints. This runs only when the gate is already red, so a green job costs nothing extra,
+        # and it greps for the lines PIT writes when its coverage phase refuses the suite.
+        if: failure()
+        run: ./gradlew pitest --debug 2>&1 | grep -iE 'tests? failed|PitHelpError|CoverageGenerator' | tail -20
       - name: list the mutants that survived or were never covered
         if: failure()
         run: python3 "${{ github.workspace }}/scripts/pitest-survivors.py" build/reports/pitest/mutations.xml
