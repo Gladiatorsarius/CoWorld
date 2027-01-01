@@ -67,6 +67,12 @@ public final class SnapshotGeneralInstallGameTest {
 	 * fixture which never got there is at 310, so the verdict keeps 30 tails of margin, and 320 stays inside the
 	 * hold's own timeout of 400, which is what releases the chunk.
 	 */
+	/**
+	 * How many retryable refusals the held-copy cases accept before they call it: production drops the chunk and leaves
+	 * the unit offerable, and the entity manager registers a move within a tick or two, so a run that refuses this many
+	 * times in a row is not a race any more.
+	 */
+	private static final int MAX_REFUSAL_ATTEMPTS = 6;
 	private static final int VERDICT_TICKS = 320;
 
 	@GameTest(maxTicks = VERDICT_TICKS)
@@ -376,13 +382,16 @@ public final class SnapshotGeneralInstallGameTest {
 		var neighbour = new AtomicReference<ChunkPos>();
 		var carried = new AtomicReference<UUID>();
 		var tails = new AtomicInteger();
+		var attempts = new AtomicInteger();
+		var lastOutcome = new AtomicReference<String>("none");
 		var movedAt = new AtomicReference<String>();
 		var stillHeld = new AtomicReference<Boolean>();
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			if (problem.get() != null || (result.get() != null && (movedAt.get() != null || stillHeld.get() != null))) return;
 			if (tick.incrementAndGet() > VERDICT_TICKS - 10) {
 				var install = result.get();
-				problem.set(install == null ? "the install never reached a verdict"
+				problem.set(install == null ? "the install never reached a verdict after " + attempts.get()
+					+ " refusal(s), the last one " + lastOutcome.get()
 					: "the install answered " + install.outcome() + " for a copy that is "
 						+ (newer ? "provably older" : "not provably older") + (owned ? " in a chunk this child owns"
 							: " in a chunk this child no longer owns") + " than the snapshot; the cow is in "
@@ -439,6 +448,23 @@ public final class SnapshotGeneralInstallGameTest {
 						}
 					});
 				if (result.get() == null) return;
+				if (newer && retryableRefusal(result.get())) {
+					// Production's rule for this refusal, which the intake applies: the chunk is dropped and the unit
+					// stays offerable, and the real server offers the same state again at a later tick. The case drives
+					// the install the same way instead of reading one tail as the verdict - the copy it moved is
+					// registered by the entity manager on a later tick, so a later attempt can relocate it. A case that
+					// never installs still fails: on the attempt bound here, and on the assertion in succeedWhen.
+					lastOutcome.set(result.get().outcome().toString());
+					if (attempts.incrementAndGet() >= MAX_REFUSAL_ATTEMPTS) {
+						problem.set("the install refused " + attempts.get() + " attempts in a row, the last one "
+							+ lastOutcome.get() + ", for a copy that is provably older; the cow is in "
+							+ chunkOf(level, carried.get()));
+						return;
+					}
+					result.set(null);
+					pending.set(null);
+					return;
+				}
 				if (!newer) {
 					var held_copy = level.getEntity(carried.get());
 					stillHeld.set(held_copy != null && held_copy.chunkPosition().equals(neighbour.get()));
@@ -489,6 +515,16 @@ public final class SnapshotGeneralInstallGameTest {
 	}
 
 	/** Where the level holds an identity now, for a message: the question the refusal itself asks. */
+	/**
+	 * Whether production treats this refusal as one a later attempt can clear: the chunk is dropped and the unit stays
+	 * offerable, so the real server offers the same state again at a later tick. The two are a write that could not be
+	 * verified, and a member whose copy the level knows but whose own lookup cannot find it yet.
+	 */
+	private static boolean retryableRefusal(SubServerSnapshotInstall.Result result) {
+		return result.outcome() == SubServerSnapshotInstall.Outcome.REFUSED_UNVERIFIED
+			|| result.outcome() == SubServerSnapshotInstall.Outcome.REFUSED_IDENTITY_UNREACHABLE;
+	}
+
 	private static String chunkOf(ServerLevel level, UUID identity) {
 		if (identity == null) return "<no identity was carried>";
 		var found = level.getEntity(identity);
