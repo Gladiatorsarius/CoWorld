@@ -213,6 +213,63 @@ class ConsolidationCoordinatorTest {
     }
 
     @Test
+    void anExpiryBeforeTheDeadlineExpiresNothingAndAHoldWithoutAnAttemptIsTheLedgers() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+
+        // A hold that never began an attempt is the ledger's to expire, and before its deadline it is not.
+        assertFalse(coordinator.expire(hold, 6), "the hold's deadline has not passed");
+
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        assertFalse(coordinator.expire(hold, 7), "an attempt whose deadline has not passed is not expired");
+        assertTrue(sent.stream().noneMatch(HandoverPackets.Abort.class::isInstance),
+            "and no source is told to abort");
+    }
+
+    @Test
+    void anInstallOfAnOfferThisServerNeverExposedIsNotItsOwn() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        var offer = group.sources().get(ALICE).offer();
+        var elsewhere = ledger.offer(new TransferUnit(WORLD, Set.of(new ChunkPos(9, 9))), INSTANCE, ALICE, 6)
+            .orElseThrow();
+
+        assertFalse(coordinator.installed(null, A, 8), "no offer, no installation");
+        assertFalse(coordinator.installed(offer, null, 8), "no chunk, no installation");
+        assertFalse(coordinator.installed(elsewhere, new ChunkPos(9, 9), 8),
+            "an offer this server never exposed is the handover book's, not this attempt's");
+    }
+
+    @Test
+    void aMemberInstalledBeforeItsSourceReportsAStopWaitsForTheExpiry() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        var offer = group.sources().get(ALICE).offer();
+        var offered = sent.size();
+
+        assertTrue(coordinator.installed(offer, A, 8), "a member of the unit is this attempt's to record");
+        assertTrue(coordinator.installed(offer, B, 8), "the last member completes the unit");
+
+        assertEquals(offered, sent.size(),
+            "without the state its source stopped at there is nothing the ledger can compare the installation"
+                + " with, so nothing is committed and nothing is told");
+        assertEquals(ALICE, ledger.ownership(WORLD, A).owner(),
+            "the member is still the source's: nothing was committed");
+    }
+
+    @Test
     void aStoppedSourceInstallsAndTheGroupCommitsAsOneSet() {
         var hold = holdOfBoth();
         prepared(hold);
