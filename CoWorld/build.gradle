@@ -331,6 +331,11 @@ pitest {
 	// above the header being checked. A header at exactly the advertised sequence is answered before either call
 	// unless it equals the advertised one, and a header compared with itself is a valid step at any gap, so both
 	// arms are indistinguishable. Excluding each costs the arithmetic inside it, which the tests do kill.
+	// The claim arbiter's insideRoundingEnvelope is excluded by method: it decides whether two squared distances are
+	// close enough that their doubles could order them wrongly, and a pair exactly at the envelope's edge is still 8
+	// ulp apart, which is more than subtraction, two products and an addition of these magnitudes can round - so the
+	// exact comparison inside the envelope and the double comparison outside it answer the same order there, and a
+	// mutant that moves the boundary by one ulp cannot change a ranking.
 	// Three of the completed-cycle envelope codec's helpers are excluded by method, each for one comparison whose
 	// mutant cannot be told from the original. withinEnvelope is the part-level byte guard: it bounds one frame or
 	// payload by the envelope's own limit, and every caller sits inside a size computation whose completed envelope
@@ -341,7 +346,7 @@ pitest {
 	// runs. targetKind orders a chunk before a group in the target comparator; a chunk yields one and a group two,
 	// while the mutant yields zero for a chunk, so every comparison keeps its sign and two targets of one kind tie in
 	// both forms. Excluding each costs the arithmetic inside it, which the tests do kill.
-	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers']
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers', 'insideRoundingEnvelope']
 	excludedClasses = ['gladiatorsarius.coworld.client.sync.ClientSyncBridge$CurrentGuard']
 	failWhenNoMutations = true
 }

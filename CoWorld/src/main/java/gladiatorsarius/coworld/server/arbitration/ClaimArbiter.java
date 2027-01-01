@@ -84,7 +84,7 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 		var ranked = new ArrayList<Ranked>();
 		for (Claimant candidate : candidates) {
 			if (!eligible(unit, source, view, candidate)) continue;
-			ranked.add(new Ranked(candidate));
+			ranked.add(new Ranked(candidate, unit));
 		}
 		ranked.sort((first, second) -> compare(unit, first, second));
 		return ranked.stream().map(result -> new Proposal(unit, source, result.claimant.sessionId)).toList();
@@ -103,7 +103,7 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 		Ranked best = null;
 		for (Claimant candidate : candidates) {
 			if (!eligible(unit, source, view, candidate)) continue;
-			var ranked = new Ranked(candidate);
+			var ranked = new Ranked(candidate, unit);
 			if (best == null || compare(unit, ranked, best) < 0) best = ranked;
 		}
 		return best == null ? null : new Proposal(unit, source, best.claimant.sessionId);
@@ -213,12 +213,25 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 	private static int compare(TransferUnit unit, Ranked first, Ranked second) {
 		var firstClaim = first.claimant;
 		var secondClaim = second.claimant;
-		// Squared distances of two positions a few blocks apart can round to the same double, and that tie would be
-		// decided by player id instead of by position, so the scores are compared exactly.
-		int distanceOrder = first.exactDistance(unit).compareTo(second.exactDistance(unit));
+		int distanceOrder = Double.compare(first.distance, second.distance);
+		// Subtraction, products and addition can round close scores into a tie or the wrong order. Only pay for exact
+		// arithmetic when the scores are within that rounding envelope: outside it the doubles are many ulp apart and
+		// their order is the exact order.
+		if (insideRoundingEnvelope(first.distance, second.distance)) {
+			distanceOrder = first.exactDistance(unit).compareTo(second.exactDistance(unit));
+		}
 		if (distanceOrder != 0) return distanceOrder;
 		int high = Long.compareUnsigned(firstClaim.playerId.getMostSignificantBits(), secondClaim.playerId.getMostSignificantBits());
 		return high != 0 ? high : Long.compareUnsigned(firstClaim.playerId.getLeastSignificantBits(), secondClaim.playerId.getLeastSignificantBits());
+	}
+
+	/**
+	 * Whether two squared distances are close enough that their doubles could order them wrongly. The envelope is a
+	 * threshold and not a decision: at its edge the doubles are still 8 ulp apart, which is more than subtraction,
+	 * two products and an addition of these magnitudes can round, so both sides of the edge answer the same order.
+	 */
+	private static boolean insideRoundingEnvelope(double first, double second) {
+		return Math.abs(first - second) <= 8 * Math.ulp(Math.max(first, second));
 	}
 
 	private static BigDecimal exactSquaredDistance(TransferUnit unit, Position player) {
@@ -237,10 +250,24 @@ public record ClaimArbiter(int maxSetChunks, int occupiedReleaseDistance) {
 
 	private static final class Ranked {
 		private final Claimant claimant;
+		/** The squared block distance to the nearest member's centre, for the comparison that runs per sort step. */
+		private final double distance;
 		private BigDecimal exactDistance;
 
-		private Ranked(Claimant claimant) {
+		private Ranked(Claimant claimant, TransferUnit unit) {
 			this.claimant = claimant;
+			// The nearest member's centre, as a double: the score the sort compares, with the exact arithmetic kept for
+			// the pairs that land inside the rounding envelope below. It is computed here and not in a method of its own
+			// because a method whose only answer is this number invites a degenerate return that no test can see - every
+			// candidate would tie, and a tie is decided exactly anyway - while the minimum it takes here is a decision a
+			// test does make.
+			double best = Double.POSITIVE_INFINITY;
+			for (ChunkPos chunk : unit.chunks()) {
+				double dx = claimant.position.x - (16L * chunk.x() + 8);
+				double dz = claimant.position.z - (16L * chunk.z() + 8);
+				best = Math.min(best, dx * dx + dz * dz);
+			}
+			this.distance = best;
 		}
 
 		private BigDecimal exactDistance(TransferUnit unit) {
