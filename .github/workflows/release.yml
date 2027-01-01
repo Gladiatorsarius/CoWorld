@@ -93,7 +93,9 @@ jobs:
   check:
     needs: [plan, stage]
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Above the step's thirty, so a healthy release (19m18 measured in this step) finishes with room for the setup
+    # around it while a wedged one is still bounded.
+    timeout-minutes: 35
     permissions:
       contents: read
       actions: write
@@ -102,6 +104,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Wait for the five normal checks on the exact staging SHA
+        # The wait itself is bounded, not only the job: a healthy release waits nine to fourteen minutes here and
+        # 19m18 was measured on 53194507498, so thirty is headroom rather than a bound on a healthy run. A step
+        # ceiling ends the wait on its own terms instead of relying on the job's.
+        timeout-minutes: 30
         env:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ needs.plan.outputs.base }}
