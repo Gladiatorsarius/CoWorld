@@ -33,9 +33,11 @@ import java.util.Set;
  *
  * <p>Fail closed, and honestly: every step stages and checks what it needs before it writes, so a refusal before the
  * first write leaves the destination exactly as it was. A failure after a write has already changed the chunk, so the
- * caller must treat {@link Outcome#FAILED} and {@link Outcome#REFUSED_VERIFICATION} as "this chunk's state is no
- * longer trustworthy": stop ticking it and let the real server reclaim it, rather than resuming a chunk that is
- * neither the old state nor the snapshot's.
+ * caller must treat {@link Outcome#FAILED}, {@link Outcome#REFUSED_VERIFICATION} and
+ * {@link Outcome#REFUSED_IDENTITY_UNREACHABLE} as "this chunk's state is no longer trustworthy": stop ticking it and
+ * let the real server reclaim it, rather than resuming a chunk that is neither the old state nor the snapshot's. The
+ * third is retryable rather than terminal for the unit, but the chunk itself has already had its members removed, so
+ * it is not a state to tick either.
  *
  * <p>Server thread only, at a paused tail. Nothing here decides ownership, publishes a result, or acknowledges a cycle.
  */

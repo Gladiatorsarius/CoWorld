@@ -72,7 +72,11 @@ public final class SnapshotEntityRestore {
 			installed = installed == null ? List.of() : List.copyOf(installed);
 		}
 
-		/** A refusal: nothing was created, so nothing is part of the chunk from this restore. */
+		/**
+		 * A refusal: this restore created none of the members, so none of them is part of the chunk. The level may still
+		 * hold a copy of its own under one of those identities - that is what {@code REFUSED_IDENTITY_UNREACHABLE}
+		 * means - and that copy is not this restore's to claim or to remove.
+		 */
 		public Result(Outcome outcome, String detail) {
 			this(outcome, detail, List.of());
 		}
