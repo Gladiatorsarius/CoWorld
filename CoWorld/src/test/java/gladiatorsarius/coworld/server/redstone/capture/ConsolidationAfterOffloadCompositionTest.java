@@ -81,10 +81,12 @@ class ConsolidationAfterOffloadCompositionTest {
 
         offloadEastToAlice();
 
-        // The wire goes in, which is what marks the border: a cell in one of its bands changed. Nothing marks the
-        // chunk for the handover that happened before it, so the generation has to be taken at the capture.
+        // The wire lands in WEST's band, which is a block change in that chunk: the trigger revises the chunk and
+        // marks the boundaries it belongs to. The side that moved owner is not the side that changed, which is the
+        // case that was refused: its band is still evidence, and only its generation is out of date.
         linked = true;
-        driver.markDirty(DIMENSION, BORDER);
+        driver.revise(DIMENSION, WEST);
+        driver.markDirty(DIMENSION, WEST);
         driver.tick(null);
 
         assertEquals(1, consolidation.holds().size(),

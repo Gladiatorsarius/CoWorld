@@ -420,7 +420,8 @@ public final class BorderBandCaptureDriver {
     }
 
     /**
-     * The revision a side is read at, with a chunk whose committed ownership moved re-stamped first.
+     * Re-stamps a side whose committed ownership moved, so both bands of a boundary are read under the generations the
+     * ledger holds them at.
      *
      * <p>A revision is per chunk, so a re-stamp drops this chunk's side of all four of its boundaries, not only the
      * one this visit is reading. Every one of them is marked, exactly as a block change marks them: a boundary left
@@ -448,16 +449,20 @@ public final class BorderBandCaptureDriver {
         int captured = 0;
         int refused = 0;
         boolean complete = true;
+        // Ownership moving is not a block change, so nothing in the level marked this boundary for it, and both sides
+        // are re-stamped before either band is read. A side whose chunk moved owner still holds the band the previous
+        // owner left here, and evaluating the fresh side beside it fires the connectivity change on a sample the
+        // decision has to refuse: the side not yet re-stamped still carries its old generation, the change is spent on
+        // that refusal, and the set the border joined is never held.
+        for (var chunk : new Chunk[]{boundary.first(), boundary.second()}) {
+            restamped(dimension, chunk);
+        }
         for (var chunk : new Chunk[]{boundary.first(), boundary.second()}) {
             if (captured == budget) {
                 complete = false;
                 break;
             }
-            // Ownership moving is not a block change, so nothing in the level marked this boundary for it. The stamp
-            // is taken before the read: a side whose chunk moved owner is re-read at the generation the ledger holds
-            // it at, instead of this visit accepting the band the previous owner left here and handing it to a
-            // decision that compares that generation with the ledger's.
-            var revision = restamped(dimension, chunk);
+            var revision = topology.revision(dimension, chunk);
             if (revision == null) {
                 // Not tracked yet, so this side cannot be read. The visit is not done: the boundary waits for
                 // that side to be tracked instead of being dropped with no verdict at all.
