@@ -135,4 +135,14 @@ class EntityGroupInstallsTest {
 
 		assertTrue(installs.mayTick(PASSENGER));
 	}
+
+	@Test
+	void clearingForgetsTheTransferItselfNotOnlyItsMembers() {
+		var installs = new EntityGroupInstalls();
+		installs.expect(GROUP, 4L, 100L, Set.of(LEAD, PASSENGER));
+
+		installs.clear();
+
+		assertTrue(installs.pending(GROUP).isEmpty(), "a cleared transfer is still reported as pending");
+	}
 }
