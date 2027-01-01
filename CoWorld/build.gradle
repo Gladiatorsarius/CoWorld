@@ -271,27 +271,30 @@ pitest {
 	// room for it; four of those at once still fit the runner.
 	jvmArgs = ['-Xmx512m']
 	threads = 4
-	// A package joins once its unit tests reach every mutant in it. Seventeen are in: the shared wire
+	// A package joins once its unit tests reach every mutant in it. Seventeen packages are in: the shared wire
 	// language, the post-Accept simulation-distance payload, the transfer unit, the shared log
 	// switch, the outside-input bookkeeping, the handover link with its source fence, the server
 	// config with its property readers, the disconnect lane with its grace boundaries, the shared
 	// defaults with the offload level's two spellings, the entity group maths, the client's handshake
 	// sender, logger, delta producer with its heartbeat, resend history and relayed-cycle applier, its
-	// rejoin declaration and own config, and the server's rejoin hash exchange with the background sync
-	// order.
+	// rejoin declaration and own config, the server's rejoin hash exchange with the background sync order,
+	// and the band state token format, which joins as the single class
+	// gladiatorsarius.coworld.common.redstone.BandTokens rather than as its whole package.
 	// Mixins and the server and client classes that only exist inside a
 	// running game cannot be reached by a unit test. The rest of common carries unit tests but is not
-	// measured yet: a run that targets cyclesync and redstone as well leaves mutants no test kills.
+	// measured yet: a run that targets cyclesync as well leaves mutants no test kills.
 	// A log line is behaviour: the capture in src/test/.../logcapture reads what a CoWorld logger
 	// emitted, so a deleted call fails a test instead of quietly changing what an operator sees.
-	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*']
-	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*']
+	targetClasses = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*', 'gladiatorsarius.coworld.common.redstone.BandTokens*']
+	targetTests = ['gladiatorsarius.coworld.common.protocol.*', 'gladiatorsarius.coworld.common.simdistance.*', 'gladiatorsarius.coworld.common.types.*', 'gladiatorsarius.coworld.common.log.*', 'gladiatorsarius.coworld.common.inputsync.*', 'gladiatorsarius.coworld.common.handover.*', 'gladiatorsarius.coworld.server.config.*', 'gladiatorsarius.coworld.server.disconnect.*', 'gladiatorsarius.coworld.common.config.*', 'gladiatorsarius.coworld.common.entityhandover.*', 'gladiatorsarius.coworld.client.handshake.*', 'gladiatorsarius.coworld.client.log.*', 'gladiatorsarius.coworld.client.deltasync.*', 'gladiatorsarius.coworld.client.rejoin.*', 'gladiatorsarius.coworld.client.config.*', 'gladiatorsarius.coworld.server.rejoin.*', 'gladiatorsarius.coworld.server.syncorder.*', 'gladiatorsarius.coworld.common.redstone.BandTokens*']
 	outputFormats = ['HTML', 'XML']
 	timestampedReports = false
 	mutationThreshold = 100
-	// Nothing is excluded. The one exclusion was the repeated manifest path: the decoder's only observable outcome is a
-	// valid Hello or an invalid one, and CacheDeclaration refuses a repeated path itself, so the boundary mutant of the
-	// comparison could not be told from the original. That comparison is written so its boundary case is observable now
-	// (see CoWorldPackets.readCache), which leaves every mutant in every targeted package measured.
+	// No class is excluded. Four comparisons are excluded by method, and each one's argument is written beside it in
+	// BandTokens: a comma that can never sit at the start of a pair or on the closing bracket, a name-value pair whose
+	// '=' can never be its last character, a loop whose trailing-comma exit refuses the token one step later either
+	// way, and a token bound no canonical token comes near. Every boundary mutant of those comparisons is equivalent
+	// to the original, so naming the helper keeps the threshold honest instead of lowering it for a package.
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound']
 	failWhenNoMutations = true
 }
