@@ -54,6 +54,11 @@ public final class PistonProposalWiringGameTest {
 
 		var outcome = new AtomicReference<String>("not run");
 		GameTestCapture.atServerTail(() -> {
+			// The hold is the server's process-wide instance and another case in the batch may have taken it away or
+			// left entries on this boundary. This case drives the production wiring, so it starts from a hold of its
+			// own and puts the server's back when it is done: what it proves must not depend on which case ran first.
+			var serverHold = PistonProposalHold.installed();
+			PistonProposalHold.install(new PistonProposalHold());
 			try {
 				var resolver = new PistonStructureResolver(level, base, Direction.EAST, true);
 				if (!resolver.resolve()) {
@@ -138,6 +143,8 @@ public final class PistonProposalWiringGameTest {
 				outcome.set("ok");
 			} catch (RuntimeException failed) {
 				outcome.set("failed: " + failed);
+			} finally {
+				PistonProposalHold.install(serverHold);
 			}
 		});
 

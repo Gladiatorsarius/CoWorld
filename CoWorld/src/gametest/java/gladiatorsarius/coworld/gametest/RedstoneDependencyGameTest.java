@@ -234,7 +234,10 @@ public final class RedstoneDependencyGameTest {
 		level.setBlockAndUpdate(new BlockPos(borderX, y, z), Blocks.STONE.defaultBlockState());
 		level.setBlockAndUpdate(new BlockPos(borderX + 1, y, z), Blocks.AIR.defaultBlockState());
 		// The server's own hold is installed at start; nothing may hold these bands while the verdict the rules give
-		// them is being measured, so it goes before the baseline.
+		// them is being measured, so it goes before the baseline - and it goes back when this case is done, because it
+		// is the process-wide instance every other case in the batch reads. Leaving none installed made a later case's
+		// reading depend on whether this one had run.
+		var serverHold = PistonProposalHold.installed();
 		PistonProposalHold.clear();
 		// What the rule set makes of these bands on its own, with the piston in them and no hold installed. A band
 		// holding a piston is a case the rules are allowed to refuse, so this is the verdict the hold has to give
@@ -288,7 +291,7 @@ public final class RedstoneDependencyGameTest {
 				"the hold must hand back the verdict the bands earn once it expires: expected " + withoutHold
 					+ ", got " + fixture.topology().status(fixture.dimension(), boundary));
 		} finally {
-			PistonProposalHold.clear();
+			PistonProposalHold.install(serverHold);
 		}
 		helper.succeed();
 	}
