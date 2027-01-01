@@ -213,6 +213,46 @@ class ConsolidationCoordinatorTest {
     }
 
     @Test
+    void aWholeConsolidationWritesOneLineForEachStepItTakes() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        assertFalse(coordinator.handles(1L), "an attempt id this server never exposed is not its own");
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            var group = coordinator.begin(hold, 6).orElseThrow();
+            coordinator.expose(group, 6);
+            long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+            assertTrue(coordinator.handles(attemptId), "the exposed attempt is this server's");
+            coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+            coordinator.requestStops(group, true, 6);
+            coordinator.received(ALICE, stopMarker(attemptId, group), 7);
+            var offer = group.sources().get(ALICE).offer();
+            coordinator.installed(offer, A, 8);
+            coordinator.installed(offer, B, 8);
+
+            var session = " session=" + ALICE.sessionId();
+            assertEquals(List.of(
+                    "INFO [redstone] consolidation began unit=2 sources=1 members=2",
+                    "INFO [redstone] consolidation offered attempt=" + attemptId + session + " chunks=2",
+                    "INFO [redstone] consolidation registered attempt=" + attemptId + session,
+                    "INFO [redstone] consolidation stop requested attempt=" + attemptId + session + " chunks=2",
+                    "INFO [redstone] consolidation stopped attempt=" + attemptId + session + " chunks=2",
+                    "INFO [redstone] consolidation installed attempt=" + attemptId + session + " chunks=2",
+                    "INFO [redstone] consolidation committed unit=2 generation="
+                        + group.destination().generation()),
+                capture.lines().stream().map(Object::toString).toList(),
+                "a whole consolidation writes one line per step, in the order it took them: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
     void anInstallationSaysWhatItRecordedAndASecondOneIsRefused() {
         var hold = holdOfBoth();
         prepared(hold);
