@@ -56,6 +56,14 @@ class CanonicalChunkHasherTest {
 
 	/** Everything else in the canonical still counts: a chunk whose own state changed is not the same chunk. */
 	@Test
+	void theComparisonDigestIsTheDigestOfTheSameCaptureWithAZeroCounter() {
+		// Holding the counter out is exactly that: the same canonical hashed with its counter written as zero. Both
+		// halves of the replacement - the zeroed field and the bytes after it - have to land in the digest.
+		assertArrayEquals(CanonicalChunkHasher.hash(canonical(0L, 7L)),
+			CanonicalChunkHasher.comparison(canonical(11L, 7L)));
+	}
+
+	@Test
 	void comparisonStillFollowsTheChunksOwnState() {
 		assertFalse(Arrays.equals(CanonicalChunkHasher.comparison(canonical(11L, 7L)),
 			CanonicalChunkHasher.comparison(canonical(11L, 8L))));
