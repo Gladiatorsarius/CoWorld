@@ -256,8 +256,10 @@ public final class ClientNetworkBridge {
 			settings = new ClientSettings(false, 0, simulationDistance, CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB);
 		}
 		childHeapMb = settings.subserverMaxHeapMb();
-		ClientSyncBridge.JoinOutcome outcome = syncBridge.join(listener, sender, client,
-			settings.diskAllowance(), address);
+		ClientSyncBridge.JoinOutcome outcome = syncBridge.bind(listener, sender,
+			() -> client.getConnection() == listener && listener.getConnection().getPacketListener() == listener
+				&& listener.getConnection().isConnected(),
+			sender::sendPacket, client::execute, settings.diskAllowance(), address);
 		if (outcome != ClientSyncBridge.JoinOutcome.BOUND) {
 			if (address == null) {
 				CoWorldLog.debug("[handshake] hello not sent reason={}", outcome);
@@ -274,7 +276,7 @@ public final class ClientNetworkBridge {
 			CoWorldLog.debug("[cache] declared revision={} entries={}", cached.worldUuid(), cached.manifest().size());
 		}
 		distanceUpdates.hello(settings.simulationDistance());
-		syncBridge.sendHello(listener, new HelloSender(CoWorldCommon.releaseVersion(),
+		syncBridge.sendJoinPayload(listener, new HelloSender(CoWorldCommon.releaseVersion(),
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION).build(settings, cached));
 	}
 
@@ -996,7 +998,7 @@ public final class ClientNetworkBridge {
 					CoWorldLog.debug("[subserver] running child told the new session");
 				}
 				distanceUpdates.accept(payload.sessionId());
-				syncBridge.accept(sender, payload.sessionId());
+				syncBridge.acceptFrom(sender, payload.sessionId());
 				// Nothing is declared here: at this point the child has not said what it still holds, and a hash this
 				// client cannot stand behind would make the server skip a send. The declaration follows its answer.
 			});
