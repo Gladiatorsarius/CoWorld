@@ -84,4 +84,11 @@ class StopAttemptBindingTest {
 
 		assertTrue(fence.register(binding.attempt()));
 	}
+
+	@Test
+	void epochZeroIsARealEpochAndBinds() {
+		var binding = StopAttemptBinding.bind(OFFER, 0).orElseThrow();
+
+		assertEquals(new Attempt(0, 3, UNIT, GENERATIONS), binding.attempt());
+	}
 }
