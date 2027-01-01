@@ -72,11 +72,18 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				var member = members.get(index);
 				var data = decoded.get(index);
 				var type = Identifier.tryParse(data.getStringOr("id", ""));
-				var entity = EntityRestoreCore.create(level, member.uuid(), type,
-					EntityRestoreCore.withoutPassengers(data), id -> stagedOrPresent(created, id))
+				var entity = EntityRestoreCore.stage(level, member.uuid(), type,
+					EntityRestoreCore.withoutPassengers(data))
 					.orElseThrow(() -> new IllegalStateException("member could not be created: " + member.uuid()));
 				created.add(entity);
 				for (UUID passenger : EntityRestoreCore.passengersOf(data)) vehicles.put(passenger, member.uuid());
+			}
+			// Every member of the group exists before any overlay is applied, so a saved reference resolves against the
+			// whole attempt. Applying each overlay as its member was created made a member that targets one created
+			// after it - or two mobs that target each other - decline, and the whole group went with it.
+			for (int index = 0; index < members.size(); index++) {
+				EntityRestoreCore.applyOverlay(decoded.get(index), created.get(index),
+					id -> stagedOrPresent(created, id));
 			}
 			// Every member enters the level first: an entity can only ride a vehicle the level already holds, and a
 			// passenger attached before it is added does not stay attached.
@@ -260,9 +267,10 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	}
 
 	/**
-	 * One identity a member's saved state names: a member this restore has already staged, or an entity the level holds
-	 * that is staying. A member staged later in the group is not resolvable yet and declines, which is what
-	 * docs/adapter.md asks for - a missing referenced target declines the install rather than binding to nothing.
+	 * One identity a member's saved state names: a member staged in this attempt, or an entity the level holds that is
+	 * staying. Every member is staged before any overlay is applied, so the whole group is in the first list by the time
+	 * an overlay asks. A target neither holds declines, which is what docs/adapter.md asks for - a missing referenced
+	 * target declines the install rather than binding to nothing.
 	 */
 	private Entity stagedOrPresent(java.util.List<Entity> staged, UUID id) {
 		for (var entity : staged) {
