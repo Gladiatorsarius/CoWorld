@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -574,6 +575,22 @@ public final class SubServerSnapshotInstall {
 
 		/** One pending install and how many tails it has been waiting. */
 		private record Held(Object state, int attempts) {
+		}
+
+		/**
+		 * The boundary a pending install wrote for this chunk, or empty when nothing is waiting there.
+		 *
+		 * <p>An install that has written its chunk and not yet had its verdict has no install anchor: the anchor is
+		 * recorded when the verification passes. Its boundary is still the boundary this child wrote there, so a copy held
+		 * in that chunk is older than any snapshot newer than this one, and the comparison that decides a held copy can use
+		 * it instead of refusing for want of an anchor.
+		 */
+		public Optional<SnapshotEntityRestore.Boundary> writtenBoundary(Identifier dimension, ChunkPos position) {
+			if (dimension == null || position == null) return Optional.empty();
+			var held = pending.get(new Key(dimension.toString(), position));
+			if (held == null || !(held.state() instanceof Pending written)) return Optional.empty();
+			var snapshot = written.snapshot();
+			return Optional.of(new SnapshotEntityRestore.Boundary(snapshot.completedTick(), snapshot.version()));
 		}
 
 		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,

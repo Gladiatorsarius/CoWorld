@@ -79,6 +79,29 @@ class SnapshotEntityRestoreHeldCopyTest {
 	}
 
 	@Test
+	void theDetailNamesBothBoundariesWhenThereIsNoAnchor() {
+		assertEquals("copy=live anchor=none incoming=2852.1",
+			SnapshotEntityRestore.heldCopyDetail(false, false, Optional.empty(),
+				new SnapshotEntityRestore.Boundary(2852L, 1L)));
+	}
+
+	@Test
+	void theDetailNamesTheAnchorAndTheSnapshotBoundary() {
+		assertEquals("copy=live anchor=2719.0 incoming=2852.1",
+			SnapshotEntityRestore.heldCopyDetail(false, false, Optional.of(INSTALLED),
+				new SnapshotEntityRestore.Boundary(2852L, 1L)));
+	}
+
+	@Test
+	void theDetailSaysWhenTheCopyIsRemovedOrCarrying() {
+		assertEquals("copy=removed anchor=2719.0 incoming=2852.1",
+			SnapshotEntityRestore.heldCopyDetail(true, false, Optional.of(INSTALLED),
+				new SnapshotEntityRestore.Boundary(2852L, 1L)));
+		assertEquals("copy=carrying anchor=none incoming=none",
+			SnapshotEntityRestore.heldCopyDetail(false, true, Optional.empty(), null));
+	}
+
+	@Test
 	void aNegativeBoundaryIsRefusedAtConstruction() {
 		org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
 			() -> new SnapshotEntityRestore.Boundary(-1L, 0L));

@@ -107,6 +107,19 @@ public final class SnapshotEntityRestore {
 	}
 
 	/**
+	 * Why a copy held in another chunk was not taken out for this snapshot: the two boundaries the comparison had, and the
+	 * state of the copy. The refusal line names the identity and where the level holds it; this names the reason the
+	 * comparison answered no, which is the one fact a later run needs to tell "no anchor" from "not newer".
+	 */
+	static String heldCopyDetail(boolean removedThere, boolean carryingPassengers, Optional<Boundary> installedThere,
+			Boundary incoming) {
+		var copy = removedThere ? "removed" : carryingPassengers ? "carrying" : "live";
+		return "copy=" + copy
+			+ " anchor=" + installedThere.map(one -> one.completedTick() + "." + one.version()).orElse("none")
+			+ " incoming=" + (incoming == null ? "none" : incoming.completedTick() + "." + incoming.version());
+	}
+
+	/**
 	 * Whether a copy held in another chunk may be taken out for this snapshot.
 	 *
 	 * <p>Only a boundary that is provably newer may move a live entity: the level installed the copy it holds at some
@@ -244,14 +257,18 @@ public final class SnapshotEntityRestore {
 		var incoming = batch.copyRecord(position).map(record -> new Boundary(record.completedTick(), record.version()))
 			.orElse(null);
 		var relocating = new LinkedHashMap<UUID, Entity>();
+		var heldCopy = new LinkedHashMap<UUID, String>();
 		for (var entry : held.entrySet()) {
 			var elsewhere = entry.getValue();
 			if (playersElsewhere.contains(entry.getKey())) continue;
 			// This chunk's own copy is not held elsewhere: it is one of the entities that leave with `current` below.
 			if (elsewhere.chunkPosition().equals(position)) continue;
 			var installed = anchors.installedAt(elsewhere.chunkPosition());
-			if (decideHeldCopy(elsewhere.isRemoved(), !elsewhere.getPassengers().isEmpty(), installed, incoming)
-				!= HeldCopy.RELOCATE) continue;
+			boolean carrying = !elsewhere.getPassengers().isEmpty();
+			if (decideHeldCopy(elsewhere.isRemoved(), carrying, installed, incoming) != HeldCopy.RELOCATE) {
+				heldCopy.put(entry.getKey(), heldCopyDetail(elsewhere.isRemoved(), carrying, installed, incoming));
+				continue;
+			}
 			relocating.put(entry.getKey(), elsewhere);
 			CoWorldLog.info("[install] entity relocated uuid={} type={} from={},{} from_tick={} from_version={} to={},{}"
 					+ " tick={} version={}", entry.getKey(),
@@ -285,7 +302,7 @@ public final class SnapshotEntityRestore {
 			// in another chunk is a member this level holds twice over; a copy already removed there is one a removal
 			// left registered. The uuid alone names neither the chunk nor which of the two it is.
 			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, refusalDetail(level, identities.refused(),
-				held.get(identities.refused())));
+				held.get(identities.refused())) + " " + heldCopy.getOrDefault(identities.refused(), "copy=unknown"));
 		}
 		if (!identities.kept().isEmpty()) {
 			var kept = identities.kept();

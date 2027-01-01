@@ -1475,11 +1475,13 @@ public final class SubServerAgent {
 		LevelChunk chunk = level.getChunk(snapshot.x(), snapshot.z());
 		// The install anchor per chunk is what lets a member this child already holds in another chunk be moved rather
 		// than refused: the copy there is the older one exactly when this snapshot's boundary is newer than the boundary
-		// that chunk was installed at.
+		// that chunk was installed at. An install that has written its chunk and is still waiting for its verdict has no
+		// anchor yet, so the boundary it wrote there is the fallback: same comparison, one fewer reason to refuse.
 		return SubServerSnapshotInstall.install(level, installAuthority, snapshot, session, CanonicalReader.SNAPSHOT_LIMITS,
 			entitiesOf(level, chunk.getPos()), randoms,
 			position -> versions.installedAnchor(snapshot.dimension(), position)
-				.map(installed -> new SnapshotEntityRestore.Boundary(installed.completedTick(), installed.version())));
+				.map(installed -> new SnapshotEntityRestore.Boundary(installed.completedTick(), installed.version()))
+				.or(() -> snapshots.writtenBoundary(snapshot.dimension(), position)));
 	}
 
 	/** The units this child currently owns, as the real server committed them. */
