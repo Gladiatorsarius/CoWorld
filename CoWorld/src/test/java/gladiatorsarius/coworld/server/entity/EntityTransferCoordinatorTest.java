@@ -925,4 +925,33 @@ class EntityTransferCoordinatorTest {
 			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
 		}
 	}
+
+	@Test
+	void aGroupTheProtocolCannotDescribeSaysItWasNotSentAndWhy() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		var hugeLead = new UUID(0L, 0x900);
+		var passengers = new UUID[GroupPackets.MAX_MEMBERS];
+		var roster = new Roster().at(hugeLead, 1, 1).at(LEAD, 145, 145);
+		for (int index = 0; index < passengers.length; index++) {
+			passengers[index] = new UUID(0L, 0x1000L + index);
+			roster.at(passengers[index], 2, 2);
+		}
+		roster.riding(hugeLead, passengers);
+		coordinator.tick(OVERWORLD, 40, roster, committed, states(true));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.tick(OVERWORLD, 41, roster,
+				committed.owns(new ChunkPos(0, 0), OFFLOADED).owns(new ChunkPos(9, 9), OFFLOADED), states(true));
+
+			assertEquals(List.of("INFO [entity] group not sent dimension=minecraft:overworld lead=" + hugeLead
+				+ " reason=too large"),
+				capture.lines().stream().map(Object::toString).filter(line -> line.contains("not sent")).toList(),
+				"a group the protocol cannot describe was not reported: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
 }
