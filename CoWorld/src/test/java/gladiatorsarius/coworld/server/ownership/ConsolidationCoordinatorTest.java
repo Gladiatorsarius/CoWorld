@@ -213,6 +213,43 @@ class ConsolidationCoordinatorTest {
     }
 
     @Test
+    void anInstallationSaysWhatItRecordedAndASecondOneIsRefused() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+        var offer = group.sources().get(ALICE).offer();
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+            coordinator.requestStops(group, true, 6);
+            coordinator.received(ALICE, stopMarker(attemptId, group), 7);
+            assertTrue(coordinator.installed(offer, A, 8), "the first member is this attempt's");
+            assertTrue(coordinator.installed(offer, B, 8), "the second member completes the unit");
+
+            var installedLines = capture.lines().stream().map(Object::toString).toList();
+            assertTrue(installedLines.contains("INFO [redstone] consolidation installed attempt=" + attemptId
+                    + " session=" + ALICE.sessionId() + " chunks=2"),
+                "the installation says which attempt, session and how many chunks: " + installedLines);
+
+            // The unit is already the real server's, so a second installation of it has nothing left to record.
+            assertTrue(coordinator.installed(offer, A, 9), "the offer is still this attempt's to answer for");
+            assertTrue(capture.lines().stream().map(Object::toString).toList()
+                    .contains("INFO [redstone] consolidation install refused attempt=" + attemptId + " session="
+                        + ALICE.sessionId()),
+                "a second installation is refused and says which: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
     void aStopIsRefusedUntilTheSourceWasAskedAndTheLinesSayWhichItWas() {
         var hold = holdOfBoth();
         prepared(hold);
