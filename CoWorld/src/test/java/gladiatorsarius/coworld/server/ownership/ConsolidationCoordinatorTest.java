@@ -253,6 +253,37 @@ class ConsolidationCoordinatorTest {
     }
 
     @Test
+    void aSourceThatLetsGoAfterAnAbortRetiresItsAttempt() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+        coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+        coordinator.requestStops(group, true, 6);
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            assertTrue(coordinator.expire(hold, 40), "the hold's deadline passed");
+            assertTrue(coordinator.handles(attemptId), "the aborted attempt is still this server's until it lets go");
+
+            coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, false), 41);
+
+            assertFalse(coordinator.handles(attemptId), "a source that lets go after an abort retires the attempt");
+            assertEquals("INFO [redstone] consolidation released attempt=" + attemptId + " session="
+                    + ALICE.sessionId(),
+                capture.lines().stream().map(Object::toString).toList().getLast(),
+                "the release says which attempt and which session: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
     void aHoldThatNeverBeganIsExpiredWhenTheLedgerSaysSo() {
         var hold = holdOfBoth();
         var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.empty());
