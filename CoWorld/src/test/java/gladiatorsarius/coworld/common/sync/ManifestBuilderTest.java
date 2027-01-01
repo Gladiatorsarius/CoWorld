@@ -71,6 +71,19 @@ class ManifestBuilderTest {
 	}
 
 	@Test
+	void ordersRootKindsWhateverOrderTheRootsAreListedIn() throws Exception {
+		SelectedRoots given = Fixtures.roots(temp);
+		Fixtures.write(given.root(4).base(), "z.jar", "z");
+		Fixtures.write(given.root(2).base(), "a.txt", "a");
+		SelectedRoots roots = new SelectedRoots(given.roots().reversed(), given.runtimeArtifact());
+
+		ExecutionSnapshot snapshot = new ManifestBuilder().build(roots);
+
+		assertEquals(List.of("a.txt", "z.jar"), paths(snapshot),
+			"the manifest is ordered by root kind whatever order the roots are listed in");
+	}
+
+	@Test
 	void allowsTheSameRelativePathInDifferentRoots() throws Exception {
 		SelectedRoots roots = Fixtures.roots(temp);
 		Fixtures.write(roots.root(1).base(), "a.txt", "1");
