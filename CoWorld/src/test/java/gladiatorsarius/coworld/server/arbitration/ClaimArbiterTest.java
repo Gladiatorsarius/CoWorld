@@ -66,7 +66,7 @@ class ClaimArbiterTest {
 	}
 
 	@Test
-	void closeButUnequalDistancesDoNotUseUuidEvenIfDoubleScoresTie() {
+	void closeButUnequalDistancesAreOrderedByPositionNotByUuid() {
 		var farther = claimant(FIRST, FIRST, Math.nextUp(8.0), 9);
 		var closer = claimant(SECOND, SECOND, 8, 9);
 
