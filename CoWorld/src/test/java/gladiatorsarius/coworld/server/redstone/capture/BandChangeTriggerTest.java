@@ -3,13 +3,19 @@ package gladiatorsarius.coworld.server.redstone.capture;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Position;
+import gladiatorsarius.coworld.server.redstone.BorderTopology;
+import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
+import gladiatorsarius.coworld.server.redstone.TestRuleSets;
+import gladiatorsarius.coworld.server.redstone.VanillaRuleRegistry;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BandChangeTriggerTest {
@@ -62,5 +68,44 @@ class BandChangeTriggerTest {
             }
         }
         return boundaries;
+    }
+
+    /**
+     * The marking path itself. The chunk is tracked first, so the question is what the change does to it and not
+     * whether a boundary could be queued at all: a cell in the interior revises nothing, and a cell in a band column
+     * revises the chunk whose bands it changes.
+     */
+    @Test
+    void aCellInTheChunkInteriorRevisesNothing() {
+        var driver = trackedDriver();
+        var before = driver.topology().revision(DIMENSION, CHUNK);
+
+        new BandChangeTrigger(driver).changed(DIMENSION, CHUNK.x(), CHUNK.z(), ORIGIN_X + 8, 64, ORIGIN_Z + 8);
+
+        assertEquals(before, driver.topology().revision(DIMENSION, CHUNK), "an interior cell revised its chunk");
+    }
+
+    @Test
+    void aCellInABandColumnRevisesItsChunk() {
+        var driver = trackedDriver();
+        var before = driver.topology().revision(DIMENSION, CHUNK);
+
+        new BandChangeTrigger(driver).changed(DIMENSION, CHUNK.x(), CHUNK.z(), ORIGIN_X, 64, ORIGIN_Z + 8);
+
+        assertNotEquals(before, driver.topology().revision(DIMENSION, CHUNK),
+            "a band column did not revise the chunk whose bands it changed");
+    }
+
+    private static final String DIMENSION = "test:world";
+    private static final int MIN_Y = -64;
+    private static final int HEIGHT = 384;
+
+    private BorderBandCaptureDriver trackedDriver() {
+        var topology = new BorderTopology(
+            TestRuleSets.complete(new Identity("test-game", "test-mods", 1), bands -> List.of()));
+        var driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
+            (server, request, tokens) -> Optional.empty(), (server, dimension, chunk) -> true);
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, CHUNK);
+        return driver;
     }
 }
