@@ -39,6 +39,36 @@ class ResidentChunkGeneralInstallDifferingEntityTest {
 	}
 
 	@Test
+	void aRowThatIsNotACompoundIsNamedAsSuch() {
+		// A row the capture cannot read is named by its position rather than reported as a differing entity, because
+		// there is nothing to compare in it.
+		var wanted = new ListTag();
+		wanted.add(new net.minecraft.nbt.StringTag("not a row"));
+		var after = new ListTag();
+		after.add(new net.minecraft.nbt.StringTag("not a row either"));
+
+		String detail = ResidentChunkGeneralInstall.differingEntity(wanted, after);
+
+		assertEquals("row 0 is not a compound", detail, "a row that is not a compound was not named: " + detail);
+	}
+
+	@Test
+	void aRowWithoutItsDataCompoundIsNamedByItsUuid() {
+		var wanted = new ListTag();
+		var row = new CompoundTag();
+		row.putString("uuid", "a");
+		wanted.add(row);
+		var after = new ListTag();
+		var other = new CompoundTag();
+		other.putString("uuid", "b");
+		after.add(other);
+
+		String detail = ResidentChunkGeneralInstall.differingEntity(wanted, after);
+
+		assertTrue(detail.contains("has no data compound"), "a row without its data compound was not named: " + detail);
+	}
+
+	@Test
 	void matchingRowsAreNotReportedAsADifferingRow() {
 		// Every row is compared and the walk stops at the last one. One step past it would read a row that is not
 		// there and report that instead of saying the two sides agree.
