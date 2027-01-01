@@ -845,7 +845,11 @@ class BrainCaptureTest {
 		};
 		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(running, 1)));
 
-		assertThrows(IllegalStateException.class, () -> CompositeBehaviorCapture.capture(gate, List.of(running)));
+		var refusal = assertThrows(IllegalStateException.class,
+			() -> CompositeBehaviorCapture.capture(gate, List.of(running)));
+		assertEquals(IllegalStateException.class, refusal.getClass(),
+			"a child that is running right now may be idle at the next tail, so its refusal stays the retryable kind and"
+				+ " is never the structural AdapterStateUnmapped a destination ends an attempt on");
 	}
 
 	/** A behavior the adapter's tables do not name: its exact class is in none of them. */

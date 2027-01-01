@@ -92,7 +92,9 @@ final class CompositeBehaviorCapture {
 				// declines: its state exists, cannot be carried, and a destination that ran it on invented state
 				// would be a different world.
 			} else {
-				throw invalid(child);
+				// Running right now, so its state exists and cannot be carried this tick; the next tail may find it idle,
+				// which is why this one stays retryable.
+				throw runningUnmapped(child);
 			}
 			children.add(state);
 		}
@@ -206,11 +208,20 @@ final class CompositeBehaviorCapture {
 	}
 
 	/**
-	 * The same refusal for the one case that names the behavior: a gate child no mapping covers. Without the class the
-	 * line says a chunk could not be captured and nothing says which behavior the adapter is missing.
+	 * The same refusal for the one case that names the behavior: a gate child the mapping has no entry for. Without the
+	 * class the line says a chunk could not be captured and nothing says which behavior the adapter is missing.
 	 */
 	private static AdapterStateUnmapped invalid(BehaviorControl<?> child) {
 		return new AdapterStateUnmapped("invalid or unmapped composite brain behavior: "
 			+ child.getClass().getName());
+	}
+
+	/**
+	 * The refusal for a child the mapping does have an entry for that is running at this tail, so its state cannot be
+	 * carried. It is not {@link AdapterStateUnmapped}: the entry exists, and the same child may be idle at the next tail,
+	 * so this refusal can clear and a destination must keep the unit offerable rather than ending the attempt on it.
+	 */
+	private static IllegalStateException runningUnmapped(BehaviorControl<?> child) {
+		return new IllegalStateException("invalid or unmapped composite brain behavior: " + child.getClass().getName());
 	}
 }
