@@ -35,12 +35,15 @@ class ChildChunkHashesTest {
 	}
 
 	private final Map<ChunkPos, ChildChunkHashes.Presence> onDisk = new HashMap<>();
+	/** Chunks whose probe has not come back yet: the answer the region scan gives on the tick it is asked. */
+	private final Set<ChunkPos> unprobed = new HashSet<>();
 	private final Map<ChunkPos, byte[]> producible = new HashMap<>();
 	private final Set<ChunkPos> released = new HashSet<>();
 	private final List<HashRelay.Reply> replies = new ArrayList<>();
 	private final ChildChunkHashes hashes = new ChildChunkHashes(new ChildChunkHashes.Source() {
 		@Override
 		public ChildChunkHashes.Presence exists(Identifier dimension, ChunkPos position) {
+			if (unprobed.contains(position)) return ChildChunkHashes.Presence.UNKNOWN;
 			return onDisk.getOrDefault(position, ChildChunkHashes.Presence.ABSENT);
 		}
 
@@ -328,6 +331,98 @@ class ChildChunkHashesTest {
 		for (int index = 0; index < digest.length; index++) digest[index] = (byte) (seed * 7 + index);
 		return digest;
 	}
+	@Test
+	void aBurstOfQuestionsIsNotRefusedWhileNoProbeHasAnswered() {
+		// Run 53128503563: a client asked about its whole view area in five messages of sixty-four chunks, every chunk
+		// came back UNKNOWN because the region scans had not answered yet, and those unresolved entries were charged
+		// against the loaded budget - so the last message's chunks were refused as `held` (33 of them, one contiguous
+		// strip: 3,-8..3,7 and 4,-9..4,7) and the answer carried nothing at all. An unprobed chunk is not held: it has no
+		// ticket and no capture, and it must not spend the budget of the chunks that do.
+		int messages = 5;
+		int perMessage = 64;
+		int taken = 0;
+		int waiting = 0;
+		for (int message = 0; message < messages; message++) {
+			var asks = new ArrayList<HashRelay.Ask>(perMessage);
+			for (int index = 0; index < perMessage; index++) {
+				var position = new ChunkPos(message * perMessage + index, 7);
+				unprobed.add(position);
+				asks.add(new HashRelay.Ask(position.x(), position.z()));
+			}
+			taken += hashes.accept(new HashRelay.Request(OVERWORLD, asks), 0);
+			waiting += hashes.lastCounts().unknown();
+		}
+
+		// Every chunk of every message is waiting on its probe: none was refused for a budget it does not occupy. The
+		// count that would have dropped to zero for the last message under the old charge is the one this pins.
+		assertEquals(messages * perMessage, waiting, "every chunk of the burst is waiting on its probe, none refused");
+		assertEquals(0, hashes.held(), "nothing is loaded before its probe answers");
+		assertEquals(0, taken, "and the return value counts the chunks that resolved, of which there are none while no "
+			+ "probe has answered");
+	}
+
+	@Test
+	void aQuestionThatResolvedIsTakenOnTheNextAsk() {
+		var position = new ChunkPos(4, 4);
+		unprobed.add(position);
+		producible.put(position, digest(9));
+
+		assertEquals(0, hashes.accept(request(position), 0), "the first question cannot be answered yet");
+		assertEquals(1, hashes.lastCounts().unknown());
+
+		// The probe comes back between questions: the next question takes the chunk rather than leaving it for a tail.
+		unprobed.remove(position);
+		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
+
+		assertEquals(1, hashes.accept(request(position), 1), "a question that resolved is taken on the ask that sees it");
+		assertEquals(0, hashes.lastCounts().unknown(), "and is no longer counted as unprobed");
+		assertEquals(1, hashes.held());
+		assertEquals(1, hashes.tick(2, replies::add), "and it is answered on the next tail");
+	}
+
+	@Test
+	void aChunkThatResolvesWhileTheLoadedSetIsFullStaysUnprobed() {
+		// The loaded set is what costs the child tickets and captures, so resolving a question must not push it past its
+		// bound. The chunk has to be in the unprobed set first - with the set full, `accept` refuses it as `held` before
+		// anything is probed - so the question is asked while there is room, the room is then spent, and the same
+		// question is asked again with its probe answered.
+		long base = System.nanoTime();
+		long[] offset = {0};
+		var extra = new ChunkPos(1_000, 9);
+		unprobed.add(extra);
+		assertEquals(0, hashes.accept(request(extra), 0), "the question enters the unprobed set while there is room");
+		assertEquals(1, hashes.lastCounts().unknown());
+
+		// The room is spent: MAX_HELD chunks that are on disk are loaded and held.
+		var asks = new ArrayList<HashRelay.Ask>(ChildChunkHashes.MAX_HELD);
+		for (int index = 0; index < ChildChunkHashes.MAX_HELD; index++) {
+			var position = new ChunkPos(index, 9);
+			onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
+			asks.add(new HashRelay.Ask(position.x(), position.z()));
+		}
+		for (int from = 0; from < asks.size(); from += 64) {
+			hashes.accept(new HashRelay.Request(OVERWORLD,
+				asks.subList(from, Math.min(from + 64, asks.size()))), 0);
+		}
+		assertEquals(ChildChunkHashes.MAX_HELD, hashes.held(), "the loaded set is at its bound");
+
+		// The probe answers now, and the set is full: the chunk waits rather than being promoted past the bound.
+		unprobed.remove(extra);
+		onDisk.put(extra, ChildChunkHashes.Presence.PRESENT);
+		assertEquals(0, hashes.accept(request(extra), 1), "it is not taken while the set is full");
+		assertEquals(1, hashes.lastCounts().unknown(), "it is still waiting on its probe, not refused as held");
+		assertEquals(ChildChunkHashes.MAX_HELD, hashes.held(), "and the loaded set stays at its bound");
+
+		// Its own deadline ends it, which is what keeps a gated chunk from waiting for ever.
+		offset[0] = ChildChunkHashes.UNPROBED_TIMEOUT_NANOS + 1;
+		hashes.tick(2, replies::add, Long.MAX_VALUE, () -> base + offset[0]);
+
+		assertEquals(ChildChunkHashes.MAX_HELD, hashes.held(), "the give-up released nothing it had loaded");
+		assertTrue(replies.isEmpty(), "the answer still waits for the loaded chunks it was asked about");
+		assertEquals(0, hashes.accept(request(extra), 3), "and the given-up chunk is asked about again from scratch");
+		assertEquals(1, hashes.lastCounts().unknown(), "which puts it back in the unprobed set rather than dropping it");
+	}
+
 	@Test
 	void twoDimensionsInFlightFinishInTheSameTick() {
 		// A child can be asked about two dimensions at once, and both can finish inside one tick. That is the case that
