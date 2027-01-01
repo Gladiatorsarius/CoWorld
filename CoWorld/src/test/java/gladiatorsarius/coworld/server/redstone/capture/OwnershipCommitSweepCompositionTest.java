@@ -94,10 +94,129 @@ class OwnershipCommitSweepCompositionTest {
 
     private void wire() {
         topology.ownedElsewhere((dimension, chunk) ->
-                ledger.ownership(WORLD, new ChunkPos(chunk.x(), chunk.z())).owner() instanceof SubServer);
+                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).owner()
+                        instanceof SubServer);
         topology.generation((dimension, chunk) ->
-                ledger.ownership(WORLD, new ChunkPos(chunk.x(), chunk.z())).generation());
+                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).generation());
         driver.commits(ledger::commits);
+    }
+
+    @Test
+    void oneTickReStampsAtMostTheSweepBudget() {
+        wire();
+        // The chunks are spaced so that no two share a boundary: a boundary with both sides tracked would be marked by
+        // the sweep's own re-stamp and read again in the same tick, and a visit re-stamps both of its sides without
+        // asking the sweep's budget, because a boundary being read must not wait for the next pass. Spaced this way the
+        // sweep is the only thing that re-stamps, so the budget is what this measures.
+        var chunks = new java.util.ArrayList<Chunk>();
+        for (int x = 0; x < 20; x++) {
+            var chunk = new Chunk(x * 4, 0);
+            chunks.add(chunk);
+            driver.observe(DIMENSION, MIN_Y, HEIGHT, chunk);
+        }
+        driver.tick(null);
+        assertTrue(topology.tracked(DIMENSION).isEmpty(), "no two tracked chunks share a boundary");
+        offload(chunks);
+
+        driver.tick(null);
+        long restamped = restamped(chunks);
+        assertTrue(restamped > 0, "the commit the sweep noticed re-stamps chunks in the tick that noticed it");
+        assertTrue(restamped <= BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK,
+            "one tick spends the sweep budget, not the whole tracked world");
+
+        driver.tick(null);
+        assertEquals(chunks.size(), restamped(chunks), "the pass resumes on the next tick and finishes the set");
+    }
+
+    private long restamped(java.util.List<Chunk> chunks) {
+        return chunks.stream().filter(chunk -> topology.revision(DIMENSION, chunk).generation() == 1L).count();
+    }
+    @Test
+    void aChunkTrackedDuringAPassIsSweptByTheNextPass() {
+        wire();
+        var chunks = spaced(20, DIMENSION);
+        offloadIn(WORLD, chunks, TICK);
+        var late = new Chunk(400, 0);
+
+        // A chunk tracked after the pass took its listing, and handed away in the same breath: the pass walking cannot
+        // see it, so it sweeps the set it listed, and the commit that moved the new chunk is one that pass did not
+        // read. The pass's listing is a copy, which is what makes this the same answer whatever order a map hands
+        // chunks back in.
+        var armed = new boolean[]{true};
+        topology.generation((dimension, chunk) -> {
+            if (armed[0]) {
+                armed[0] = false;
+                driver.observe(DIMENSION, MIN_Y, HEIGHT, late);
+                offloadIn(WORLD, java.util.List.of(late), TICK + 10);
+            }
+            return ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).generation();
+        });
+
+        driver.tick(null);
+        assertEquals(2L, ledger.commits(), "the second commit landed while the pass was walking");
+        assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, restamped(chunks),
+            "the pass already walking spends its slice on the set it listed");
+        assertEquals(0L, topology.revision(DIMENSION, late).generation(),
+            "the chunk tracked after that listing is not swept by the pass already walking");
+
+        driver.tick(null);
+        assertEquals(chunks.size(), restamped(chunks), "the pass finishes the set it listed");
+        assertEquals(0L, topology.revision(DIMENSION, late).generation(), "and still does not reach the new chunk");
+
+        for (int tick = 0; tick < 4 && topology.revision(DIMENSION, late).generation() == 0L; tick++) {
+            driver.tick(null);
+        }
+        assertEquals(1L, topology.revision(DIMENSION, late).generation(),
+            "the commit that landed during the pass starts the next pass, so nothing it moved is left stale");
+    }
+
+    @Test
+    void theBudgetIsSpentAcrossDimensionsRatherThanPerDimension() {
+        wire();
+        var first = spaced(12, "test:one");
+        var second = spaced(12, "test:two");
+        offloadIn(Identifier.parse("test:one"), first, TICK);
+        offloadIn(Identifier.parse("test:two"), second, TICK + 10);
+
+        driver.tick(null);
+        assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK,
+            restamped("test:one", first) + restamped("test:two", second),
+            "one tick spends the budget across both dimensions");
+
+        driver.tick(null);
+        assertEquals(first.size() + second.size(), restamped("test:one", first) + restamped("test:two", second),
+            "the next tick finishes both dimensions");
+    }
+
+    /** Chunks four apart in one dimension, so no two share a boundary and only the sweep re-stamps them. */
+    private List<Chunk> spaced(int count, String dimension) {
+        var chunks = new java.util.ArrayList<Chunk>(count);
+        for (int index = 0; index < count; index++) {
+            var chunk = new Chunk(index * 4, 0);
+            chunks.add(chunk);
+            driver.observe(dimension, MIN_Y, HEIGHT, chunk);
+        }
+        return chunks;
+    }
+
+    private long restamped(String dimension, java.util.List<Chunk> chunks) {
+        return chunks.stream().filter(chunk -> topology.revision(dimension, chunk).generation() == 1L).count();
+    }
+
+    private void offloadIn(Identifier dimension, java.util.List<Chunk> chunks, long at) {
+        var unit = new TransferUnit(dimension, chunks.stream()
+                .map(chunk -> new ChunkPos(chunk.x(), chunk.z())).collect(Collectors.toSet()));
+        var offer = ledger.offer(unit, INSTANCE, ALICE, at).orElseThrow();
+        assertTrue(ledger.ready(offer, ALICE, boundary(unit, 0), at + 1));
+        assertTrue(ledger.requestStop(offer, true, at + 2));
+        var stopped = new FinalState(unit.chunks().stream().collect(Collectors.toMap(position -> position,
+            position -> 0L)), boundary(unit, 1), new UUID(0, offer.id()));
+        assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, at + 3));
+        ledger.destinationInstalled(offer, ALICE, stopped, at + 3).orElseThrow();
+    }
+
+    private void offload(java.util.List<Chunk> chunks) {
+        offloadIn(WORLD, chunks, TICK);
     }
 
     private void offloadEastToAlice() {
