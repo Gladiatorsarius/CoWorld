@@ -141,6 +141,12 @@ public final class ClientChain {
 	 * A reused chunk is never sent, so this line is the only proof that the rejoin kept it instead of sending it again.
 	 */
 	public static final String REJOIN_ANSWERS = "[rejoin] answers dimension=";
+	/**
+	 * How many of the declared chunks the server has not settled and this client still holds: kept and lazy, hash-checked
+	 * when the player approaches the chunk rather than replaced. docs/rejoin.md makes that the answer for a cached chunk
+	 * outside the active area, so a declaration is accounted for when it is either answered or kept this way.
+	 */
+	public static final String REJOIN_KEPT_LAZY = "[rejoin] declaration kept lazy dimension=";
 	/** The rejoin declaration is refused, on purpose, when the child runs a world this client generated. */
 	public static final String REJOIN_GENERATED_WORLD =
 		"[rejoin] no cached chunks asked for reason=child runs a generated world";

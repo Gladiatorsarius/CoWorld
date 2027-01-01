@@ -90,4 +90,45 @@ class CachedChunkAnswersTest {
 		// would still agree with a summary that only ever had two non-zero.
 		assertEquals(3, new CachedChunkAnswers.Summary(1, 1, 1).settled());
 	}
+	/**
+	 * A declared chunk the server never answers is kept and lazy, not a lost declaration: docs/rejoin.md keeps a cached
+	 * chunk outside the active area lazy and hash-checks it when the player approaches, so the client has to be able to
+	 * say which chunks those are.
+	 */
+	@Test
+	void aDeclaredChunkTheServerNeverAnswersIsKeptAndLazy() {
+		declareAndInstall();
+		answers.declared(new RejoinPackets.ChunkHashes(session(), OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)))));
+
+		assertEquals(1, answers.keptLazy(OVERWORLD), "nothing answered it, and this client still holds the copy");
+	}
+
+	@Test
+	void anAnsweredChunkIsNoLongerKeptLazy() {
+		declareAndInstall();
+		answers.declared(new RejoinPackets.ChunkHashes(session(), OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)))));
+
+		answers.accept(OVERWORLD, List.of(
+			new RejoinPackets.Answer(CHUNK.x(), CHUNK.z(), RejoinPackets.Decision.REUSE)));
+
+		assertEquals(0, answers.keptLazy(OVERWORLD), "the server answered it, so it is settled rather than lazy");
+	}
+
+	@Test
+	void aDeclaredChunkWhoseDigestWentIsNotKeptLazy() {
+		declareAndInstall();
+		answers.declared(new RejoinPackets.ChunkHashes(session(), OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)))));
+		digests.changed(OVERWORLD, CHUNK);
+
+		assertEquals(0, answers.keptLazy(OVERWORLD),
+			"a chunk whose digest went is not a copy this client can stand behind, so it is not kept");
+	}
+
+	private static java.util.UUID session() {
+		return new java.util.UUID(0L, 1L);
+	}
+
 }

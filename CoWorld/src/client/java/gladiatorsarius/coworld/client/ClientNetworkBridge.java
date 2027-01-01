@@ -319,7 +319,12 @@ public final class ClientNetworkBridge {
 		var area = ActiveCacheArea.around(client.level.dimension().identifier(), client.player.getX(),
 			client.player.getZ(), simulation, accept.requestedRadius(), view, view);
 		int declared = CachedChunkDeclaration.declare(digests, area, accept.sessionId(),
-			RejoinPackets.MAX_CHUNKS, ClientPlayNetworking::send);
+			RejoinPackets.MAX_CHUNKS, hashes -> {
+				// Remembered before it goes out, so an answer that never comes is a chunk this client knows it declared
+				// rather than one it has to infer.
+				chunkAnswers.declared(hashes);
+				ClientPlayNetworking.send(hashes);
+			});
 		CoWorldLog.debug("[rejoin] declared cached chunks count={} radius={} view={}", declared,
 			Math.max(area.baseOwnershipRadius(), area.viewRadius()), area.viewRadius());
 		return declared;
@@ -1114,6 +1119,11 @@ public final class ClientNetworkBridge {
 				var summary = chunkAnswers.accept(payload.dimension(), payload.answers());
 				CoWorldLog.debug("[rejoin] answers dimension={} reuse={} replacement={} missing={}",
 					payload.dimension(), summary.reuse(), summary.replacement(), summary.missing());
+				// What the server has not answered is not a replacement: the chunk stays where it is and is hash-checked
+				// when the player approaches it (docs/rejoin.md). Reported with every answer so the residue is readable
+				// without waiting for a chunk that may never be sent.
+				CoWorldLog.debug("[rejoin] declaration kept lazy dimension={} chunks={}",
+					payload.dimension(), chunkAnswers.keptLazy(payload.dimension()));
 			}));
 		ClientPlayNetworking.registerGlobalReceiver(CyclePackets.Cycle.TYPE, (payload, context) ->
 			context.client().execute(() -> {

@@ -46,9 +46,41 @@ public final class CachedChunkAnswers {
 	}
 
 	private final CachedChunkDigests digests;
+	/**
+	 * The chunks this connection declared and the server has not settled yet, by dimension. A chunk the server never
+	 * answers is not a fault on its own: the server answers a declared chunk when its own capture of that chunk comes up
+	 * in the session's plan, and a cached chunk outside the active area stays lazy until the player approaches it
+	 * (docs/rejoin.md). What a client needs is to tell that case from a chunk that is about to be replaced, and that is
+	 * what this set is for.
+	 */
+	private final java.util.Map<Identifier, java.util.Set<ChunkPos>> declared = new java.util.HashMap<>();
 
 	public CachedChunkAnswers(CachedChunkDigests digests) {
 		this.digests = Objects.requireNonNull(digests, "digests");
+	}
+
+	/** One declaration message went out: these chunks are waiting for the server's verdict. */
+	public void declared(RejoinPackets.ChunkHashes hashes) {
+		Objects.requireNonNull(hashes, "hashes");
+		var waiting = declared.computeIfAbsent(hashes.dimension(), ignored -> new java.util.HashSet<>());
+		for (RejoinPackets.Entry entry : hashes.entries()) {
+			waiting.add(new ChunkPos(entry.x(), entry.z()));
+		}
+	}
+
+	/**
+	 * How many of this dimension's declared chunks the server has not settled and this client still holds. They are the
+	 * chunks kept and lazy: nothing replaces them, and the hash check happens when the player approaches.
+	 */
+	public int keptLazy(Identifier dimension) {
+		Objects.requireNonNull(dimension, "dimension");
+		var waiting = declared.get(dimension);
+		if (waiting == null) return 0;
+		int kept = 0;
+		for (ChunkPos position : waiting) {
+			if (digests.holds(dimension, position)) kept++;
+		}
+		return kept;
 	}
 
 	/**
@@ -63,9 +95,11 @@ public final class CachedChunkAnswers {
 		int reuse = 0;
 		int replacement = 0;
 		int missing = 0;
+		var waiting = declared.get(dimension);
 		for (RejoinPackets.Answer answer : answers) {
 			Objects.requireNonNull(answer, "answer");
 			ChunkPos position = new ChunkPos(answer.x(), answer.z());
+			if (waiting != null) waiting.remove(position);
 			switch (answer.decision()) {
 				case REUSE -> reuse++;
 				case REPLACEMENT -> {

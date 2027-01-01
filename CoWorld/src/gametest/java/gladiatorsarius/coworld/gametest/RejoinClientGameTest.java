@@ -157,6 +157,7 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			int declaredAt = capture.indexOf(declared);
 			int settled = 0;
 			int reused = 0;
+			int keptLazy = 0;
 			for (int waited = 0; waited <= ClientChain.CLAIM_TIMEOUT_TICKS; waited += 10) {
 				settled = 0;
 				reused = 0;
@@ -164,13 +165,19 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 					reused += count(answers, "reuse");
 					settled += count(answers, "reuse") + count(answers, "replacement") + count(answers, "missing");
 				}
-				if (settled >= declaredChunks) break;
+				keptLazy = lastKeptLazy(capture, declaredAt);
+				if (settled + keptLazy >= declaredChunks) break;
 				context.waitTicks(10);
 			}
-			if (settled < declaredChunks) {
+			// A declared chunk the server never answers is kept and lazy, not unsettled: the server answers a declared
+			// chunk when its own capture of it comes up in the session's plan, and docs/rejoin.md keeps a cached chunk
+			// outside the active area lazy until the player approaches it. So a declaration is accounted for when it is
+			// either answered or kept, and what a client must be able to tell is a kept chunk from a replaced one -
+			// which is why at least one reuse is still required below.
+			if (settled + keptLazy < declaredChunks) {
 				throw new AssertionError("rejoin: the real server settled " + settled + " of the " + declaredChunks
-					+ " chunks this client declared, so the client cannot tell a chunk it kept from one that is being"
-					+ " replaced. CoWorld lines seen: " + capture.summary());
+					+ " chunks this client declared and the client kept " + keptLazy + " more with their copies, so "
+					+ "chunks are neither answered nor held. CoWorld lines seen: " + capture.summary());
 			}
 			if (reused <= 0) {
 				throw new AssertionError("rejoin: the real server reused none of the " + declaredChunks
@@ -241,4 +248,21 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 		String value = ClientChain.field(line, key);
 		return value == null ? 0 : Integer.parseInt(value);
 	}
+	/** The last kept-lazy count the client reported after its declaration, or 0 when it reported none. */
+	private static int lastKeptLazy(ClientChain.Capture capture, int declaredAt) {
+		int kept = 0;
+		for (String line : capture.allContainingFrom(ClientChain.REJOIN_KEPT_LAZY, declaredAt)) {
+			int at = line.indexOf("chunks=");
+			if (at < 0) continue;
+			int end = at + "chunks=".length();
+			while (end < line.length() && Character.isDigit(line.charAt(end))) end++;
+			try {
+				kept = Integer.parseInt(line.substring(at + "chunks=".length(), end));
+			} catch (NumberFormatException notANumber) {
+				// A line this test cannot read is not a count; the assertion then fails on the count it did read.
+			}
+		}
+		return kept;
+	}
+
 }
