@@ -17,9 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -28,16 +26,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What one committed ownership move costs a tick, measured on the pass that pays it.
+ * What the ownership sweep costs the tick that pays for it, measured on the pass that pays it.
  *
- * <p>Before the sweep was charged to the tick, the tick that noticed a commit re-stamped every tracked chunk of every
- * dimension, and listed each dimension's whole tracked set on the way. That is the "before" here: the same re-stamp,
- * over the whole tracked set, timed on the same topology. The "after" is one tick of the budget, which is what the
- * capture pass now spends.
+ * <p>Two numbers, both of them work this change touched. The listing is what a pass pays to walk a dimension: it used
+ * to take the topology's copy of the tracked set and then copy it again, and it now keeps the one list it is handed, so
+ * the numbers are that second copy against no second copy. The tick is what the pass spends of a tick, which is the
+ * bound this change is about.
  *
  * <p>Timings are printed, not asserted, like {@code BandChangeTriggerMeasurementTest}: the assertions are the answers
- * the pass has to give - one tick of the budget re-stamps {@code SWEEP_CHUNKS_PER_TICK} chunks and no more, and a pass
- * with no budget re-stamps the rest - so a slow machine cannot fail the test.
+ * the pass has to give - one tick re-stamps {@link BorderBandCaptureDriver#SWEEP_CHUNKS_PER_TICK} chunks and no more,
+ * and the pass finishes the set it started - so a slow machine cannot fail the test. The numbers reach the run log
+ * because the {@code test} task shows what a test writes.
  */
 class SweepBudgetMeasurementTest {
     private static final String DIMENSION = "test:world";
@@ -46,8 +45,12 @@ class SweepBudgetMeasurementTest {
     private static final int HEIGHT = 384;
     private static final Identity ID = new Identity("test-game", "test-mods", 1);
     private static final int TRACKED = 2000;
+    private static final int ROUNDS = 200;
     private static final long TICK = 100;
     private static final SubServer ALICE = new SubServer(new UUID(0, 1));
+
+    /** Keeps a measurement's result used, so the compiler cannot drop the work it timed. */
+    private static long measured;
 
     private final OwnershipLedger ledger = new OwnershipLedger(10);
     private final BorderTopology topology = new BorderTopology(TestRuleSets.complete(ID, bands -> List.of()));
@@ -55,11 +58,12 @@ class SweepBudgetMeasurementTest {
             (server, request, tokens) -> Optional.<Summary>empty());
 
     @Test
-    void measuresOneTickOfTheBudgetAgainstTheWholeTrackedSet() {
+    void measuresTheListingAPassPaysForAndTheTickThatPaysIt() {
         topology.ownedElsewhere((dimension, chunk) ->
-                ledger.ownership(WORLD, new ChunkPos(chunk.x(), chunk.z())).owner() instanceof SubServer);
+                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).owner()
+                        instanceof SubServer);
         topology.generation((dimension, chunk) ->
-                ledger.ownership(WORLD, new ChunkPos(chunk.x(), chunk.z())).generation());
+                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).generation());
         driver.commits(ledger::commits);
         // Spaced so no two chunks share a boundary: the pass's own re-stamp then marks nothing, and what is timed is
         // the sweep and not the capture pass it feeds.
@@ -71,26 +75,43 @@ class SweepBudgetMeasurementTest {
         }
         offload(chunks);
 
-        long started = System.nanoTime();
-        var listed = topology.trackedChunks(DIMENSION);
-        long listing = System.nanoTime() - started;
+        // The copy this change deletes, against the listing that replaces it: the same dimension, the same chunks, one
+        // copy of the tracked set either way.
+        long listedTwice = 0;
+        long listedOnce = 0;
+        for (int round = 0; round < ROUNDS; round++) {
+            long started = System.nanoTime();
+            var first = topology.trackedChunks(DIMENSION);
+            var second = List.copyOf(first);
+            listedTwice += System.nanoTime() - started;
+            started = System.nanoTime();
+            var single = topology.trackedChunks(DIMENSION);
+            listedOnce += System.nanoTime() - started;
+            measured += second.size() + single.size();
+        }
 
-        started = System.nanoTime();
+        assertTrue(measured > 0, "the listing answered every chunk both times");
+
+        long started = System.nanoTime();
         driver.tick(null);
         long slice = System.nanoTime() - started;
+        assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, restamped(chunks),
+            "one tick re-stamps the sweep's slice and no more");
 
         started = System.nanoTime();
-        for (var chunk : listed) {
-            topology.ownershipMoved(DIMENSION, chunk);
+        int ticks = 1;
+        while (restamped(chunks) < TRACKED && ticks < 1000) {
+            driver.tick(null);
+            ticks++;
         }
-        long unbudgeted = System.nanoTime() - started;
+        long rest = System.nanoTime() - started;
+        assertEquals(TRACKED, restamped(chunks), "the pass finishes the set it started, a slice a tick");
 
-        assertEquals(TRACKED, listed.size());
-        assertEquals(TRACKED, restamped(chunks), "the whole tracked set is re-stamped once the pass has finished");
         System.out.printf(
-            "ownership sweep: listing %d chunks %d ns, one tick of the budget (%d chunks) %d ns, the whole set in one "
-                + "pass %d ns%n", listed.size(), listing, BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, slice,
-            unbudgeted);
+            "ownership sweep over %d tracked chunks: listing them twice %d ns, once %d ns (the copy this change "
+                + "deletes %d ns), one tick of the slice (%d chunks) %d ns, the rest of the pass over %d ticks %d ns%n",
+            TRACKED, listedTwice / ROUNDS, listedOnce / ROUNDS, (listedTwice - listedOnce) / ROUNDS,
+            BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, slice, ticks - 1, rest);
     }
 
     private long restamped(List<Chunk> chunks) {

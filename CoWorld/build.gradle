@@ -192,6 +192,11 @@ tasks.named('test') {
 	inputs.dir(generatedGameTestFiles).withPropertyName('gameTestFiles')
 	inputs.file(gameTestModJson).withPropertyName('gameTestModJson')
 	systemProperty 'coworld.gametest.files', generatedGameTestFiles.get().asFile.absolutePath
+	// The measurement tests print what they measured, and the run log is where those numbers are read: a measurement
+	// that only reaches a local console proves nothing about a run nobody watched.
+	testLogging {
+		showStandardStreams = true
+	}
 }
 
 dependencies {

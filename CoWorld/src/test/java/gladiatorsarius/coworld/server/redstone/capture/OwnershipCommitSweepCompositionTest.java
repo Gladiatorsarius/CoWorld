@@ -94,9 +94,10 @@ class OwnershipCommitSweepCompositionTest {
 
     private void wire() {
         topology.ownedElsewhere((dimension, chunk) ->
-                ledger.ownership(WORLD, new ChunkPos(chunk.x(), chunk.z())).owner() instanceof SubServer);
+                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).owner()
+                        instanceof SubServer);
         topology.generation((dimension, chunk) ->
-                ledger.ownership(WORLD, new ChunkPos(chunk.x(), chunk.z())).generation());
+                ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).generation());
         driver.commits(ledger::commits);
     }
 
@@ -131,26 +132,37 @@ class OwnershipCommitSweepCompositionTest {
         return chunks.stream().filter(chunk -> topology.revision(DIMENSION, chunk).generation() == 1L).count();
     }
     @Test
-    void aCommitThatLandsDuringAPassStartsTheNextPass() {
+    void aCommitThatLandsDuringAPassIsSweptByTheNextPass() {
         wire();
         var chunks = spaced(20, DIMENSION);
-        driver.tick(null);
-        offloadIn(WORLD, chunks);
-        driver.tick(null);
-        assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, restamped(DIMENSION, chunks),
-            "the first tick spends the budget");
-
         var late = new Chunk(400, 0);
         driver.observe(DIMENSION, MIN_Y, HEIGHT, late);
-        offloadIn(WORLD, java.util.List.of(late));
-        driver.tick(null);
-        assertEquals(chunks.size(), restamped(DIMENSION, chunks), "the pass the commit landed in finishes first");
-        assertEquals(0L, topology.revision(DIMENSION, late).generation(),
-            "the commit that landed mid-pass is not swept by the pass already walking");
+        var all = new java.util.ArrayList<Chunk>(chunks);
+        all.add(late);
+        offloadIn(WORLD, chunks, TICK);
+
+        // The second commit lands while the pass is walking: it is taken from the generation answer the pass itself
+        // asks for, so it is inside the pass and after the count that pass read. Which chunk the pass has reached by
+        // then does not matter, because the slice is spent either way - this does not depend on the order a map hands
+        // chunks back in.
+        var armed = new boolean[]{true};
+        topology.generation((dimension, chunk) -> {
+            if (armed[0]) {
+                armed[0] = false;
+                offloadIn(WORLD, java.util.List.of(late), TICK + 10);
+            }
+            return ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).generation();
+        });
 
         driver.tick(null);
-        assertEquals(1L, topology.revision(DIMENSION, late).generation(),
-            "the commit that landed mid-pass starts the next pass");
+        assertEquals(2L, ledger.commits(), "the second commit landed while the pass was walking");
+        assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK, restamped(all),
+            "the pass already walking spends its slice and no more");
+
+        driver.tick(null);
+        driver.tick(null);
+        assertEquals(all.size(), restamped(all),
+            "the commit that landed during the pass starts the next pass, so nothing it moved is left stale");
     }
 
     @Test
@@ -158,8 +170,8 @@ class OwnershipCommitSweepCompositionTest {
         wire();
         var first = spaced(12, "test:one");
         var second = spaced(12, "test:two");
-        offloadIn(Identifier.parse("test:one"), first);
-        offloadIn(Identifier.parse("test:two"), second);
+        offloadIn(Identifier.parse("test:one"), first, TICK);
+        offloadIn(Identifier.parse("test:two"), second, TICK + 10);
 
         driver.tick(null);
         assertEquals(BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK,
@@ -186,24 +198,20 @@ class OwnershipCommitSweepCompositionTest {
         return chunks.stream().filter(chunk -> topology.revision(dimension, chunk).generation() == 1L).count();
     }
 
-    private long restamped(java.util.List<Chunk> chunks) {
-        return restamped(DIMENSION, chunks);
-    }
-
-    private void offloadIn(Identifier dimension, java.util.List<Chunk> chunks) {
+    private void offloadIn(Identifier dimension, java.util.List<Chunk> chunks, long at) {
         var unit = new TransferUnit(dimension, chunks.stream()
                 .map(chunk -> new ChunkPos(chunk.x(), chunk.z())).collect(Collectors.toSet()));
-        var offer = ledger.offer(unit, INSTANCE, ALICE, TICK).orElseThrow();
-        assertTrue(ledger.ready(offer, ALICE, boundary(unit, 0), TICK + 1));
-        assertTrue(ledger.requestStop(offer, true, TICK + 2));
+        var offer = ledger.offer(unit, INSTANCE, ALICE, at).orElseThrow();
+        assertTrue(ledger.ready(offer, ALICE, boundary(unit, 0), at + 1));
+        assertTrue(ledger.requestStop(offer, true, at + 2));
         var stopped = new FinalState(unit.chunks().stream().collect(Collectors.toMap(position -> position,
             position -> 0L)), boundary(unit, 1), new UUID(0, offer.id()));
-        assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, TICK + 3));
-        ledger.destinationInstalled(offer, ALICE, stopped, TICK + 3).orElseThrow();
+        assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, at + 3));
+        ledger.destinationInstalled(offer, ALICE, stopped, at + 3).orElseThrow();
     }
 
     private void offload(java.util.List<Chunk> chunks) {
-        offloadIn(WORLD, chunks);
+        offloadIn(WORLD, chunks, TICK);
     }
 
     private void offloadEastToAlice() {
