@@ -83,9 +83,23 @@ public final class SnapshotEntityRestore {
 	 * provably older then, so every held copy refuses exactly as it did before this seam existed.
 	 */
 	public interface Anchors {
-		Anchors NONE = position -> Optional.empty();
+		Anchors NONE = new Anchors() {
+			@Override
+			public Optional<Boundary> installedAt(ChunkPos position) {
+				return Optional.empty();
+			}
+		};
 
 		Optional<Boundary> installedAt(ChunkPos position);
+
+		/**
+		 * Whether this level owns the chunk, so a copy held there is the level's own state rather than a leftover of a
+		 * chunk it gave back. A caller that tracks no ownership answers true, which keeps the anchor comparison as the
+		 * only way a copy is taken out.
+		 */
+		default boolean owns(ChunkPos position) {
+			return true;
+		}
 	}
 
 	/** One chunk's boundary: the completed tick it reached and the version that tick produced. */
@@ -112,9 +126,9 @@ public final class SnapshotEntityRestore {
 	 * comparison answered no, which is the one fact a later run needs to tell "no anchor" from "not newer".
 	 */
 	static String heldCopyDetail(boolean removedThere, boolean carryingPassengers, Optional<Boundary> installedThere,
-			Boundary incoming) {
+			Boundary incoming, boolean ownedThere) {
 		var copy = removedThere ? "removed" : carryingPassengers ? "carrying" : "live";
-		return "copy=" + copy
+		return "copy=" + copy + " owned=" + ownedThere
 			+ " anchor=" + installedThere.map(one -> one.completedTick() + "." + one.version()).orElse("none")
 			+ " incoming=" + (incoming == null ? "none" : incoming.completedTick() + "." + incoming.version());
 	}
@@ -131,9 +145,13 @@ public final class SnapshotEntityRestore {
 	 * nothing.
 	 */
 	static HeldCopy decideHeldCopy(boolean removedThere, boolean carryingPassengers, Optional<Boundary> installedThere,
-			Boundary incoming) {
+			Boundary incoming, boolean ownedThere) {
 		Objects.requireNonNull(installedThere, "installedThere");
 		if (incoming == null || removedThere || carryingPassengers) return HeldCopy.REFUSE;
+		// A chunk this level does not own is the source's: the copy here is what the level held before it gave the chunk
+		// back, so the snapshot is the authority there whatever the two boundaries say, and there is no anchor to compare
+		// because a release drops it.
+		if (!ownedThere) return HeldCopy.RELOCATE;
 		if (installedThere.isEmpty()) return HeldCopy.REFUSE;
 		var installed = installedThere.get();
 		boolean newer = incoming.completedTick() != installed.completedTick()
@@ -265,8 +283,9 @@ public final class SnapshotEntityRestore {
 			if (elsewhere.chunkPosition().equals(position)) continue;
 			var installed = anchors.installedAt(elsewhere.chunkPosition());
 			boolean carrying = !elsewhere.getPassengers().isEmpty();
-			if (decideHeldCopy(elsewhere.isRemoved(), carrying, installed, incoming) != HeldCopy.RELOCATE) {
-				heldCopy.put(entry.getKey(), heldCopyDetail(elsewhere.isRemoved(), carrying, installed, incoming));
+			boolean owned = anchors.owns(elsewhere.chunkPosition());
+			if (decideHeldCopy(elsewhere.isRemoved(), carrying, installed, incoming, owned) != HeldCopy.RELOCATE) {
+				heldCopy.put(entry.getKey(), heldCopyDetail(elsewhere.isRemoved(), carrying, installed, incoming, owned));
 				continue;
 			}
 			relocating.put(entry.getKey(), elsewhere);

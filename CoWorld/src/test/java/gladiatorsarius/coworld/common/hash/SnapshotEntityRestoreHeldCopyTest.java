@@ -21,84 +21,100 @@ class SnapshotEntityRestoreHeldCopyTest {
 	void aNewerTickMovesTheHeldCopy() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.RELOCATE,
 			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.of(INSTALLED),
-				new SnapshotEntityRestore.Boundary(2852L, 1L)));
+				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
 	}
 
 	@Test
 	void aNewerVersionAtTheSameTickMovesTheHeldCopy() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.RELOCATE,
 			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.of(INSTALLED),
-				new SnapshotEntityRestore.Boundary(2719L, 1L)));
+				new SnapshotEntityRestore.Boundary(2719L, 1L), true));
 	}
 
 	@Test
 	void theSameBoundaryRefuses() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
-			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.of(INSTALLED), INSTALLED));
+			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.of(INSTALLED), INSTALLED, true));
 	}
 
 	@Test
 	void anOlderVersionAtTheSameTickRefuses() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
 			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.of(new SnapshotEntityRestore.Boundary(2719L, 2L)),
-				INSTALLED));
+				INSTALLED, true));
 	}
 
 	@Test
 	void anOlderTickRefuses() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
 			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.of(new SnapshotEntityRestore.Boundary(2852L, 0L)),
-				INSTALLED));
+				INSTALLED, true));
 	}
 
 	@Test
 	void aChunkWithNoAnchorRefusesEvenAgainstAnOlderCopy() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
 			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.empty(),
-				new SnapshotEntityRestore.Boundary(2852L, 1L)));
+				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
 	}
 
 	@Test
 	void aCopyAlreadyRemovedThereRefuses() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
 			SnapshotEntityRestore.decideHeldCopy(true, false, Optional.of(INSTALLED),
-				new SnapshotEntityRestore.Boundary(2852L, 1L)));
+				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
 	}
 
 	@Test
 	void aCopyCarryingPassengersRefuses() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
 			SnapshotEntityRestore.decideHeldCopy(false, true, Optional.of(INSTALLED),
-				new SnapshotEntityRestore.Boundary(2852L, 1L)));
+				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
 	}
 
 	@Test
 	void aSnapshotWithNoStatedBoundaryRefuses() {
 		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
-			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.of(INSTALLED), null));
+			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.of(INSTALLED), null, true));
 	}
 
 	@Test
 	void theDetailNamesBothBoundariesWhenThereIsNoAnchor() {
-		assertEquals("copy=live anchor=none incoming=2852.1",
+		assertEquals("copy=live owned=true anchor=none incoming=2852.1",
 			SnapshotEntityRestore.heldCopyDetail(false, false, Optional.empty(),
-				new SnapshotEntityRestore.Boundary(2852L, 1L)));
+				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
 	}
 
 	@Test
 	void theDetailNamesTheAnchorAndTheSnapshotBoundary() {
-		assertEquals("copy=live anchor=2719.0 incoming=2852.1",
+		assertEquals("copy=live owned=true anchor=2719.0 incoming=2852.1",
 			SnapshotEntityRestore.heldCopyDetail(false, false, Optional.of(INSTALLED),
-				new SnapshotEntityRestore.Boundary(2852L, 1L)));
+				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
 	}
 
 	@Test
 	void theDetailSaysWhenTheCopyIsRemovedOrCarrying() {
-		assertEquals("copy=removed anchor=2719.0 incoming=2852.1",
+		assertEquals("copy=removed owned=true anchor=2719.0 incoming=2852.1",
 			SnapshotEntityRestore.heldCopyDetail(true, false, Optional.of(INSTALLED),
-				new SnapshotEntityRestore.Boundary(2852L, 1L)));
-		assertEquals("copy=carrying anchor=none incoming=none",
-			SnapshotEntityRestore.heldCopyDetail(false, true, Optional.empty(), null));
+				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
+		assertEquals("copy=carrying owned=true anchor=none incoming=none",
+			SnapshotEntityRestore.heldCopyDetail(false, true, Optional.empty(), null, true));
+	}
+
+	@Test
+	void aCopyInAChunkThisLevelDoesNotOwnIsTheOlderOneWhateverItsAnchor() {
+		// The chunk was installed and given back, so the anchor is gone and the source owns it now: the snapshot is the
+		// authority there, and the copy the level still holds is what it had before the hand-back.
+		assertEquals(SnapshotEntityRestore.HeldCopy.RELOCATE,
+			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.empty(),
+				new SnapshotEntityRestore.Boundary(2852L, 1L), false));
+	}
+
+	@Test
+	void aCopyInAChunkThisLevelOwnsStillNeedsAProvablyOlderAnchor() {
+		assertEquals(SnapshotEntityRestore.HeldCopy.REFUSE,
+			SnapshotEntityRestore.decideHeldCopy(false, false, Optional.empty(),
+				new SnapshotEntityRestore.Boundary(2852L, 1L), true));
 	}
 
 	@Test
