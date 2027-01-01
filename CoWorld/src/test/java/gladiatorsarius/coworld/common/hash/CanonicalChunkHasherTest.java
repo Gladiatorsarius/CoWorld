@@ -12,6 +12,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CanonicalChunkHasherTest {
+	private static final byte TAG_COMPOUND_BYTE = 10;
+
 	@Test
 	void hashesSha256OfEmptyBytes() {
 		assertArrayEquals(hex("e3b0c44298fc1c149afbf4c8996fb924"
@@ -98,6 +100,19 @@ class CanonicalChunkHasherTest {
 	void comparisonFindsTheCounterBehindTheMembersBeforeIt() {
 		assertArrayEquals(CanonicalChunkHasher.comparison(canonical(11L, 7L)),
 			CanonicalChunkHasher.comparison(canonical(99L, 7L)));
+	}
+
+	/**
+	 * The walk compares a member's key against {@code extra} by length first, so a key that runs to the last byte of
+	 * the canonical is rejected before any byte of it is compared. Reading the length the other way round would step
+	 * off the end of the array instead, and a canonical that merely ends early would then be refused rather than hashed.
+	 */
+	@Test
+	void aKeyThatRunsToTheEndOfTheCanonicalIsNotTheCounterParent() {
+		byte[] truncatedKey = {TAG_COMPOUND_BYTE, 0, 0, 0, 1, 0, 0, 0, 2, 'e', 'x', 't'};
+
+		assertArrayEquals(CanonicalChunkHasher.hash(truncatedKey), CanonicalChunkHasher.comparison(truncatedKey),
+			"a canonical whose last member key ends at the array end has to be hashed as it stands");
 	}
 
 	/** A value that does not walk cleanly is hashed as it stands rather than refused: it has no counter to leave out. */
