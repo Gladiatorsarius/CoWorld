@@ -99,4 +99,21 @@ class SubServerChunkVersionsTest {
 		assertFalse(versions.drop(WORLD, null));
 		assertFalse(versions.drop(null, CHUNK));
 	}
+
+	@Test
+	void aBoundaryAtTheFirstTickIsAllowed() {
+		var boundary = new SubServerChunkVersions.Boundary(0, 0);
+
+		assertEquals(0, boundary.completedTick(), "a boundary at tick zero is not negative");
+		assertEquals(0, boundary.version());
+	}
+
+	@Test
+	void aBoundaryAtTheOneTheChunkAlreadyHasIsAccepted() {
+		versions.anchor(WORLD, CHUNK, 100, 5);
+
+		assertTrue(versions.anchor(WORLD, CHUNK, 100, 5), "an anchor at the boundary the chunk already has was refused");
+		assertTrue(versions.produced(WORLD, CHUNK, 100, 5), "a produced boundary at the one it already has was refused");
+	}
+
 }
