@@ -9,10 +9,12 @@ import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Boundary;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Chunk;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Revision;
+import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner.Plan;
+import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
 import gladiatorsarius.coworld.server.redstone.TopologyChangeDecision;
 import gladiatorsarius.coworld.common.protocol.ConsolidationPackets;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -21,6 +23,7 @@ import net.minecraft.world.level.ChunkPos;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -80,13 +83,9 @@ public final class ConsolidationDriver {
         if (dimension == null || graph == null) {
             return;
         }
-        var completedRevisions = new HashMap<Chunk, Revision>();
-        for (var chunk : List.of(boundary.first(), boundary.second())) {
-            var revision = topology.revision(dimensionKey, chunk);
-            if (revision == null) {
-                return;
-            }
-            completedRevisions.put(chunk, revision);
+        var completedRevisions = completedRevisions(topology, graph, dimensionKey, boundary);
+        if (completedRevisions == null) {
+            return;
         }
         var decision = decisions.computeIfAbsent(dimension,
             key -> new TopologyChangeDecision(key, graph, ledger, maxSetChunks));
@@ -97,6 +96,39 @@ public final class ConsolidationDriver {
         for (var unit : plan.consolidations().keySet()) {
             hold(unit, plan, serverTick);
         }
+    }
+
+    /**
+     * The completed revisions of every member this replacement can affect: the union of the two components the
+     * boundary's sides are in now.
+     *
+     * <p>A replacement can repartition the sets, but it cannot change their union, which is the rule the classifier
+     * samples by. Supplying the boundary's own two chunks instead refused every resulting set of three or more members
+     * as an incomplete sample, so a border that joined a chunk to a set of two placed no hold at all and left the
+     * joined set across owners, which docs/redstone.md forbids.
+     *
+     * <p>Null when either side's component is not resolved, or a member has no tracked revision: the classifier
+     * refuses that sample anyway, and a member of an unresolved component has no revision this server can vouch for.
+     */
+    private static Map<Chunk, Revision> completedRevisions(BorderTopology topology, RedstoneSetGraph graph,
+                                                          String dimensionKey, Boundary boundary) {
+        var members = new HashSet<Chunk>();
+        for (var chunk : List.of(boundary.first(), boundary.second())) {
+            var component = graph.component(chunk);
+            if (component.status() != Status.RESOLVED) {
+                return null;
+            }
+            members.addAll(component.chunks());
+        }
+        var completedRevisions = new HashMap<Chunk, Revision>();
+        for (var chunk : members) {
+            var revision = topology.revision(dimensionKey, chunk);
+            if (revision == null) {
+                return null;
+            }
+            completedRevisions.put(chunk, revision);
+        }
+        return completedRevisions;
     }
 
     /** Every live hold, in the order they were placed. Read-only: the driver still owns expiry. */
