@@ -572,4 +572,36 @@ class ChunkSnapshotSenderTest {
 		assertEquals(best, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
 			"a candidate with an older tick displaced a newer best");
 	}
+
+	@Test
+	void aCandidateAtTheSameTickWithAHigherVersionTakesTheTurn() {
+		var chosen = new ChunkPos(2, 2);
+		var sameTickHigher = new ChunkPos(3, 3);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			sameTickHigher, new ChunkSnapshotSender.Boundary(10L, 9L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(chosen, sameTickHigher));
+		assertEquals(sameTickHigher, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"a candidate at the same tick with a higher version did not take the turn");
+	}
+
+	@Test
+	void aCandidateAtTheSameTickWithTheSameVersionDoesNotTakeTheTurn() {
+		var chosen = new ChunkPos(2, 2);
+		var sameTickSameVersion = new ChunkPos(3, 3);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			sameTickSameVersion, new ChunkSnapshotSender.Boundary(10L, 3L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(chosen, sameTickSameVersion));
+		assertEquals(chosen, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"a candidate with the same tick and version took the turn");
+	}
 }
