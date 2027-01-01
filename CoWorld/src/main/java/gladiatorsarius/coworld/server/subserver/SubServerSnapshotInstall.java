@@ -318,6 +318,11 @@ public final class SubServerSnapshotInstall {
 		if (!level.dimension().identifier().equals(snapshot.dimension())) {
 			return refuse(Outcome.REFUSED_MALFORMED, snapshot, "another dimension");
 		}
+		// A player is not part of a chunk's entity set, and this is where a caller's list is first copied into a capture:
+		// the pre-step capture below, the one-slot path and the delta path all copy it verbatim, and the entity graph
+		// rejects a player row. Filtered here so a player-bearing list is a no-op rather than a refused install.
+		entities = entities.stream()
+			.filter(entity -> !(entity instanceof net.minecraft.world.entity.player.Player)).toList();
 		if (!authority.authorizes(snapshot.dimension(), position, snapshot.generation())) {
 			// Both numbers, because a child that owns the chunk at another generation and a child that was never
 			// offered the unit are the same refusal and completely different faults.
@@ -509,8 +514,11 @@ public final class SubServerSnapshotInstall {
 			level.getGameTime(), pending.snapshot().version(), pending.snapshot().generation(), pending.root())));
 		// The entities a capture compares are the chunk's own at this tail, not the list the install was given: the
 		// restore replaced that set with the snapshot's, so the install-time list is stale here.
+		// A player is not part of a chunk's entity set here either: the capture never carries one, so a comparison that
+		// counted the destination's own player would differ from every snapshot.
 		var entities = level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
-			entity -> entity.chunkPosition().equals(position));
+			entity -> entity.chunkPosition().equals(position)
+				&& !(entity instanceof net.minecraft.world.entity.player.Player));
 		var outcome = ResidentChunkGeneralInstall.verifyAtPausedTickTail(level, chunk, pending.root(),
 			pending.wanted(), batch, pending.limits(), entities, pending.partitions());
 		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
@@ -726,8 +734,14 @@ public final class SubServerSnapshotInstall {
 					// the place of the oldest queued snapshot no offer covers; an intake full of offered chunks still
 					// refuses, because the unit's own snapshots are what the room is for.
 					if (!offered(session.get(), snapshot) || !makeRoomFor(session.get())) {
-						CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
-							snapshot.x() + "," + snapshot.z(), "the intake is full");
+						// What the queue is full of is the whole of what this refusal can say, and it decides what the
+						// refusal means: a queue of offered chunks is a unit waiting for room behind other units, a queue
+						// of view chunks with none offered is a unit that lost the race to them, and a large pending count
+						// is installs waiting on light that has not published. Counts only, because the cause is per entry
+						// and this line has to stay one line.
+						CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} waiting={} pending={} queue={}",
+							snapshot.x() + "," + snapshot.z(), "the intake is full", waiting.size(), pending.size(),
+							queueShape(session.get()));
 						var room = roomSink;
 						if (room != null) room.accept(waiting.size());
 						return false;
@@ -748,6 +762,21 @@ public final class SubServerSnapshotInstall {
 		/** How many snapshots are waiting for the next tail. */
 		public synchronized int waiting() {
 			return waiting.size();
+		}
+
+		/**
+		 * What the queue is made of, as counts per chunk: how many entries are a unit's own snapshot, how many are view
+		 * snapshots, and how many distinct chunks they cover. A refusal that says "full" is only actionable with the
+		 * shape of what filled it.
+		 */
+		private synchronized String queueShape(UUID session) {
+			int offered = 0;
+			var chunks = new java.util.HashSet<ChunkPos>();
+			for (var queued : waiting) {
+				chunks.add(new ChunkPos(queued.x(), queued.z()));
+				if (session != null && offered(session, queued)) offered++;
+			}
+			return "offered=" + offered + ",view=" + (waiting.size() - offered) + ",chunks=" + chunks.size();
 		}
 
 		/**

@@ -322,9 +322,20 @@ public final class SnapshotEntityRestore {
 		// beside its own copy leaves a follower whose leader is not the object it points at, which is the fish that
 		// crashed the child on `AbstractSchoolingFish.removeFollower()` with a null leader and took the link with it.
 		var present = new LinkedHashMap<UUID, Entity>();
-		for (var entity : current) present.putIfAbsent(entity.getUUID(), entity);
+		// The caller's list is filtered here as well as at its own callers: what leaves this level is decided in this
+		// method, so the invariant belongs here rather than in every caller's list. A player is never one of the entities
+		// a chunk's snapshot replaces, and discarding one would delete the player the destination is connected to.
+		for (var entity : current) {
+			if (entity instanceof net.minecraft.world.entity.player.Player) continue;
+			present.putIfAbsent(entity.getUUID(), entity);
+		}
+		// A player is not part of a chunk's entity set, the same rule the capture side applies: vanilla saves no player
+		// with a chunk, the adapter's graph declines player rows, and no snapshot carries one. The destination's own player
+		// standing in this chunk is therefore not one of the entities that leave - listing it here discarded the player the
+		// destination is connected to, which is worse than the refusal the same row causes in the comparison.
 		for (var entity : level.getEntities(EntityTypeTest.forClass(Entity.class),
-				candidate -> !candidate.isRemoved() && candidate.chunkPosition().equals(position))) {
+				candidate -> !candidate.isRemoved() && candidate.chunkPosition().equals(position)
+					&& !(candidate instanceof net.minecraft.world.entity.player.Player))) {
 			present.putIfAbsent(entity.getUUID(), entity);
 		}
 		var leaving = new ArrayList<Entity>(present.values());
