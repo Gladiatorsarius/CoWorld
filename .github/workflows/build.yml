@@ -324,7 +324,12 @@ jobs:
         # and a new run. The dedicated server the setup steps started is still up, which is the state the suite
         # expects; only a client the failed attempt left behind has to go first, because it holds the display and
         # the loopback link.
-        if: ${{ steps.client-gametest-attempt1.outcome == 'failure' }}
+        # Pull requests only. The retry protects a merge decision, and only a pull request makes one: a push to main
+        # and a dispatch run gate nothing, so a second attempt there cannot rescue anything a lane was about to
+        # merge. Measured over the retry's first hour, the two runs that paid for a second attempt were both
+        # deterministic reds on runs that gate no merge (main's post-merge run, 1044s, and a rejoin dispatch run,
+        # 21m46), and no flake was caught in that hour at all.
+        if: ${{ github.event_name == 'pull_request' && steps.client-gametest-attempt1.outcome == 'failure' }}
         run: |
           echo "::warning::the first client game test attempt failed; running the same suite again on the same commit"
           pkill -f '[n]et.minecraft.client.main.Main' || true
