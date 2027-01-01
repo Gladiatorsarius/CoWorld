@@ -31,8 +31,15 @@ on:
 # A new push to a pull request cancels the run it supersedes. Every other event gets a group of its
 # own, so a push to main or to a release stage branch is never cancelled by another one.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.workflow, github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A pull request and a dispatch run are each keyed by what they supersede: the pull request's own number, or the
+  # branch a dispatch run was started on. A second dispatch on the same branch cancels the first, so a lane that
+  # dispatches twice while the first run is still going cannot leave two full suites competing for runners. A push
+  # keeps a group of its own, so main and the release stage are never cancelled by anything.
+  # Measured 2026-01-01: twenty runs were started in one hour, five of them on one branch (two cancelled by hand),
+  # and the hosted pool saturated - a mutation job sat queued for 37 minutes before it started (run 53114849687,
+  # created 08:44:43, mutation started 09:21:55) and the run took 42m44 for about 19 minutes of work.
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref_name)) || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   build:
