@@ -128,7 +128,7 @@ Live block entities save through the native full-metadata `ValueOutput` overload
 | 8 | `CollectingNeighborUpdater` internals | Read-only on the capture path: the queue must be empty at the completed boundary, and a capture declines when it is not. The updater drains inside the tick, so the property cannot fail on 26.3; see [neighbor updates](#neighbor-updates). |
 | 9 | `Mob.target`, `GoalSelector`, `WrappedGoal`, `Goal` transient state | Target references and running or locked goals. |
 | 10 | `PathNavigation`, `Brain`, `Sensor`, `Sensing` transient state | Path, activity and sensing continuity. |
-| 11 | `Entity` fluid interaction state (`fluidInteraction`, `wasTouchingWater`) | Restore-only: a created entity has not computed the fluid state its own first tick does, so state saved from that computation (a zombie's `InWaterTime`) reads as absent before the first comparison. The accessors reach the state alone, never the tick's effects on motion, fall distance or the entity's random stream. |
+| 11 | `Entity` fluid interaction state (`fluidInteraction`, `wasTouchingWater`) | Restore-only: a created entity has not computed the fluid state its own first tick does, so state saved from that computation (a zombie's `InWaterTime`) reads as absent before the first comparison. The accessors reach the state alone and never the tick's effects on motion or fall distance. They do not keep the entity's random stream out of the picture, though: the engine's own creation-time work can draw from it (a mob created into water splashes), which is why the restore writes the snapshot's random state last, after every step that can move it. |
 
 Rules for every site:
 

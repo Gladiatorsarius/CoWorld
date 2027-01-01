@@ -403,6 +403,15 @@ public final class SnapshotEntityRestore {
 			for (Entity leaving_entity : leaving) removed.add(leaving_entity.getUUID());
 			EntityRestoreCore.removeDeepestFirst(leaving);
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
+			// The snapshot's random state goes back on every member once the level holds it, because building an entity
+			// is not the only thing that can move it: the engine's fluid update on a mob created into water splashes,
+			// and a cod's splash is 112 draws. The comparison that follows this call reads the chunk at the paused tail
+			// and refuses it for any field that differs, so a seed the restore itself disturbed is a refusal the install
+			// caused. This is the last write before that comparison, so it holds whatever path drew.
+			for (var member : members) {
+				var memberData = graph.copyData(member.uuid()).orElseThrow();
+				EntityCapture.restoreRandomState(memberData, loaded.get(member.uuid()).entity());
+			}
 			var created = new ArrayList<Entity>();
 			for (var member : loaded.values()) created.add(member.entity());
 			// Both halves of every planned move are done: the copy left its chunk in the removal step above and the

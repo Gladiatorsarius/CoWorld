@@ -496,6 +496,24 @@ public final class EntityCapture {
 		return new Vec2(yaw.value(), pitch.value());
 	}
 
+	/**
+	 * Puts the snapshot's random state back on an entity the restore has already built.
+	 *
+	 * <p>Creating an entity is not a tick, but something the engine does on creation draws from the entity's random: on
+	 * run 53176054809 the recapture of a {@code minecraft:cod} reported {@code keys=[random.seed expected=... captured=...]}
+	 * and the captured value is exactly 112 steps ahead of the snapshot's in the entity's own LCG. That the splash a
+	 * fluid update plays on a mob created into water is the call that drew is an inference from the count - 112 is that
+	 * burst's draw count, the same one a created glow squid showed - and not something this code proves. The install
+	 * recaptures the chunk at the paused tail and compares it byte for byte, so a seed that moved after the snapshot's
+	 * was restored reads as a field the install lost. The snapshot's seed is what the source entity held, so it is
+	 * written last, after every step of the restore that can move it.
+	 */
+	static void restoreRandomState(CompoundTag data, Entity entity) {
+		ensureVerified();
+		requireEntityBoundary(entity);
+		RngCapture.restore(entity.getRandom(), readOverlay(data).random());
+	}
+
 	static void restoreOverlay(CompoundTag data, Entity entity, Function<UUID, ? extends Entity> lookup) {
 		ensureVerified();
 		requireEntityBoundary(entity);
