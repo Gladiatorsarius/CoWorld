@@ -1551,17 +1551,22 @@ public final class SubServerAgent {
 			return refuseHandBack(chunk, completedTick, "the level's clock is not at the tick game_time=" + level.getGameTime());
 		}
 		var boundary = completedBoundary(dimension, chunk).orElse(null);
-		if (boundary == null || boundary.completedTick() != completedTick) {
-			// The one condition a reader cannot guess from the outside: a chunk whose driver refused to produce has no
-			// boundary at this tick, and then nothing about it can be handed back at all.
-			return refuseHandBack(chunk, completedTick, "the chunk's completed boundary is not at this tick boundary_tick="
-				+ (boundary == null ? "none" : Long.toString(boundary.completedTick())));
+		if (boundary == null) {
+			// A chunk whose producer never completed a tick has no version to hand back, and the receiving side has
+			// nothing to compare: it is the one case that cannot be captured at all (run 53068139252: 6124 of 11209
+			// refusals). The other half, a boundary at an earlier tick, is not a refusal - see below.
+			return refuseHandBack(chunk, completedTick, "the chunk has no completed boundary to hand back");
 		}
 		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
 		if (loaded == null) return refuseHandBack(chunk, completedTick, "the chunk is not resident");
 		try {
 			byte[] canonical = ChunkSnapshotCapture.captureAtTickTail(level, loaded, completedTick,
 				entitiesOf(level, chunk), randoms.partitions(dimension));
+			// The state carries the boundary's own version, which may belong to an earlier tick than this capture. That is
+			// deliberate: the receiving side reads the version as a monotonic number, takes its clock offset from the
+			// capture tick, and records the pair as the member's frontier - it never reads the version's own tick. A chunk
+			// that stopped producing before this tail is exactly the chunk a leaving unit still has to hand back, and the
+			// stop path already carries each member's own tick for the same reason rather than one tick for all of them.
 			return new SubServerHandBackStates.State(canonical, boundary.version());
 		} catch (PublishedLightGate.Busy busy) {
 			return refuseHandBack(chunk, completedTick, "the engine holds the light publication gate");
