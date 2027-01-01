@@ -30,9 +30,11 @@ class EntityGroupInstallTest {
 		private final Map<UUID, byte[]> held = new HashMap<>();
 		private final List<List<UUID>> creates = new ArrayList<>();
 		private boolean failCreate;
+		private boolean failAdmit;
 
 		@Override
 		public List<CompoundTag> admit(List<Member> members) {
+			if (failAdmit) throw new IllegalStateException("read refused");
 			return members.stream().map(member -> new CompoundTag()).toList();
 		}
 
@@ -163,5 +165,25 @@ class EntityGroupInstallTest {
 			"an install of admitted states was not reported as installed");
 		assertTrue(slots.holds(LEAD) && slots.holds(PASSENGER),
 			"the members of an admitted install are not in the level");
+	}
+
+	@Test
+	void aReadThatThrowsBeforeAnythingIsInstalledIsReportedAsFailed() {
+		var slots = new FakeSlots();
+		slots.failAdmit = true;
+
+		assertEquals(EntityGroupInstall.Outcome.FAILED,
+			EntityGroupInstall.install(slots, List.of(new Member(LEAD, new byte[]{1}))),
+			"a group whose states could not be read was reported as installed");
+	}
+
+	@Test
+	void anAdmittedInstallRefusesAGroupThatNamesOneMemberTwice() {
+		var slots = new FakeSlots();
+		var twice = List.of(new Member(LEAD, new byte[]{1}), new Member(LEAD, new byte[]{2}));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> EntityGroupInstall.install(slots, twice, slots.admit(twice)),
+			"an admitted install did not check the group it was handed");
 	}
 }
