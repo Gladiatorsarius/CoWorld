@@ -43,14 +43,19 @@ public final class ChildChunkHashes {
 	/** The most chunks started in one tick: a load and a capture are not free, and the child has a tick to finish. */
 	public static final int LOADS_PER_TICK = 2;
 	/**
-	 * How long a loaded chunk may wait for its capture before it is released and left out of the answer.
+	 * How long a loaded chunk may wait for its capture before it is released and left out of the answer, in wall time.
 	 *
-	 * <p>Inside {@link RejoinPackets#ANSWER_WAIT_TICKS}, because the child sends its answer only when every chunk it was
-	 * asked about is answered or given up: a hold that outlasts the client's wait is a chunk that keeps the whole answer
-	 * from arriving. It also drains the hold, which is what keeps `holding + unprobed` from filling {@link #MAX_HELD} and
-	 * refusing the asks the client is still waiting on.
+	 * <p>Inside {@link RejoinPackets#ANSWER_WAIT_TICKS} (about fifteen seconds at twenty ticks), because the child sends
+	 * its answer only when every chunk it was asked about is answered or given up: a hold that outlasts the client's wait
+	 * is a chunk that keeps the whole answer from arriving. It also drains the hold, which is what keeps
+	 * `holding + unprobed` from filling {@link #MAX_HELD} and refusing the asks the client is still waiting on.
+	 *
+	 * <p>Wall time and not ticks, for the reason the unprobed bound gives: the two clocks are not the same clock. The
+	 * client's wait is its own ticks, and a child that is installing is not ticking at twenty a second - run 53079906792
+	 * held its chunks past a 200-tick bound for the whole of a client's 300-tick wait and released none of them, because
+	 * two hundred of its ticks were longer than three hundred of the client's.
 	 */
-	public static final int HOLD_TIMEOUT_TICKS = 200;
+	public static final long HOLD_TIMEOUT_NANOS = 8_000_000_000L;
 	/**
 	 * How long a chunk may stay unprobed before the answer gives up on it, in wall time rather than ticks.
 	 *
@@ -112,12 +117,12 @@ public final class ChildChunkHashes {
 		void send(HashRelay.Reply reply);
 	}
 
-	/** One asked-for chunk and the tick it was first held at. */
+	/** One asked-for chunk and when it was first held, by the clock rather than by a tick count. */
 	private static final class Held {
-		private final long since;
+		private final long sinceNanos;
 
-		private Held(long since) {
-			this.since = since;
+		private Held(long sinceNanos) {
+			this.sinceNanos = sinceNanos;
 		}
 	}
 
@@ -177,7 +182,7 @@ public final class ChildChunkHashes {
 			}
 			switch (source.exists(request.dimension(), position)) {
 				case PRESENT -> {
-					holding.put(position, new Held(tick));
+					holding.put(position, new Held(System.nanoTime()));
 					answer.waiting.add(position);
 					accepted++;
 				}
@@ -232,8 +237,7 @@ public final class ChildChunkHashes {
 			for (var asked : new ArrayList<>(answer.unprobed.entrySet())) {
 				ChunkPos position = asked.getKey();
 				long askedNanos = answer.askedAtNanos.getOrDefault(position, clock.getAsLong());
-				if (tick - asked.getValue() >= HOLD_TIMEOUT_TICKS
-					|| clock.getAsLong() - askedNanos >= UNPROBED_TIMEOUT_NANOS) {
+				if (clock.getAsLong() - askedNanos >= UNPROBED_TIMEOUT_NANOS) {
 					answer.unprobed.remove(position);
 					answer.askedAtNanos.remove(position);
 					// The chunk is given up on and left out of the answer, which is what an absent chunk is: the real
@@ -248,7 +252,7 @@ public final class ChildChunkHashes {
 					case PRESENT -> {
 						answer.unprobed.remove(position);
 						answer.askedAtNanos.remove(position);
-						holding.put(position, new Held(tick));
+						holding.put(position, new Held(clock.getAsLong()));
 						answer.waiting.add(position);
 					}
 					case ABSENT -> {
@@ -267,7 +271,7 @@ public final class ChildChunkHashes {
 				}
 				Held state = holding.get(position);
 				if (state == null) continue;
-				if (tick - state.since >= HOLD_TIMEOUT_TICKS) {
+				if (clock.getAsLong() - state.sinceNanos >= HOLD_TIMEOUT_NANOS) {
 					// Nothing was produced in the whole hold window: give the chunk up rather than keep it loaded.
 					source.release(dimension, position);
 					holding.remove(position);

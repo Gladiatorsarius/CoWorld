@@ -25,13 +25,13 @@ class ChildChunkHashesTest {
 		// The child answers only when every chunk it was asked about is answered or given up, so a deadline past the
 		// client's wait is a question that can never be answered in time - run 53075665086 answered five chunks, left
 		// the client waiting 300 ticks, and the client went without an answer 16 times out of 19.
-		assertTrue(ChildChunkHashes.HOLD_TIMEOUT_TICKS < RejoinPackets.ANSWER_WAIT_TICKS,
-			"a held chunk may not outlast the client's wait: hold=" + ChildChunkHashes.HOLD_TIMEOUT_TICKS
-				+ " wait=" + RejoinPackets.ANSWER_WAIT_TICKS);
-		long unprobedTicks = ChildChunkHashes.UNPROBED_TIMEOUT_NANOS / 50_000_000L;
-		assertTrue(unprobedTicks < RejoinPackets.ANSWER_WAIT_TICKS,
-			"an unprobed chunk may not outlast the client's wait: unprobed=" + unprobedTicks
-				+ " ticks wait=" + RejoinPackets.ANSWER_WAIT_TICKS);
+		long clientWaitNanos = RejoinPackets.ANSWER_WAIT_TICKS * 50_000_000L;
+		assertTrue(ChildChunkHashes.HOLD_TIMEOUT_NANOS < clientWaitNanos,
+			"a held chunk may not outlast the client's wait: hold=" + ChildChunkHashes.HOLD_TIMEOUT_NANOS
+				+ "ns wait=" + clientWaitNanos + "ns");
+		assertTrue(ChildChunkHashes.UNPROBED_TIMEOUT_NANOS < clientWaitNanos,
+			"an unprobed chunk may not outlast the client's wait: unprobed="
+				+ ChildChunkHashes.UNPROBED_TIMEOUT_NANOS + "ns wait=" + clientWaitNanos + "ns");
 	}
 
 	private final Map<ChunkPos, ChildChunkHashes.Presence> onDisk = new HashMap<>();
@@ -100,8 +100,13 @@ class ChildChunkHashesTest {
 		var position = new ChunkPos(5, 6);
 		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
 		hashes.accept(request(position), 0);
+		// The hold is stamped on the wall clock, so the test moves that clock past the timeout rather than the tick.
+		long base = System.nanoTime();
+		long[] offset = {0};
 
-		assertEquals(0, hashes.tick(ChildChunkHashes.HOLD_TIMEOUT_TICKS, replies::add));
+		assertEquals(0, hashes.tick(1, replies::add, Long.MAX_VALUE, () -> base + offset[0]));
+		offset[0] = ChildChunkHashes.HOLD_TIMEOUT_NANOS + 1;
+		assertEquals(0, hashes.tick(2, replies::add, Long.MAX_VALUE, () -> base + offset[0]));
 		assertEquals(0, hashes.held());
 		assertTrue(released.contains(position));
 		assertEquals(1, replies.size(), "the answer goes out without the chunk that never arrived");
@@ -217,8 +222,10 @@ class ChildChunkHashesTest {
 		var position = new ChunkPos(13, 14);
 		onDisk.put(position, ChildChunkHashes.Presence.UNKNOWN);
 		hashes.accept(request(position), 0);
+		long base = System.nanoTime();
 
-		assertEquals(0, hashes.tick(ChildChunkHashes.HOLD_TIMEOUT_TICKS, replies::add));
+		assertEquals(0, hashes.tick(1, replies::add, Long.MAX_VALUE,
+			() -> base + ChildChunkHashes.UNPROBED_TIMEOUT_NANOS + 1));
 
 		assertEquals(1, replies.size(), "the answer goes out without the chunk nobody could place");
 		assertEquals(0, replies.getFirst().chunks().size());
