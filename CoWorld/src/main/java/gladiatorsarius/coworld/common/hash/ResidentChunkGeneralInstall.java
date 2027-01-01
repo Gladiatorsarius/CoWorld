@@ -250,10 +250,13 @@ public final class ResidentChunkGeneralInstall {
 				var installedIds = new HashSet<java.util.UUID>();
 				for (var entity : created) installedIds.add(entity.getUUID());
 				for (var entity : live) {
+					// `age` is the entity's own tick count: a member this install created and that has ticked since is
+					// the state a lazily materialized attribute shows up in, and the refusal cannot say how long the
+					// difference had to appear.
 					CoWorldLog.info("[install] entity at the refusal chunk={} uuid={} type={} from_install={}"
-						+ " removed={} findable={}", position.x() + "," + position.z(), entity.getUUID(),
+						+ " removed={} findable={} age={}", position.x() + "," + position.z(), entity.getUUID(),
 						String.valueOf(entity.getType()), installedIds.contains(entity.getUUID()), entity.isRemoved(),
-						level.getEntity(entity.getUUID()) != null);
+						level.getEntity(entity.getUUID()) != null, entity.tickCount);
 				}
 				return Outcome.REFUSED_ENTITIES;
 			}
@@ -537,9 +540,37 @@ public final class ResidentChunkGeneralInstall {
 				if (Objects.equals(wantValue, haveValue)) continue;
 				differing.addAll(differingPaths(key, wantValue, haveValue, DIFFERING_PATHS - differing.size()));
 			}
-			return "entity " + uuid + " type=" + brief(wantData.get("id")) + " keys=" + differing;
+			// An `attributes` difference is the one that has to say more than the path: `expected=absent` covers both a
+			// snapshot with no attribute list at all and one that lists other rows and not this one, and those are
+			// different faults. Both sides' rows by id, so the line names which of the two it is.
+			var attributes = Objects.equals(wantData.get("attributes"), haveData.get("attributes")) ? ""
+				: " attribute_rows expected=" + attributeIds(wantData.get("attributes"))
+					+ " captured=" + attributeIds(haveData.get("attributes"));
+			return "entity " + uuid + " type=" + brief(wantData.get("id")) + " keys=" + differing + attributes;
 		}
 		return "no differing row";
+	}
+
+	/**
+	 * The attribute rows one side of a comparison states, by id, or {@code absent} when it states no list at all.
+	 *
+	 * <p>A living entity's attribute map is written as it stands, so a row exists only once something has read that
+	 * attribute: a copy that has ticked carries {@code movement_speed} where the snapshot of the same member, captured
+	 * before its first tick, carries none. Whether the snapshot has no list or lists other rows without this one is what
+	 * separates that from a capture that dropped attributes on purpose.
+	 */
+	private static String attributeIds(Tag raw) {
+		if (raw == null) return "absent";
+		if (!(raw instanceof ListTag rows)) return "not-a-list";
+		var ids = new ArrayList<String>();
+		for (Tag row : rows) {
+			if (row instanceof CompoundTag attribute && attribute.get("id") != null) {
+				ids.add(String.valueOf(attribute.get("id")));
+			} else {
+				ids.add("?");
+			}
+		}
+		return rows.size() + " " + ids;
 	}
 
 	/** How many paths one refusal names: enough to see the shape of a drift, short enough to stay a log line. */
