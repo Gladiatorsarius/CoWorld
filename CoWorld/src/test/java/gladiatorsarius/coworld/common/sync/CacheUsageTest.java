@@ -153,4 +153,24 @@ class CacheUsageTest {
 		Files.createDirectories(path.getParent());
 		Files.writeString(path, content);
 	}
+
+	@Test
+	void countsTheCompatibilityRecordAndItsInterruptedPublication() throws Exception {
+		Path cache = temp.resolve("cache");
+		Path world = cache.resolve("server").resolve("world");
+		write(world.resolve(CachePublisher.RECORD), "rec");
+		write(world.resolve(CachePublisher.RECORD_PENDING), "pend");
+
+		assertEquals(7, CacheUsage.committedBytes(cache));
+	}
+
+	@Test
+	void ignoresACompatibilityRecordOutsideAWorldDirectory() throws Exception {
+		Path cache = temp.resolve("cache");
+		Path world = cache.resolve("server").resolve("world");
+		write(cache.resolve(CachePublisher.RECORD), "root");
+		write(world.resolve("nested").resolve(CachePublisher.RECORD), "deep");
+
+		assertEquals(0, CacheUsage.committedBytes(cache));
+	}
 }
