@@ -35,6 +35,16 @@ class ChunkSnapshotSenderTest {
 		}
 	}
 
+	/** A clock a test can push forward, for the windows measured in ticks. */
+	private static final class SettableClock implements ServerChunkBoundaries.Ticks {
+		private long tick = 10L;
+
+		@Override
+		public long completedTick() {
+			return tick;
+		}
+	}
+
 	private static ChunkSnapshotSender.Boundary boundary(long generation) {
 		return new ChunkSnapshotSender.Boundary(10L, 3L, generation);
 	}
@@ -423,5 +433,74 @@ class ChunkSnapshotSenderTest {
 		var restarted = changedSender.next(SESSION, null, later, List.of(OWNED), List.of(first, second, other), Map.of());
 		assertEquals(OWNED, new ChunkPos(restarted.orElseThrow().x(), restarted.orElseThrow().z()),
 			"a different view set did not restart the plan");
+	}
+
+	@Test
+	void aChunkBeingPreparedIsNotOfferedAgainInsideTheResendWindowAndIsAfterTheWindowIsCleared() {
+		var prepared = new ChunkPos(9, -9);
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var first = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		assertEquals(prepared, new ChunkPos(first.orElseThrow().x(), first.orElseThrow().z()),
+			"the chunk being prepared was not offered first");
+		var second = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		assertEquals(VIEWED, new ChunkPos(second.orElseThrow().x(), second.orElseThrow().z()),
+			"a chunk still inside the resend window was offered again");
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of());
+		var afterClearing = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		assertEquals(prepared, new ChunkPos(afterClearing.orElseThrow().x(), afterClearing.orElseThrow().z()),
+			"the window was not cleared when nothing was being prepared");
+	}
+
+	@Test
+	void aUnitWithANewerBoundaryTakesTheTurnOfAnOlderUnitOfTheSameAttempt() {
+		var older = new ChunkPos(2, 2);
+		var newer = new ChunkPos(3, 3);
+		var sender = sender(chunk -> Optional.of(chunk.position().equals(newer)
+			? new ChunkSnapshotSender.Boundary(11L, 3L, 0L)
+			: new ChunkSnapshotSender.Boundary(10L, 3L, 0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(older, newer));
+		assertEquals(newer, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"the older unit took the turn ahead of the newer one");
+	}
+
+	@Test
+	void aChunkBeingPreparedIsOfferedAgainOnceTheResendWindowHasPassed() {
+		var prepared = new ChunkPos(9, -9);
+		var clock = new SettableClock();
+		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), new ServerCaptureBudget(), clock);
+
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		clock.tick += ChunkSnapshotSender.RESEND_TICKS;
+		var again = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(prepared));
+		assertEquals(prepared, new ChunkPos(again.orElseThrow().x(), again.orElseThrow().z()),
+			"a chunk was not offered again after the resend window");
+	}
+
+	@Test
+	void theNewestBoundaryOfTheAttemptWinsByTickAndThenByVersion() {
+		var chosen = new ChunkPos(2, 2);
+		var olderTick = new ChunkPos(3, 3);
+		var newerTickLowerVersion = new ChunkPos(4, 4);
+		var newerTickHigherVersion = new ChunkPos(5, 5);
+		var sameTickLowerVersion = new ChunkPos(6, 6);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			olderTick, new ChunkSnapshotSender.Boundary(9L, 9L, 0L),
+			newerTickLowerVersion, new ChunkSnapshotSender.Boundary(11L, 2L, 0L),
+			newerTickHigherVersion, new ChunkSnapshotSender.Boundary(11L, 5L, 0L),
+			sameTickLowerVersion, new ChunkSnapshotSender.Boundary(10L, 2L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		var sent = sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(),
+			List.of(chosen, olderTick, newerTickLowerVersion, newerTickHigherVersion, sameTickLowerVersion));
+		assertEquals(newerTickHigherVersion, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
+			"the newest boundary of the attempt did not take the turn");
 	}
 }
