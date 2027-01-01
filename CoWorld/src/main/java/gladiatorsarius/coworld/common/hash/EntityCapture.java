@@ -383,12 +383,32 @@ public final class EntityCapture {
 	}
 
 	static LivingEntity resolveMobTarget(CompoundTag data, Function<UUID, ? extends Entity> lookup) {
-		return resolveTarget(data.get("target"), lookup);
+		return resolveMobTarget(data, lookup, id -> false);
+	}
+
+	/**
+	 * The mob's saved target, with the references the snapshot never carried left out.
+	 *
+	 * <p>{@code notCarried} answers whether an identity the lookup cannot resolve is one this snapshot could not carry
+	 * at all - a target outside the unit, a player the destination does not hold. Such a reference is not restored and
+	 * the mob comes back without a target, which its own AI re-acquires; a reference that should have been there still
+	 * refuses.
+	 */
+	static LivingEntity resolveMobTarget(CompoundTag data, Function<UUID, ? extends Entity> lookup,
+			java.util.function.Predicate<UUID> notCarried) {
+		return resolveTarget(data.get("target"), lookup, notCarried);
 	}
 
 	static LivingEntity resolveTarget(Tag value, Function<UUID, ? extends Entity> lookup) {
+		return resolveTarget(value, lookup, id -> false);
+	}
+
+	static LivingEntity resolveTarget(Tag value, Function<UUID, ? extends Entity> lookup,
+			java.util.function.Predicate<UUID> notCarried) {
 		if (value == null) return null;
-		if (resolveEntityReference(value, lookup) instanceof LivingEntity target) return target;
+		var resolved = resolveEntityReference(value, lookup, notCarried);
+		if (resolved == null) return null;
+		if (resolved instanceof LivingEntity target) return target;
 		throw new IllegalStateException("target is not a living entity");
 	}
 
@@ -420,9 +440,23 @@ public final class EntityCapture {
 	}
 
 	static Entity resolveEntityReference(Tag value, Function<UUID, ? extends Entity> lookup) {
+		return resolveEntityReference(value, lookup, id -> false);
+	}
+
+	/**
+	 * One saved reference, or null when the identity is one this snapshot never carried.
+	 *
+	 * <p>The null answer is only for an identity the caller's own rule names as not carried; every other unresolved
+	 * reference still refuses, so a target that should have been staged is never silently dropped.
+	 */
+	static Entity resolveEntityReference(Tag value, Function<UUID, ? extends Entity> lookup,
+			java.util.function.Predicate<UUID> notCarried) {
 		UUID id = readUuid(value);
 		Entity target = lookup.apply(id);
-		if (target == null || !id.equals(target.getUUID())) throw new UnresolvedTarget(id);
+		if (target == null || !id.equals(target.getUUID())) {
+			if (target == null && notCarried.test(id)) return null;
+			throw new UnresolvedTarget(id);
+		}
 		return target;
 	}
 
@@ -514,6 +548,17 @@ public final class EntityCapture {
 	}
 
 	static void restoreOverlay(CompoundTag data, Entity entity, Function<UUID, ? extends Entity> lookup) {
+		restoreOverlay(data, entity, lookup, id -> false);
+	}
+
+	/**
+	 * Applies the saved overlay, leaving out the references {@code notCarried} names.
+	 *
+	 * <p>Only the mob's own target can be left out this way: every other reference in the overlay either tolerates a
+	 * missing entity already (the sensing cache) or is a link this restore must be able to resolve.
+	 */
+	static void restoreOverlay(CompoundTag data, Entity entity, Function<UUID, ? extends Entity> lookup,
+			java.util.function.Predicate<UUID> notCarried) {
 		ensureVerified();
 		requireEntityBoundary(entity);
 		Overlay overlay = readOverlay(data);
@@ -534,7 +579,7 @@ public final class EntityCapture {
 				if (!id.equals(cached.getUUID())) throw missing("sensing UUID");
 				return OptionalInt.of(cached.getId());
 			}) : null;
-		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup) : null;
+		LivingEntity target = entity instanceof Mob ? resolveMobTarget(data, lookup, notCarried) : null;
 		CreeperSwelling swelling = entity instanceof Creeper ? readCreeperSwelling(data) : null;
 		long curlTicks = entity instanceof Armadillo ? readArmadilloStateTicks(data) : 0L;
 		long gossipTime = entity instanceof Villager ? readGossipTime(data) : 0L;

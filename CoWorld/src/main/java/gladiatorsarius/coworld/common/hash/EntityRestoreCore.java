@@ -60,9 +60,17 @@ public final class EntityRestoreCore {
 	 */
 	public static Optional<Entity> create(ServerLevel level, UUID member, Identifier typeId, CompoundTag data,
 			java.util.function.Function<UUID, ? extends Entity> targets) {
+		return create(level, member, typeId, data, targets, id -> false);
+	}
+
+	/** One entity, with the references {@code notCarried} names left out of its overlay. */
+	public static Optional<Entity> create(ServerLevel level, UUID member, Identifier typeId, CompoundTag data,
+			java.util.function.Function<UUID, ? extends Entity> targets,
+			java.util.function.Predicate<UUID> notCarried) {
 		Objects.requireNonNull(targets, "targets");
+		Objects.requireNonNull(notCarried, "notCarried");
 		var staged = stage(level, member, typeId, data);
-		staged.ifPresent(entity -> applyOverlay(data, entity, targets));
+		staged.ifPresent(entity -> applyOverlay(data, entity, targets, notCarried));
 		return staged;
 	}
 
@@ -100,10 +108,21 @@ public final class EntityRestoreCore {
 	 */
 	public static void applyOverlay(CompoundTag data, Entity entity,
 			java.util.function.Function<UUID, ? extends Entity> targets) {
+		applyOverlay(data, entity, targets, id -> false);
+	}
+
+	/**
+	 * Applies a staged entity's saved overlay, leaving out the references {@code notCarried} names - the ones this
+	 * snapshot never carried - and computing the fluid state its first tick would.
+	 */
+	public static void applyOverlay(CompoundTag data, Entity entity,
+			java.util.function.Function<UUID, ? extends Entity> targets,
+			java.util.function.Predicate<UUID> notCarried) {
 		Objects.requireNonNull(data, "data");
 		Objects.requireNonNull(entity, "entity");
 		Objects.requireNonNull(targets, "targets");
-		EntityCapture.restoreOverlay(data, entity, targets);
+		Objects.requireNonNull(notCarried, "notCarried");
+		EntityCapture.restoreOverlay(data, entity, targets, notCarried);
 		EntityCapture.refreshFluidState(entity);
 	}
 

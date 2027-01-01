@@ -83,7 +83,7 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			// after it - or two mobs that target each other - decline, and the whole group went with it.
 			for (int index = 0; index < members.size(); index++) {
 				EntityRestoreCore.applyOverlay(decoded.get(index), created.get(index),
-					id -> stagedOrPresent(created, id));
+					id -> stagedOrPresent(created, id), id -> notCarried(created, id));
 			}
 			// Every member enters the level first: an entity can only ride a vehicle the level already holds, and a
 			// passenger attached before it is added does not stay attached.
@@ -259,7 +259,8 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				var data = stagedStates.get(member);
 				var entity = stagedById.get(member);
 				if (data == null || entity == null) throw new IllegalStateException("member was not staged: " + member);
-				EntityRestoreCore.applyOverlay(data, entity, id -> stagedOrPresent(staged, id));
+				EntityRestoreCore.applyOverlay(data, entity, id -> stagedOrPresent(staged, id),
+					id -> notCarried(staged, id));
 				return level.addFreshEntity(entity);
 			}
 
@@ -286,6 +287,21 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	 * an overlay asks. A target neither holds declines, which is what docs/adapter.md asks for - a missing referenced
 	 * target declines the install rather than binding to nothing.
 	 */
+	/**
+	 * Whether a reference a member's saved data names is one this group could not carry: not a member of it, and not an
+	 * entity the level holds. docs/adapter.md's rule, and the same one the chunk restore applies: a missing target
+	 * declines when the snapshot could have carried it, and a member is restored without a reference the snapshot never
+	 * carried - a mob that chased something outside the group re-acquires a target on its own.
+	 */
+	private boolean notCarried(java.util.List<Entity> staged, UUID id) {
+		for (var member : staged) {
+			if (member.getUUID().equals(id)) return false;
+		}
+		if (level.getEntity(id) != null) return false;
+		CoWorldLog.info("[install] target not carried group target={} member_held=false level=absent", id);
+		return true;
+	}
+
 	private Entity stagedOrPresent(java.util.List<Entity> staged, UUID id) {
 		for (var entity : staged) {
 			if (entity.getUUID().equals(id)) return entity;

@@ -420,7 +420,8 @@ public final class SnapshotEntityRestore {
 			var data = graph.copyData(member.uuid()).orElseThrow();
 			try {
 				EntityRestoreCore.applyOverlay(data, loaded.get(member.uuid()).entity(),
-					id -> stagedTarget(level, leaving, loaded, id));
+					id -> stagedTarget(level, leaving, loaded, id),
+					id -> notCarried(level, position, member, memberIds, leaving, id));
 			} catch (EntityCapture.UnresolvedTarget unresolved) {
 				logUnresolvedTarget(level, position, member, memberIds, unresolved.identity());
 				throw unresolved;
@@ -519,6 +520,36 @@ public final class SnapshotEntityRestore {
 	 * level lookup on its own. A member staged later in the batch is not resolvable yet either, and declines rather than
 	 * binding to the copy that is leaving.
 	 */
+	/**
+	 * Whether a reference this restore could not resolve is one the snapshot never carried.
+	 *
+	 * <p>docs/adapter.md: a missing referenced target declines the install. That stays for a target that is a member of
+	 * this unit - the restore staged every member, so an unresolved one is this restore's own defect and must show -
+	 * and for a copy this install is removing, because binding to a doomed copy is worse than no target at all.
+	 *
+	 * <p>A target that is neither is not a target of this snapshot: an entity outside the unit, or a player the
+	 * destination does not hold, is something the snapshot never carried, so the member is restored without the
+	 * reference and its own AI re-acquires one. Declining there made any unit that held a mob chasing something across
+	 * its edge uncommittable - run 53213974524 refused chunk 6,-5 over a nautilus whose target was neither a member of
+	 * the unit nor held by the destination, while the unit's other three chunks installed.
+	 */
+	private static boolean notCarried(ServerLevel level, ChunkPos position, SnapshotEntityGraph.Member member,
+			java.util.Set<UUID> memberIds, List<Entity> leaving, UUID id) {
+		var inRemoval = false;
+		for (Entity removed : leaving) {
+			if (removed.getUUID().equals(id)) {
+				inRemoval = true;
+				break;
+			}
+		}
+		var notCarried = !memberIds.contains(id) && level.getEntity(id) == null && !inRemoval;
+		if (notCarried) {
+			CoWorldLog.info("[install] target not carried chunk={} member={} type={} target={} unit_member=false"
+					+ " level=absent", position.x() + "," + position.z(), member.uuid(), member.type(), id);
+		}
+		return notCarried;
+	}
+
 	private static Entity stagedTarget(ServerLevel level, List<Entity> leaving,
 			java.util.Map<UUID, EntityRestoreCore.Loaded> loaded, UUID id) {
 		var staged = loaded.get(id);

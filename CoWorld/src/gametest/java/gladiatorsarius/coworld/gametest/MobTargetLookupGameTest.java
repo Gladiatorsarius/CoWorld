@@ -29,9 +29,10 @@ import net.minecraft.world.entity.Mob;
  * 53199731515: `[install] section refused chunk=... section=entities reason=java.lang.IllegalStateException: unresolved
  * mob target UUID` on four chunks).
  *
- * <p>Four cases, all through the real restore: a target the destination level holds, a target that is another member
- * of the same attempt (staged, not yet in the level when the second member is created), a target nothing holds, which
- * must still decline, and a pair of mobs that target each other, which is the case the overlay order decides.
+ * <p>Five cases, all through the real restore: a target the destination level holds, a target that is another member
+ * of the same attempt (staged, not yet in the level when the second member is created), a target the snapshot could not
+ * carry, which restores the member without the reference, a target nothing holds that the caller does not call
+ * not-carried, which still declines, and a pair of mobs that target each other, which the overlay order decides.
  */
 public final class MobTargetLookupGameTest {
 	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
@@ -122,12 +123,22 @@ public final class MobTargetLookupGameTest {
 							? String.valueOf(companionRestoredMob.getTarget()) : "not a mob"));
 					return;
 				}
-				// Three: a target nothing holds still declines, which is the rule the fix must not lose. The member
-				// keeps its own identity here, so an empty answer is the target's refusal and not the identity's: an
-				// identity the data does not claim comes back as nothing, and only the target raises.
+				// Three: a target the snapshot could not carry - nothing holds it and the caller's own rule says so -
+				// does not refuse the chunk. The member comes back without the target and its AI re-acquires one; a
+				// refusal here made any unit holding a mob that chased something across its edge uncommittable.
+				var carried = EntityRestoreCore.create(level, id, type, EntityRestoreCore.withoutPassengers(data),
+					lookupId -> null, lookupId -> true);
+				if (carried.isEmpty() || !(carried.get() instanceof Mob withoutTarget)
+					|| withoutTarget.getTarget() != null) {
+					problem.set("a target the snapshot could not carry was not left out: "
+						+ carried.map(one -> String.valueOf(one)).orElse("nothing was created"));
+					return;
+				}
+				// Four: a reference that should have been there still declines. The member keeps its own identity and
+				// the caller does not call the target not-carried, so an empty answer is a defect rather than a gap.
 				try {
 					EntityRestoreCore.create(level, id, type, EntityRestoreCore.withoutPassengers(data),
-						lookupId -> null);
+						lookupId -> null, lookupId -> false);
 					problem.set("a target nothing holds was accepted");
 					return;
 				} catch (IllegalStateException refused) {
