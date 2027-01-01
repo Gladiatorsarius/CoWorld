@@ -6,6 +6,7 @@ import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
+import gladiatorsarius.coworld.common.hash.SnapshotEntityRestore;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSnapshotInstall;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.ScheduledTickClock;
@@ -261,8 +262,23 @@ public final class SubServerSnapshotInstall {
 	public static Result install(ServerLevel level, Authority authority, SnapshotPackets.Snapshot snapshot,
 								 ChunkCatchUpSession session, CanonicalReader.Limits limits,
 								 List<? extends Entity> entities, SubServerChunkRandoms randoms) {
+		return install(level, authority, snapshot, session, limits, entities, randoms,
+			SnapshotEntityRestore.Anchors.NONE);
+	}
+
+	/**
+	 * Installs the snapshot into this child's chunk at a paused tail, with the boundary this child installed each chunk at.
+	 *
+	 * @param anchors the install anchor per chunk, so a member this child holds live in another chunk is compared with
+	 *                this snapshot's boundary and moved rather than refused as a duplicate; {@code Anchors.NONE} keeps
+	 *                the refusal for a caller that tracks no anchors
+	 */
+	public static Result install(ServerLevel level, Authority authority, SnapshotPackets.Snapshot snapshot,
+								 ChunkCatchUpSession session, CanonicalReader.Limits limits,
+								 List<? extends Entity> entities, SubServerChunkRandoms randoms,
+								 SnapshotEntityRestore.Anchors anchors) {
 		if (level == null || authority == null || snapshot == null || session == null || limits == null
-				|| entities == null || randoms == null) {
+				|| entities == null || randoms == null || anchors == null) {
 			return new Result(Outcome.REFUSED_MALFORMED, null);
 		}
 		var position = new ChunkPos(snapshot.x(), snapshot.z());
@@ -342,7 +358,7 @@ public final class SubServerSnapshotInstall {
 				// Nothing was read, so there is nothing to compare against: a destination whose own light has not
 				// settled cannot be shown to hold the source's state, and the general step is the install for it.
 				return generalInstall(level, chunk, position, snapshot, session, limits, entities, randoms,
-					wanted, wantedRoot, captureTick, scope, boundary);
+					wanted, wantedRoot, captureTick, scope, boundary, anchors);
 			}
 			BlockPos slot;
 			if (Arrays.equals(before, wanted)) {
@@ -361,7 +377,7 @@ public final class SubServerSnapshotInstall {
 					// after the write, which costs the chunk. The general install replaces terrain, block entities,
 					// metadata, scheduled queues and light instead, and is the step that reaches the snapshot.
 					return generalInstall(level, chunk, position, snapshot, session, limits, entities, randoms,
-						wanted, wantedRoot, captureTick, scope, boundary);
+						wanted, wantedRoot, captureTick, scope, boundary, anchors);
 				}
 				slot = only.slot();
 			}
@@ -395,7 +411,8 @@ public final class SubServerSnapshotInstall {
 	private static Result generalInstall(ServerLevel level, LevelChunk chunk, ChunkPos position,
 			SnapshotPackets.Snapshot snapshot, ChunkCatchUpSession session, CanonicalReader.Limits limits,
 			List<? extends Entity> entities, SubServerChunkRandoms randoms, byte[] wanted, CompoundTag wantedRoot,
-			long captureTick, ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary) {
+			long captureTick, ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary,
+			SnapshotEntityRestore.Anchors anchors) {
 		var unit = new TransferUnit(snapshot.dimension(), Set.of(position));
 		var envelope = new SnapshotEnvelopeBatch.Envelope(position, captureTick, snapshot.version(),
 			snapshot.generation(), wantedRoot);
@@ -407,7 +424,7 @@ public final class SubServerSnapshotInstall {
 		var pending = new Pending(snapshot, wanted, wantedRoot, entities, batch, limits, scope, boundary, partitions,
 			partition, session, randoms, interiorSlot(position, level.getMinY()));
 		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, wantedRoot, wanted, batch,
-			limits, entities, partitions);
+			limits, entities, partitions, anchors);
 		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
 			// The light is queued and the engine publishes it on its own thread, so this chunk is not the snapshot's
 			// yet: nothing is published, anchored or adopted until a later tail verifies it.

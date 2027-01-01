@@ -27,6 +27,7 @@ import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
+import gladiatorsarius.coworld.common.hash.SnapshotEntityRestore;
 import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.PartAssemblies;
@@ -1472,8 +1473,13 @@ public final class SubServerAgent {
 			return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.REFUSED_MALFORMED, null);
 		}
 		LevelChunk chunk = level.getChunk(snapshot.x(), snapshot.z());
+		// The install anchor per chunk is what lets a member this child already holds in another chunk be moved rather
+		// than refused: the copy there is the older one exactly when this snapshot's boundary is newer than the boundary
+		// that chunk was installed at.
 		return SubServerSnapshotInstall.install(level, installAuthority, snapshot, session, CanonicalReader.SNAPSHOT_LIMITS,
-			entitiesOf(level, chunk.getPos()), randoms);
+			entitiesOf(level, chunk.getPos()), randoms,
+			position -> versions.installedAnchor(snapshot.dimension(), position)
+				.map(installed -> new SnapshotEntityRestore.Boundary(installed.completedTick(), installed.version())));
 	}
 
 	/** The units this child currently owns, as the real server committed them. */

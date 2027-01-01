@@ -101,6 +101,22 @@ public final class ResidentChunkGeneralInstall {
 	public static Outcome installAtPausedTickTail(ServerLevel level, LevelChunk target, CompoundTag root, byte[] wanted,
 			SnapshotEnvelopeBatch batch, CanonicalReader.Limits limits, List<? extends Entity> entities,
 			RngCapture.Partitions partitions) {
+		return installAtPausedTickTail(level, target, root, wanted, batch, limits, entities, partitions,
+			SnapshotEntityRestore.Anchors.NONE);
+	}
+
+	/**
+	 * Installs this snapshot into the chunk and verifies the result.
+	 *
+	 * @param anchors the boundary this level installed each chunk at, so a member the level holds in another chunk is
+	 *                compared with this snapshot instead of being refused as a duplicate on sight; a caller that does not
+	 *                track them passes {@link SnapshotEntityRestore.Anchors#NONE} and keeps the refusal
+	 * @param wanted the snapshot's canonical bytes, already corrected onto this level's clock
+	 * @param entities the chunk's own entities, which the verification capture compares as part of the chunk
+	 */
+	public static Outcome installAtPausedTickTail(ServerLevel level, LevelChunk target, CompoundTag root, byte[] wanted,
+			SnapshotEnvelopeBatch batch, CanonicalReader.Limits limits, List<? extends Entity> entities,
+			RngCapture.Partitions partitions, SnapshotEntityRestore.Anchors anchors) {
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(target, "target");
 		Objects.requireNonNull(root, "root");
@@ -109,6 +125,7 @@ public final class ResidentChunkGeneralInstall {
 		Objects.requireNonNull(limits, "limits");
 		Objects.requireNonNull(entities, "entities");
 		Objects.requireNonNull(partitions, "partitions");
+		Objects.requireNonNull(anchors, "anchors");
 		ChunkPos position = target.getPos();
 		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getLevel() != level
 			|| target.getClass() != LevelChunk.class
@@ -176,7 +193,7 @@ public final class ResidentChunkGeneralInstall {
 		try {
 			// The entities go last before verification: the destination's leave the level, the snapshot's arrive
 			// vehicle first, and an entity the snapshot does not carry is gone rather than merged.
-			var entityResult = SnapshotEntityRestore.replaceAtPausedTickTail(level, position, batch, entities);
+			var entityResult = SnapshotEntityRestore.replaceAtPausedTickTail(level, position, batch, entities, anchors);
 			created = entityResult.installed();
 			if (!entityResult.replaced()) {
 				CoWorldLog.info("[install] entities refused chunk={} reason={} detail={}",
