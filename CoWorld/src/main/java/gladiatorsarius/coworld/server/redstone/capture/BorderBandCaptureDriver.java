@@ -419,6 +419,25 @@ public final class BorderBandCaptureDriver {
         return level != null && level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) != null;
     }
 
+    /**
+     * Re-stamps a side whose committed ownership moved, so both bands of a boundary are read under the generations the
+     * ledger holds them at.
+     *
+     * <p>A revision is per chunk, so a re-stamp drops this chunk's side of all four of its boundaries, not only the
+     * one this visit is reading. Every one of them is marked, exactly as a block change marks them: a boundary left
+     * with a dropped side and no mark never resolves again, because nothing about it changed to mark it later. The
+     * mark this visit takes for its own boundary is spent on the next pass, which finds both sides held and reads
+     * nothing.
+     */
+    private Revision restamped(String dimension, Chunk chunk) {
+        var before = topology.revision(dimension, chunk);
+        var revision = topology.ownershipMoved(dimension, chunk);
+        if (before != null && !before.equals(revision)) {
+            markDirty(dimension, chunk);
+        }
+        return revision;
+    }
+
     private Outcome visit(MinecraftServer server, Tracked tracked, int budget) {
         var dimension = tracked.dimension();
         var boundary = tracked.boundary();
@@ -430,6 +449,14 @@ public final class BorderBandCaptureDriver {
         int captured = 0;
         int refused = 0;
         boolean complete = true;
+        // Ownership moving is not a block change, so nothing in the level marked this boundary for it, and both sides
+        // are re-stamped before either band is read. A side whose chunk moved owner still holds the band the previous
+        // owner left here, and evaluating the fresh side beside it fires the connectivity change on a sample the
+        // decision has to refuse: the side not yet re-stamped still carries its old generation, the change is spent on
+        // that refusal, and the set the border joined is never held.
+        for (var chunk : new Chunk[]{boundary.first(), boundary.second()}) {
+            restamped(dimension, chunk);
+        }
         for (var chunk : new Chunk[]{boundary.first(), boundary.second()}) {
             if (captured == budget) {
                 complete = false;
