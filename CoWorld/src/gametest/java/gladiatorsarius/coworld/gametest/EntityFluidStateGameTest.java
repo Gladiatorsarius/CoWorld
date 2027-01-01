@@ -15,6 +15,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.ProblemReporter;
@@ -38,6 +39,12 @@ import net.minecraft.world.level.storage.TagValueOutput;
  * it is where a created entity loses the count, because a freshly constructed entity has not computed the fluid state
  * its own first tick would. Run 53158621130 refused a chunk for exactly that, {@code InWaterTime expected=0
  * captured=-1}.
+ *
+ * <p>The copy's capture is compared with the snapshot's for three keys, because creation has to leave the entity as the
+ * snapshot describes it and computing the fluid state must not become a tick: the drowning count the snapshot carried,
+ * the velocity ({@code Motion}), and the entity's random stream ({@code random}). A refresh that reaches for the tick's
+ * effects instead of its state moves the last two - the splash effect draws from the entity's own random, and the fluid
+ * current pushes an entity that is pushed by fluid.
  */
 public final class EntityFluidStateGameTest {
 	/** The field the zombie's drowning tracker saves, at the entity's top level. */
@@ -111,7 +118,18 @@ public final class EntityFluidStateGameTest {
 							+ " its own save writes " + IN_WATER_TIME + "=-1");
 						return;
 					}
-					atCreate.set(savedInWaterTime(restored));
+					var copyData = capturedData(restored);
+					atCreate.set(copyData.getInt(IN_WATER_TIME).orElse(NOT_CAPTURED));
+					var moved = differs(data, copyData, "Motion");
+					if (moved != null) {
+						problem.set(moved);
+						return;
+					}
+					var drawn = differs(data, copyData, "random");
+					if (drawn != null) {
+						problem.set(drawn);
+						return;
+					}
 					copy.set(restored);
 					return;
 				}
@@ -177,6 +195,18 @@ public final class EntityFluidStateGameTest {
 		var root = CanonicalReader.decodeRoot(writer.end().toByteArray(), CanonicalReader.SNAPSHOT_LIMITS);
 		var row = root.getList("entities").orElseThrow().getCompound(0).orElseThrow();
 		return row.getCompound("data").orElseThrow();
+	}
+
+	/**
+	 * The first difference between the snapshot's capture of the source and the created copy's own capture for one key,
+	 * or null when they agree. This is the install's comparison for that key: a copy has to arrive carrying what the
+	 * snapshot says, and a field creation moved is a field the install refuses.
+	 */
+	private static String differs(CompoundTag expected, CompoundTag captured, String key) {
+		Tag left = expected.get(key);
+		Tag right = captured.get(key);
+		if (left == null ? right == null : left.equals(right)) return null;
+		return "creation moved the copy's " + key + ": expected=" + left + " captured=" + right;
 	}
 
 	/**
