@@ -459,7 +459,19 @@ class ConsolidationCoordinatorTest {
         var marker = stopMarker(attemptId, group);
         assertTrue(coordinator.received(ALICE, marker, 7), "the stop is recorded");
 
-        assertTrue(coordinator.expire(hold, 40), "the hold's deadline passed");
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            assertTrue(coordinator.expire(hold, 40), "the hold's deadline passed");
+
+            assertEquals(List.of("INFO [redstone] consolidation abort attempt=" + attemptId + " session="
+                    + ALICE.sessionId() + " cancel_stop=true"),
+                capture.lines().stream().map(Object::toString).toList(),
+                "the abort says which attempt, which session and whether the source is asked to cancel its stop: "
+                    + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
 
         var abort = assertInstanceOf(HandoverPackets.Abort.class, sent.getLast());
         assertNotNull(abort.stopped(), "the abort resumes the source from the state it stopped at");
