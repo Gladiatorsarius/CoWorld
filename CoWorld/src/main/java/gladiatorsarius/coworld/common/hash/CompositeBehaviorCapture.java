@@ -217,9 +217,10 @@ final class CompositeBehaviorCapture {
 	}
 
 	/**
-	 * The refusal for a child the mapping does have an entry for that is running at this tail, so its state cannot be
-	 * carried. It is not {@link AdapterStateUnmapped}: the entry exists, and the same child may be idle at the next tail,
-	 * so this refusal can clear and a destination must keep the unit offerable rather than ending the attempt on it.
+	 * The refusal for a child the mapping has no entry for that is running at this tail, so its state exists and cannot
+	 * be carried. It is not {@link AdapterStateUnmapped}: an idle child with no entry is skipped rather than refused, and
+	 * the same child may be idle at the next tail, so this refusal can clear and a destination must keep the unit
+	 * offerable rather than ending the attempt on it.
 	 */
 	private static IllegalStateException runningUnmapped(BehaviorControl<?> child) {
 		return new IllegalStateException("invalid or unmapped composite brain behavior: " + child.getClass().getName());

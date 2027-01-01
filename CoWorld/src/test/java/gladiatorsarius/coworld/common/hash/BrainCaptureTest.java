@@ -836,6 +836,17 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void refusesACompositeStateItCannotReadAsItsOwnType() {
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(new UnmappedBehavior(), 1)));
+
+		assertThrows(AdapterStateUnmapped.class,
+			() -> CompositeBehaviorCapture.prepare(gate, List.of(), new CompoundTag()),
+			"a snapshot whose shape this build could not have written is the structural refusal, which is the kind a"
+				+ " destination may end an attempt on");
+	}
+
+	@Test
 	void declinesAGateChildItHasNoMappingForWhileItIsRunning() {
 		var running = new UnmappedBehavior() {
 			@Override
