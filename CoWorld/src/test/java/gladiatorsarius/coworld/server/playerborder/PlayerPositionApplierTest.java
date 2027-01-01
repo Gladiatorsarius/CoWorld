@@ -71,7 +71,7 @@ class PlayerPositionApplierTest {
 		var applier = new PlayerPositionApplier(target, 5.0);
 
 		assertEquals(PlayerPositionApplier.Result.MOVED, applier.accept(position(8.0, 18.0, 28.0)),
-			"a drift of twelve blocks, three on each axis, was corrected against a threshold of five");
+			"a drift of two blocks on each axis, twelve squared, stayed inside a threshold of five");
 	}
 
 	@Test

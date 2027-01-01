@@ -282,4 +282,22 @@ class PlayerAuthorityTrackerTest {
         assertNull(completion.transfer());
         assertEquals("source", tracker.tryBeginTick(11).simulator());
     }
+
+	@Test
+	void aTransferSupersededByItsOwnChunkReturningToTheOwnerCarriesTheCancelledStandby() {
+		var owner = new AtomicReference<>("destination");
+		var tracker = new PlayerAuthorityTracker<>("source", SOURCE, 10, 40,
+				(dimension, x, z) -> new Assignment<>(x > 0 ? owner.get() : "source", 1));
+		tracker.updateStandby(SOURCE, 1, 0);
+		tracker.tryBeginTick(10);
+		assertNotNull(tracker.completeTick("source", 10, DESTINATION, false).transfer());
+		owner.set("source");
+
+		var start = tracker.tryBeginTick(11);
+
+		assertEquals("source", start.simulator());
+		assertEquals("destination", start.cancelStandby(), "the standby the superseded transfer dropped was not cancelled");
+		assertNull(start.transfer());
+	}
+
 }

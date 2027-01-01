@@ -282,9 +282,10 @@ pitest {
 	// directory with its manifest validator, and the client's
 	// sub-server: its tps meter, clean shutdown, launcher, hand-backs, snapshot hold, handover relay, lane, shutdown
 	// gate, transport, runtime, host, process and lifecycle, the client's sync bridge with its file admission,
-	// and ten of the player border's classes by name: its crossing predictor, freeze table, moves, the child's
-	// arrivals and release, the position relay, the owner lookup, the release on lift and the child position
-	// publisher. The player border joins by class because the rest of its package needs a running game.
+	// and thirteen of the player border's classes by name: its crossing predictor, player freeze, freeze table,
+	// moves, the child's arrivals and release, the position relay, the owner lookup, the release on lift, the child
+	// position publisher, the position applier, the crossing feed and the authority tracker. The player border joins
+	// by class because the rest of its package needs a running game.
 	// Mixins and the server and client classes that only exist inside a
 	// running game cannot be reached by a unit test. The rest of common carries unit tests but is not
 	// measured yet: a run that targets cyclesync and redstone as well leaves mutants no test kills.
@@ -316,10 +317,7 @@ pitest {
 	// be building when the session clears. The clear flips the flag and closes the attempt in one synchronized block,
 	// so there is no moment a test can stand in where the attempt is still live and the flag already false; an answer
 	// that is always true is unobservable. The flag itself is a plain field, so setting it has no mutant of its own.
-	// PlayerAuthorityTracker.startWith answers the grant it already holds or builds the same one. Its only caller,
-	// PlayerBorderCoordinator.step, dereferences the result, so the state where the two answers differ is a state
-	// that throws anyway, and no reachable behaviour distinguishes them.
-	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'startWith']
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive']
 	excludedClasses = ['gladiatorsarius.coworld.client.sync.ClientSyncBridge$CurrentGuard']
 	failWhenNoMutations = true
 }
