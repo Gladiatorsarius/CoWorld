@@ -327,7 +327,17 @@ class ClaimEligibilityTest {
         for (long id = 5000; id < 9100; id++) {
             flood.add(new Won(offer(id), sample()));
         }
-        eligibility.remember(flood);
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = CapturedLog.attach("CoWorldServer")) {
+            eligibility.remember(flood);
+
+            assertEquals(java.util.List.of("INFO [ownership] claim win dropped without an end reason held=4100"),
+                capture.lines().stream().map(Object::toString).toList(),
+                "the safety bound did not report the one win it dropped: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
 
         assertFalse(eligibility.stillEligible(first.offer()),
             "a caller that never reports an end cannot grow the remembered wins without limit");
