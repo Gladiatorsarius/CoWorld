@@ -201,16 +201,16 @@ final class CompositeBehaviorCapture {
 		return isTriggerGate(gate) ? ((TriggerGateAccess) gate).coworld$triggerGate() : list.get(gate);
 	}
 
-	private static IllegalStateException invalid() {
-		return new IllegalStateException("invalid or unmapped composite brain behavior");
+	private static AdapterStateUnmapped invalid() {
+		return new AdapterStateUnmapped("invalid or unmapped composite brain behavior");
 	}
 
 	/**
 	 * The same refusal for the one case that names the behavior: a gate child no mapping covers. Without the class the
 	 * line says a chunk could not be captured and nothing says which behavior the adapter is missing.
 	 */
-	private static IllegalStateException invalid(BehaviorControl<?> child) {
-		return new IllegalStateException("invalid or unmapped composite brain behavior: "
+	private static AdapterStateUnmapped invalid(BehaviorControl<?> child) {
+		return new AdapterStateUnmapped("invalid or unmapped composite brain behavior: "
 			+ child.getClass().getName());
 	}
 }

@@ -1094,10 +1094,14 @@ public final class SubServerAgent {
 	 * attempt at a later state can install, and the handover's own scenario waits on exactly that second attempt. An
 	 * outcome that only says the snapshot is stale, early or unauthorized is not terminal either - those are the
 	 * ordinary refusals of an attempt that arrives at the wrong moment.
+	 *
+	 * <p>An unreadable state is the one cause this carries through from the install itself: the adapter has no mapping
+	 * for the chunk's own state, so the capture neither the install nor its verification can do will ever succeed, and
+	 * the attempt would otherwise be offered again at every later state until the caller's deadline ran out.
 	 */
 	static boolean terminalRefusal(SubServerSnapshotInstall.Outcome refusal) {
 		return switch (refusal) {
-			case REFUSED_NOT_A_PLAIN_CHUNK, REFUSED_MALFORMED -> true;
+			case REFUSED_NOT_A_PLAIN_CHUNK, REFUSED_MALFORMED, REFUSED_UNREADABLE_STATE -> true;
 			case INSTALLED, PENDING_VERIFICATION, REFUSED_NOT_OWNED, REFUSED_SUPERSEDED, REFUSED_NOT_PAUSED,
 				REFUSED_NOT_ONE_SLOT, REFUSED_UNSUPPORTED_PAIR, REFUSED_UNVERIFIED, FAILED -> false;
 		};

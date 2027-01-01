@@ -60,6 +60,12 @@ public final class ResidentChunkGeneralInstall {
 		REFUSED_ENTITIES,
 		/** The recapture does not equal the snapshot: the chunk is neither its old state nor the snapshot's. */
 		REFUSED_VERIFICATION,
+		/**
+		 * The adapter has no mapping for this chunk's own state, so the capture that the install and its verification
+		 * both need cannot be read. Unlike {@link #FAILED} this is not a throw of unknown kind: the same state is
+		 * unreadable at every later attempt, which is why a destination may end the attempt on it.
+		 */
+		REFUSED_UNREADABLE_STATE,
 		/** A step threw; the same warning as a refusal after a write applies. */
 		FAILED
 	}
@@ -270,6 +276,11 @@ public final class ResidentChunkGeneralInstall {
 				}
 				return Outcome.REFUSED_ENTITIES;
 			}
+		} catch (AdapterStateUnmapped unmapped) {
+			// A state the adapter has no mapping for is not an entity refusal: the same state is unreadable at every
+			// later attempt, so the destination is told the cause it can end the attempt on.
+			CoWorldLog.info("[install] state unreadable chunk={} reason={}", position.x() + "," + position.z(), unmapped);
+			return Outcome.REFUSED_UNREADABLE_STATE;
 		} catch (RuntimeException failure) {
 			CoWorldLog.info("[install] entities refused chunk={} reason={}", position.x() + "," + position.z(), failure);
 			return Outcome.REFUSED_ENTITIES;
@@ -416,6 +427,10 @@ public final class ResidentChunkGeneralInstall {
 			CoWorldLog.debug("[install] verification deferred chunk={} reason={}",
 				position.x() + "," + position.z(), busy.getMessage());
 			return Outcome.PENDING_VERIFICATION;
+		} catch (AdapterStateUnmapped unmapped) {
+			// The same refusal as the install's own recapture, and the only read failure here that is permanent.
+			CoWorldLog.info("[install] state unreadable chunk={} reason={}", position.x() + "," + position.z(), unmapped);
+			return Outcome.REFUSED_UNREADABLE_STATE;
 		} catch (RuntimeException failure) {
 			// Nothing was compared, so this is not a refusal that can name a field: name the frame that threw, or the
 			// only record of it is a chunk that stopped being verified.

@@ -21,6 +21,12 @@ class SubServerInstallRefusalScopeTest {
 	}
 
 	@Test
+	void aStateTheAdapterCannotDescribeEndsTheAttempt() {
+		assertTrue(SubServerAgent.terminalRefusal(SubServerSnapshotInstall.Outcome.REFUSED_UNREADABLE_STATE),
+			"the mapping is a property of the adapter and the state, so a later attempt at another state meets it again");
+	}
+
+	@Test
 	void aWriteThatCouldNotBeVerifiedDoesNotEndTheAttempt() {
 		assertFalse(SubServerAgent.terminalRefusal(SubServerSnapshotInstall.Outcome.REFUSED_UNVERIFIED),
 			"the chunk is dropped, but the unit has to stay offerable: a later state can install");

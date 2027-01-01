@@ -94,6 +94,13 @@ public final class SubServerSnapshotInstall {
 		/** The arguments or the snapshot's own bytes are unusable. */
 		REFUSED_MALFORMED,
 		/**
+		 * The adapter has no mapping for this chunk's own state, so the capture the install and its verification both
+		 * need cannot be read. Unlike {@link #FAILED} this is not a throw of unknown kind: the mapping is a property of
+		 * the adapter and the state, so the same state is unreadable at every later attempt and the unit can never
+		 * install here.
+		 */
+		REFUSED_UNREADABLE_STATE,
+		/**
 		 * The primitive threw. That is not the same as "nothing was written": a cycle that throws before its first
 		 * write leaves the chunk as it was, and one that throws after it leaves the chunk part of the snapshot's, which
 		 * is why {@code untrustworthy()} treats this outcome the way it treats a refused verification.
@@ -492,10 +499,12 @@ public final class SubServerSnapshotInstall {
 			// Terrain is staged before the first write, so only a refusal there leaves the chunk untouched. Every
 			// later one has already changed it, and a chunk that is neither state must not be ticked. A step that threw
 			// is not a refusal that names a section: it is reported as itself, because nothing was compared.
-			var refused = outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_TERRAIN
-				? Outcome.REFUSED_NOT_ONE_SLOT
-				: outcome == ResidentChunkGeneralInstall.Outcome.FAILED
-					? Outcome.FAILED : Outcome.REFUSED_UNVERIFIED;
+			var refused = outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_UNREADABLE_STATE
+				? Outcome.REFUSED_UNREADABLE_STATE
+				: outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_TERRAIN
+					? Outcome.REFUSED_NOT_ONE_SLOT
+					: outcome == ResidentChunkGeneralInstall.Outcome.FAILED
+						? Outcome.FAILED : Outcome.REFUSED_UNVERIFIED;
 			return new Result(refused, null);
 		}
 		return verified(pending);
@@ -530,8 +539,10 @@ public final class SubServerSnapshotInstall {
 		if (outcome != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
 			CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 				position.x() + "," + position.z(), outcome);
-			return new Result(outcome == ResidentChunkGeneralInstall.Outcome.FAILED
-				? Outcome.FAILED : Outcome.REFUSED_UNVERIFIED, null);
+			return new Result(outcome == ResidentChunkGeneralInstall.Outcome.REFUSED_UNREADABLE_STATE
+				? Outcome.REFUSED_UNREADABLE_STATE
+				: outcome == ResidentChunkGeneralInstall.Outcome.FAILED
+					? Outcome.FAILED : Outcome.REFUSED_UNVERIFIED, null);
 		}
 		return verified(pending);
 	}
@@ -588,7 +599,8 @@ public final class SubServerSnapshotInstall {
 
 			/** Whether the refusal came after the chunk had already been written, so it must not be ticked. */
 			public boolean untrustworthy() {
-				return installed == null && (refusal == Outcome.REFUSED_UNVERIFIED || refusal == Outcome.FAILED);
+				return installed == null && (refusal == Outcome.REFUSED_UNVERIFIED || refusal == Outcome.FAILED
+					|| refusal == Outcome.REFUSED_UNREADABLE_STATE);
 			}
 		}
 
