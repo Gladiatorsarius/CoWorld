@@ -196,6 +196,36 @@ public final class ResidentChunkLightBoundary {
 		return dropped;
 	}
 
+	/**
+	 * The layer and section a {@link Publication#MISSING} verdict is about, and which of the two absences it is, for the
+	 * refusal's own line.
+	 *
+	 * <p>A MISSING verdict has two causes that are different bugs and read identically in a log: the engine has no view
+	 * at all for a light type the snapshot carries, or it has the view and no published layer for that section with
+	 * nothing queued for it. Both are permanent - no later tail produces either - so a run that names the cause names
+	 * the bug. Called only on the refusal path, so it costs nothing when light is in order.
+	 */
+	public static String missingDetail(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers) {
+		Objects.requireNonNull(engine, "engine");
+		Objects.requireNonNull(pos, "pos");
+		Objects.requireNonNull(layers, "layers");
+		var views = publication(engine);
+		for (var layer : layers) {
+			var light = layer.light() == LightLayer.BLOCK ? "block" : "sky";
+			View view = null;
+			for (var candidate : views) {
+				if (candidate.light() == layer.light()) view = candidate;
+			}
+			if (view == null) return "light=" + light + " section=" + layer.sectionY() + " branch=no-view";
+			long key = SectionPos.of(pos, layer.sectionY()).asLong();
+			if (view.queued().containsKey(key)) continue;
+			if (view.published().getLayer(key) == null) {
+				return "light=" + light + " section=" + layer.sectionY() + " branch=no-section";
+			}
+		}
+		return "none";
+	}
+
 	/** What the engine's published light says about one snapshot's rows at one paused tail. */
 	public enum Publication {
 		/** Every layer the snapshot carries is published, with the snapshot's bytes. */
