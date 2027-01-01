@@ -2,7 +2,6 @@ package gladiatorsarius.coworld.client.config;
 
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
-import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -26,8 +25,14 @@ public record ClientSettings(boolean offloading, long diskAllowance, int simulat
 		}
 	}
 
-	public static ClientSettings load(int simulationDistance) {
-		Path file = FabricLoader.getInstance().getConfigDir().resolve("coworld-client.properties");
+	/**
+	 * Reads the client config from this directory, writing the defaults into it when it has none.
+	 *
+	 * <p>The directory is passed in rather than read from the loader here, so the whole of this class can be measured
+	 * by a unit test; the loader call lives in the client bridge.
+	 */
+	public static ClientSettings load(Path configDirectory, int simulationDistance) {
+		Path file = configDirectory.resolve("coworld-client.properties");
 		Properties properties = new Properties();
 		if (Files.isRegularFile(file)) {
 			try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
@@ -55,16 +60,15 @@ public record ClientSettings(boolean offloading, long diskAllowance, int simulat
 	static ClientSettings fromProperties(Properties properties, int simulationDistance) {
 		boolean offloading = true;
 		String preference = properties.getProperty("offloading");
-		if (preference != null) {
-			offloading = !preference.equalsIgnoreCase("true") && !preference.equalsIgnoreCase("false")
-				? false : Boolean.parseBoolean(preference);
-		}
+		// Only the documented "true" turns it on: any other spelling turns offloading off rather than being read as
+		// false, which is what the file's other values would otherwise quietly mean.
+		if (preference != null) offloading = preference.equalsIgnoreCase("true");
 		long diskAllowance = CoWorldDefaults.DISK_ALLOWANCE_BYTES;
 		String allowance = properties.getProperty("disk_allowance");
 		if (allowance != null) {
 			try {
 				long parsedAllowance = Long.parseLong(allowance.trim());
-				diskAllowance = parsedAllowance < 0 ? 0 : parsedAllowance;
+				diskAllowance = Math.max(0L, parsedAllowance);
 			} catch (NumberFormatException exception) {
 				diskAllowance = 0;
 			}

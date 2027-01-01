@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.client;
 
+import net.fabricmc.loader.api.FabricLoader;
 import gladiatorsarius.coworld.common.CoWorldCommon;
 import gladiatorsarius.coworld.client.deltasync.RelayedCycleApplier;
 import gladiatorsarius.coworld.client.deltasync.RelayedSlotReconciliation;
@@ -250,7 +251,7 @@ public final class ClientNetworkBridge {
 	private void startHandshake(ClientPacketListener listener, PacketSender sender, Minecraft client,
 								String address) {
 		int simulationDistance = client.options.simulationDistance().get();
-		ClientSettings settings = ClientSettings.load(simulationDistance);
+		ClientSettings settings = ClientSettings.load(FabricLoader.getInstance().getConfigDir(), simulationDistance);
 		if (SnapshotAdapter.load().isEmpty()) {
 			settings = new ClientSettings(false, 0, simulationDistance, CoWorldDefaults.SUBSERVER_DEFAULT_HEAP_MB);
 		}
