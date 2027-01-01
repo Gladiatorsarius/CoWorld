@@ -174,6 +174,36 @@ class CanonicalChunkHasherTest {
 		return writer.toByteArray();
 	}
 
+	/**
+	 * An empty member carries a stated length of zero, and the walk has to step over it like any other: zero bytes
+	 * of payload, then the next member. Reading a zero length as malformed would abandon the walk on the way to the
+	 * counter, and the comparison digest would keep the level counter in - the failure run 52950796741 was made of.
+	 */
+	@Test
+	void anEmptyMemberBeforeTheCounterIsSteppedOver() {
+		assertArrayEquals(CanonicalChunkHasher.hash(emptyMembersCanonical(0L)),
+			CanonicalChunkHasher.comparison(emptyMembersCanonical(11L)),
+			"empty members in front of the counter must not stop the walk");
+	}
+
+	private static byte[] emptyMembersCanonical(long subTickCount) {
+		CanonicalWriter writer = new CanonicalWriter().rootCompound();
+		writer.putString("", "x");
+		writer.putString("aab", "");
+		writer.beginList("aac");
+		writer.end();
+		writer.beginCompound("aad");
+		writer.end();
+		writer.putIntArray("aae", new int[] {});
+		writer.beginCompound("extra");
+		writer.putLong("inhabited_time", 7L);
+		writer.putLong("sub_tick_count", subTickCount);
+		writer.end();
+		writer.putInt("hash_format", 3);
+		writer.end();
+		return writer.toByteArray();
+	}
+
 	private static byte[] withoutCounter() {
 		CanonicalWriter writer = new CanonicalWriter().rootCompound();
 		writer.beginCompound("extra");
