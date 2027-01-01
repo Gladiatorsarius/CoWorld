@@ -493,13 +493,6 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						public boolean reuseDigest(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] digest) {
 							return settleDeclaredDigest(session, chunk, digest);
 						}
-
-						@Override
-						public java.util.List<net.minecraft.world.level.ChunkPos> declared(UUID session,
-								Identifier dimension) {
-							var exchange = rejoinHashes;
-							return exchange == null ? java.util.List.of() : exchange.declared(session, dimension);
-						}
 					});
 				CoWorldLog.debug("[sync] chunk snapshot chain ready");
 			}

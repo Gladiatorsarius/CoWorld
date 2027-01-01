@@ -59,9 +59,6 @@ class ChunkSnapshotSenderSettleTest {
 		private final List<UUID> sessions = new ArrayList<>();
 		private final List<ChunkHashComparer.ChunkKey> chunks = new ArrayList<>();
 		private final List<byte[]> digests = new ArrayList<>();
-		private final List<byte[]> canonicals = new ArrayList<>();
-		private final List<UUID> comparedSessions = new ArrayList<>();
-		private final List<ChunkHashComparer.ChunkKey> comparedChunks = new ArrayList<>();
 		private final boolean verdict;
 
 		private Declarations(boolean verdict) {
@@ -70,12 +67,6 @@ class ChunkSnapshotSenderSettleTest {
 
 		@Override
 		public boolean reuse(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] canonical) {
-			// The send path asks this too, and it must never confirm a capture here: these tests are about what the
-			// sender does with a declaration, so a capture handed over for comparison is recorded and answered false.
-			comparedSessions.add(session);
-			comparedChunks.add(chunk);
-			canonicals.add(Objects.requireNonNull(canonical, "canonical").clone());
-			pending.remove(chunk.position());
 			return false;
 		}
 
@@ -84,25 +75,7 @@ class ChunkSnapshotSenderSettleTest {
 			sessions.add(session);
 			chunks.add(chunk);
 			digests.add(Objects.requireNonNull(digest, "digest").clone());
-			pending.remove(chunk.position());
 			return verdict;
-		}
-
-		/** How many declarations were answered from a capture taken for them. */
-		private int compared() {
-			return canonicals.size();
-		}
-
-		/** The chunks this session declared and nothing has settled yet, as the exchange holds them. */
-		private final List<ChunkPos> pending = new ArrayList<>();
-
-		private void declare(ChunkPos... positions) {
-			pending.addAll(List.of(positions));
-		}
-
-		@Override
-		public java.util.List<ChunkPos> declared(UUID session, Identifier dimension) {
-			return DIMENSION.equals(dimension) ? List.copyOf(pending) : List.of();
 		}
 
 		private int settled() {
@@ -139,91 +112,18 @@ class ChunkSnapshotSenderSettleTest {
 			"the never-reusing sender confirms nothing from a digest either");
 	}
 
-	/**
-	 * A declaration is the client saying what it kept, and a chunk this session was never streamed is the case that used
-	 * to produce nothing at all: no comparison, no line, no answer, and a client that waited out its whole window (run
-	 * 53091391774: `declared=31 kept=31` and 27 answers). The capture taken here is the answer, and it is one capture per
-	 * declared chunk rather than a capture per declaration of the same chunk.
-	 */
 	@Test
-	void aChunkThisSessionWasNeverStreamedIsSettledFromACapture() {
+	void aChunkThisSessionWasNeverStreamedIsNotSettled() {
 		var declarations = new Declarations(true);
-		var captures = new int[1];
-		var sender = sender(declarations, (chunk, at) -> {
-			captures[0]++;
-			return ChunkSnapshotSender.Captures.Captured.of(new byte[]{9, 9});
-		});
+		var sender = sender(declarations);
 
-		assertTrue(sender.settle(SESSION, DIMENSION, VIEWED),
-			"a declared chunk the plan has not reached is answered from a capture, not left to the plan");
+		sender.settle(SESSION, DIMENSION, OWNED);
+		assertEquals(0, declarations.settled(), "nothing was streamed to this session, so there is no digest to settle");
 
-		assertEquals(1, captures[0], "one capture was taken for the declared chunk");
-		assertEquals(1, declarations.compared(), "the capture was compared against what the client declared");
-		assertEquals(SESSION, declarations.comparedSessions.getFirst());
-		assertEquals(new ChunkHashComparer.ChunkKey(DIMENSION, VIEWED), declarations.comparedChunks.getFirst());
-		assertArrayEquals(new byte[]{9, 9}, declarations.canonicals.getFirst());
-		assertEquals(0, declarations.settled(), "the capture path is not the digest path");
-	}
+		sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).orElseThrow();
+		sender.settle(SESSION, DIMENSION, VIEWED);
 
-	@Test
-	void aSecondDeclarationOfTheSameUnstreamedChunkSettlesFromTheCaptureItRemembered() {
-		var declarations = new Declarations(true);
-		var captures = new int[1];
-		var sender = sender(declarations, (chunk, at) -> {
-			captures[0]++;
-			return ChunkSnapshotSender.Captures.Captured.of(new byte[]{9, 9});
-		});
-
-		assertTrue(sender.settle(SESSION, DIMENSION, VIEWED));
-		assertTrue(sender.settle(SESSION, DIMENSION, VIEWED));
-
-		assertEquals(1, captures[0], "the second declaration is settled from the capture the first one remembered");
-		assertEquals(1, declarations.settled(), "the second is settled from a digest, not a second capture");
-	}
-
-	@Test
-	void aDeclarationWhoseCaptureDeclinesIsLeftToThePlanAndSaysWhy() {
-		var budget = new ServerCaptureBudget();
-		var declarations = new Declarations(true);
-		var sender = new ChunkSnapshotSender(chunk -> Optional.of(new ChunkSnapshotSender.Boundary(10L, 3L, 0L)),
-			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.declined(false, "not loaded"), budget, new Clock(), declarations);
-		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
-
-		try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
-			assertFalse(sender.settle(SESSION, DIMENSION, VIEWED),
-				"a chunk this server cannot capture waits for the plan, which is the residue the line names");
-
-			assertEquals(0, declarations.compared(), "nothing was compared, so the client is told nothing");
-			assertEquals(1, capture.lines().size(), "one line names the chunk and why: " + capture.lines());
-			var message = capture.lines().getFirst().message();
-			assertTrue(message.startsWith("[rejoin] declaration unanswered"), message);
-			assertTrue(message.contains("reason=not-captured"), message);
-			assertFalse(budget.spent(10L), "an attempt that read nothing gives the tick's capture back");
-		} finally {
-			gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
-		}
-	}
-
-	@Test
-	void aDeclarationWhoseCaptureIsBudgetedOutIsLeftToThePlanAndSaysWhy() {
-		var budget = new ServerCaptureBudget();
-		var declarations = new Declarations(true);
-		var sender = new ChunkSnapshotSender(chunk -> Optional.of(new ChunkSnapshotSender.Boundary(10L, 3L, 0L)),
-			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), budget, new Clock(), declarations);
-		budget.tryTake(10L);
-		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
-
-		try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
-			assertFalse(sender.settle(SESSION, DIMENSION, VIEWED),
-				"the tick's capture is spent, so the declaration waits for the plan");
-
-			assertEquals(0, declarations.compared());
-			assertEquals(1, capture.lines().size(), "one line names the chunk and why: " + capture.lines());
-			assertTrue(capture.lines().getFirst().message().contains("reason=budget"),
-				capture.lines().toString());
-		} finally {
-			gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
-		}
+		assertEquals(0, declarations.settled(), "this session was streamed another chunk, not this one");
 	}
 
 	@Test
@@ -326,53 +226,5 @@ class ChunkSnapshotSenderSettleTest {
 		assertEquals(1, declarations.settled(), "the declaration was answered from the remembered digest");
 		assertEquals(1, captures[0], "settling a declaration takes no capture of its own");
 		assertTrue(budget.spent(10L), "settling leaves the capture budget untouched");
-	}
-	/**
-	 * A declared chunk the plan cannot reach is settled by the sender before the plan takes the tick. The plan only ever
-	 * offers the chunks inside the session's view square, and the client that declared them is holding still for an
-	 * answer: the four chunks that produced no line at all in run 53091391774 are this case.
-	 */
-	@Test
-	void aDeclaredChunkThePlanCannotReachIsSettledBeforeThePlanTakesTheTick() {
-		var declarations = new Declarations(true);
-		declarations.declare(VIEWED);
-		var captures = new int[1];
-		var sender = sender(declarations, (chunk, at) -> {
-			captures[0]++;
-			return ChunkSnapshotSender.Captures.Captured.of(new byte[]{7, 7});
-		});
-
-		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).isEmpty(),
-			"the tick went to the declaration, so the plan sends nothing this tick");
-
-		assertEquals(1, captures[0], "the declared chunk was captured and compared");
-		assertEquals(1, declarations.compared(), "the declaration was answered from that capture");
-		assertTrue(declarations.declared(SESSION, DIMENSION).isEmpty(), "nothing is left pending for this session");
-
-		assertTrue(sender.next(SESSION, null, SAMPLE, List.of(OWNED), List.of(), Map.of()).isPresent(),
-			"with the declaration settled the plan takes the next tick");
-	}
-
-	/**
-	 * Every line the sender emits about an unanswered declaration is one the catalog lists, and this pins the shape the
-	 * operator reads: the chunk, and a reason token that says which of the three it was.
-	 */
-	@Test
-	void aDeclarationWithNoBoundarySaysSo() {
-		var declarations = new Declarations(true);
-		var sender = new ChunkSnapshotSender(chunk -> Optional.empty(),
-			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}), new ServerCaptureBudget(),
-			new Clock(), declarations);
-		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
-
-		try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
-			assertFalse(sender.settle(SESSION, DIMENSION, VIEWED));
-
-			assertEquals(1, capture.lines().size(), "one line names the chunk and why: " + capture.lines());
-			assertTrue(capture.lines().getFirst().message().contains("reason=no-boundary"),
-				capture.lines().toString());
-		} finally {
-			gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
-		}
 	}
 }
