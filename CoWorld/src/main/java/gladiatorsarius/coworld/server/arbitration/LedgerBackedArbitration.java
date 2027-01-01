@@ -63,6 +63,7 @@ public final class LedgerBackedArbitration {
                          Map<UUID, Position> ownerPositions, List<Claimant> candidates, Set<UUID> caughtUpSessions,
                          Set<UUID> awaySessions) {
         public Sample {
+            if (tick < 0) throw new IllegalArgumentException("negative sample tick");
             Objects.requireNonNull(unit);
             members = Map.copyOf(members);
             ownerPositions = Map.copyOf(ownerPositions);
@@ -134,7 +135,18 @@ public final class LedgerBackedArbitration {
      * sample still has to prove is that the unit is the same component and that the topology has not gone backwards.
      */
     private boolean matchesComponentShape(ChunkPos member, Sample sample) {
-        if (member == null || sample.tick < 0 || !dimension.equals(sample.unit.dimension())) return false;
+        return matches(member, sample, (graphDimension, chunk, sampled) -> {
+            var current = topology.revision(graphDimension, chunk);
+            return current != null && current.compareTo(sampled) >= 0;
+        });
+    }
+
+    private boolean matchesComponent(ChunkPos member, Sample sample) {
+        return matches(member, sample, topology::matchesRevision);
+    }
+
+    /** The component checks both entry points share; they differ only in how a member's revision is compared. */
+    private boolean matches(ChunkPos member, Sample sample, RevisionRule rule) {
         Chunk start;
         try {
             start = new Chunk(member.x(), member.z());
@@ -150,34 +162,16 @@ public final class LedgerBackedArbitration {
         String graphDimension = dimension.toString();
         for (var chunk : component.chunks()) {
             var pos = new ChunkPos(chunk.x(), chunk.z());
-            if (!chunks.contains(pos)) return false;
-            var sampled = sample.members.get(pos).completedRevision;
-            var current = topology.revision(graphDimension, chunk);
-            if (current == null || current.compareTo(sampled) < 0) return false;
-        }
-        return true;
-    }
-
-    private boolean matchesComponent(ChunkPos member, Sample sample) {
-        if (member == null || sample.tick < 0 || !dimension.equals(sample.unit.dimension())) return false;
-        Chunk start;
-        try {
-            start = new Chunk(member.x(), member.z());
-        } catch (IllegalArgumentException unrepresentable) {
-            return false;
-        }
-        var component = topology.component(start);
-        var chunks = sample.unit.chunks();
-        if (component.status() != Status.RESOLVED || component.chunks().size() > arbiter.maxSetChunks()
-                || component.chunks().size() != chunks.size() || !chunks.equals(sample.members.keySet())) return false;
-        String graphDimension = dimension.toString();
-        for (var chunk : component.chunks()) {
-            var pos = new ChunkPos(chunk.x(), chunk.z());
-            if (!chunks.contains(pos) || !topology.matchesRevision(graphDimension, chunk, sample.members.get(pos).completedRevision)) {
+            if (!chunks.contains(pos) || !rule.matches(graphDimension, chunk, sample.members.get(pos).completedRevision)) {
                 return false;
             }
         }
         return true;
+    }
+
+    @FunctionalInterface
+    private interface RevisionRule {
+        boolean matches(String graphDimension, Chunk chunk, Revision sampled);
     }
 
     static boolean hasUniqueCandidates(List<Claimant> candidates) {
