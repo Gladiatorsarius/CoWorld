@@ -351,6 +351,11 @@ jobs:
           # the second attempt writes over it.
           if [ "$status" -ne 0 ]; then
             mv client-gametest.log client-gametest-attempt1.log
+            # An assertion is the suite's verdict on the code, not a flake, so it is never retried. The flag is what
+            # the guard below reads when the second attempt does not run.
+            if grep -qF 'AssertionError' client-gametest-attempt1.log; then
+              echo 'assertion=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
           exit "$status"
       - name: run client game tests a second time after a failed attempt
@@ -363,13 +368,30 @@ jobs:
         # merge. Measured over the retry's first hour, the two runs that paid for a second attempt were both
         # deterministic reds on runs that gate no merge (main's post-merge run, 1044s, and a rejoin dispatch run,
         # 21m46), and no flake was caught in that hour at all.
-        if: ${{ github.event_name == 'pull_request' && steps.client-gametest-attempt1.outcome == 'failure' }}
+        # An assertion is excluded here too: it is the code's verdict, and a passing second attempt would report a
+        # green over a suite that failed on the code.
+        if: ${{ github.event_name == 'pull_request' && steps.client-gametest-attempt1.outcome == 'failure' && steps.client-gametest-attempt1.outputs.assertion != 'true' }}
         run: |
-          echo "::warning::the first client game test attempt failed; running the same suite again on the same commit"
+          echo "::warning::the first client game test attempt failed without an assertion; running the same suite again on the same commit"
           pkill -f '[n]et.minecraft.client.main.Main' || true
           set -o pipefail
           xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache \
             -PclientGameTestOnly="${{ github.event.inputs.client_gametest_only || '' }}" 2>&1 | tee client-gametest.log
+      - name: fail when the first attempt failed and no second attempt runs
+        # Attempt 1 carries continue-on-error so that a pull request can try the suite again. That leaves two ways for
+        # the job to end green over a failed suite, and both must red it instead: a run that is not a pull request has
+        # no second attempt at all, and a failure the log reports as an assertion is the code's verdict, not a flake.
+        # Measured 2026-01-01: dispatch run 53091391774 on be78a094 reported all six jobs green (client-gametest
+        # 1012s, two attempts) while its first attempt had failed on RejoinClientGameTest:173, and the lane only found
+        # it by reading the log. A green there is worse than a red: it is read as proof.
+        if: ${{ steps.client-gametest-attempt1.outcome == 'failure' && (github.event_name != 'pull_request' || steps.client-gametest-attempt1.outputs.assertion == 'true') }}
+        run: |
+          if [ "${{ steps.client-gametest-attempt1.outputs.assertion }}" = "true" ]; then
+            echo 'the client game tests failed on an assertion, which is the code verdict and not a flake; not retried'
+          else
+            echo 'the client game tests failed; a run outside a pull request is not retried'
+          fi
+          exit 1
       - name: check the accepting run opened an OpenGL window with a sound device
         run: |
           # The whole logs directory, not latest.log: the game rotates its log at midnight, so a run that crosses
