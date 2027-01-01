@@ -52,6 +52,42 @@ final class CacheDirectoryManagerTest {
 	}
 
 	@Test
+	void theRootIsTheOneTheManagerWasBuiltWith() {
+		Path root = CacheDirectoryManager.rootFor(game);
+
+		assertEquals(root, new CacheDirectoryManager(root).root());
+	}
+
+	@Test
+	void ensureDirectoryByIdentityIsTheSameDirectoryAsByItsTwoIds() throws Exception {
+		CacheDirectoryManager manager = new CacheDirectoryManager(CacheDirectoryManager.rootFor(game));
+
+		assertEquals(manager.ensureDirectory(SERVER, WORLD),
+			manager.ensureDirectory(new SyncIdentity(SERVER, WORLD)));
+	}
+
+	@Test
+	void isPinnedByIdentityReportsThePinnedDirectory() {
+		CacheDirectoryManager manager = new CacheDirectoryManager(CacheDirectoryManager.rootFor(game));
+		var otherWorld = new SyncIdentity(SERVER, UUID.fromString("00000000-0000-4000-8000-0000000000ff"));
+		manager.pin(SERVER, WORLD);
+
+		assertTrue(manager.isPinned(new SyncIdentity(SERVER, WORLD)));
+		assertFalse(manager.isPinned(otherWorld));
+	}
+
+	@Test
+	void ensureDirectoryRefusesASymlinkedAncestor() throws Exception {
+		Path real = Files.createDirectories(game.resolve("real"));
+		Files.createSymbolicLink(game.resolve("link"), real);
+		CacheDirectoryManager manager = new CacheDirectoryManager(game.resolve("link").resolve("cache"));
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> manager.ensureDirectory(SERVER, WORLD));
+
+		assertTrue(failure.getMessage().contains("symbolic link"));
+	}
+
+	@Test
 	void ensureDirectoryRefusesASymlinkedServerDirectory() throws Exception {
 		Path root = Files.createDirectories(CacheDirectoryManager.rootFor(game));
 		Files.createSymbolicLink(root.resolve(SERVER.toString()), game);
