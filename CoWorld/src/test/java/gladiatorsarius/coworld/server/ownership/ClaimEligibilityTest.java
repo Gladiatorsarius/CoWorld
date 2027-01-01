@@ -354,6 +354,8 @@ class ClaimEligibilityTest {
             "an away claim stays eligible while the session's ping and TPS evidence still holds");
         assertFalse(above.stillEligible(won.offer()),
             "a ping above the cap or a failed TPS window since the round refuses the away claim at the stop");
+        assertEquals("the destination can no longer claim away", above.refusal(won.offer()),
+            "the refusal does not say the away evidence went away");
     }
 
     private static Facts claiming() {
