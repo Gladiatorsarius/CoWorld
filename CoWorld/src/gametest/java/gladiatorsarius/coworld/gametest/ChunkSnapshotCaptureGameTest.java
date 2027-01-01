@@ -22,6 +22,7 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.attributes.DefaultAttributes;
@@ -173,6 +174,14 @@ public final class ChunkSnapshotCaptureGameTest {
 		var zombie = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.STRUCTURE);
 		if (zombie == null) return null;
 		zombie.setPos(chunk.getMinBlockX() + 6.5, 4.0, chunk.getMinBlockZ() + 6.5);
+		// The case waits for a quiet tail, which can take the whole window: a zombie that walked, burned in daylight or
+		// died in that time would leave the capture with a row for something else, and the case would then be reading an
+		// entity it never made.
+		// No AI, so it stays in the chunk it was spawned in, and no despawning. It can still burn in daylight, which the
+		// probe answers by spawning a fresh one and capturing that: the row is found by identity, so a replacement mob is
+		// never mistaken for the one that died.
+		zombie.setPersistenceRequired();
+		if (zombie instanceof Mob mob) mob.setNoAi(true);
 		level.addFreshEntity(zombie);
 		if (zombie instanceof LivingEntity living) {
 			// One permanent modifier, so the capture has to carry state that lives on an instance rather than on the
@@ -189,6 +198,10 @@ public final class ChunkSnapshotCaptureGameTest {
 	 * {@code full} when the snapshot's one entity row states exactly the attributes the type declares, each at the base
 	 * the entity reports, carrying the case's modifier, and the entity's own instance map did not grow across the
 	 * capture; else what the row stated instead.
+	 *
+	 * <p>The row's identity sits beside its data, not inside it: `EntityCapture.writeEntry` writes
+	 * {@code {uuid: ByteArray, data: Compound}}, so the row is matched on the row's own uuid. A case that looked for it
+	 * in `data` found nothing and reported the entity as missing while the snapshot carried it.
 	 */
 	private static String attributes(CompoundTag root, Entity mob, int instancesBefore, int instancesAfter) {
 		if (instancesAfter != instancesBefore) {
@@ -196,20 +209,39 @@ public final class ChunkSnapshotCaptureGameTest {
 		}
 		var rows = root.getList("entities").orElse(null);
 		if (rows == null || rows.size() == 0) return "the snapshot carries no entity row";
-		var data = rows.getCompound(0).orElse(null);
-		if (data == null) return "the entity row carries no data compound";
-		if (!(data.get("attributes") instanceof ListTag attributes)) return "the row states no attribute map";
+		if (rows.size() != 1) return "the snapshot carries " + rows.size() + " rows, not the one entity this case supplied";
+		var row = rows.getCompound(0).orElse(null);
+		if (row == null) return "the entity row is not a compound";
+		if (!(row.getCompound("data").orElse(null) instanceof CompoundTag data)) {
+			return "the entity row carries no data compound";
+		}
+		var keys = new java.util.TreeSet<>(data.keySet());
+		if (!(row.get("uuid") instanceof net.minecraft.nbt.ByteArrayTag uuid) || uuid.size() != 16) {
+			return "the row's uuid is not sixteen bytes: " + row.get("uuid") + " keys=" + keys;
+		}
+		var bytes = uuid.getAsByteArray();
+		long most = 0L;
+		long least = 0L;
+		for (int index = 0; index < 8; index++) most = (most << 8) | (bytes[index] & 0xFFL);
+		for (int index = 8; index < 16; index++) least = (least << 8) | (bytes[index] & 0xFFL);
+		var identity = new java.util.UUID(most, least);
+		if (!identity.equals(mob.getUUID())) {
+			return "the row is another entity: " + identity + " keys=" + keys;
+		}
+		if (!(data.get("attributes") instanceof ListTag attributes)) {
+			return "the row states no attribute map: type=" + data.get("id") + " keys=" + keys;
+		}
 		var bases = new java.util.TreeMap<String, Double>();
 		var modifierIds = new java.util.TreeSet<String>();
-		for (Tag row : attributes) {
-			if (!(row instanceof CompoundTag attribute) || !(attribute.get("id") instanceof StringTag id)
+		for (Tag entry : attributes) {
+			if (!(entry instanceof CompoundTag attribute) || !(attribute.get("id") instanceof StringTag id)
 				|| !(attribute.get("base") instanceof NumericTag base)) {
-				return "a row is not an attribute: " + row;
+				return "a row is not an attribute: " + entry;
 			}
 			bases.put(id.value(), base.doubleValue());
 			if (attribute.get("modifiers") instanceof ListTag modifiers) {
 				for (Tag modifier : modifiers) {
-					if (modifier instanceof CompoundTag entry && entry.get("id") instanceof StringTag modifierId) {
+					if (modifier instanceof CompoundTag carried && carried.get("id") instanceof StringTag modifierId) {
 						modifierIds.add(modifierId.value());
 					}
 				}
