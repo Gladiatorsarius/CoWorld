@@ -75,12 +75,6 @@ public final class MovementClaims {
 		lastDimension.remove(playerId);
 	}
 
-	/** Forget every player, for a server that stopped ticking the ownership spine. */
-	public void clear() {
-		lastChunk.clear();
-		lastDimension.clear();
-	}
-
 	/** How many players this trigger is tracking, for a test and for a shutdown report. */
 	public int tracked() {
 		return lastChunk.size();
