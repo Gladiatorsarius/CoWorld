@@ -48,6 +48,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_READ_TOKEN: ${{ steps.app.outputs.token }}
         run: python3 .github/scripts/release_app.py plan "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+      - name: fail a read-only plan that planned a release and released nothing
+        # A dispatched release is a read-only plan unless dry_run is false, so stage, check, land, draft and
+        # publish all skip and the run reports success having shipped nothing. On 2027-01-01 that happened to
+        # 6cc2618b50: the push-triggered release was cancelled fourteen minutes into its check job, a dispatch
+        # took its place, the dispatch skipped every job after plan and went green, and main sat unreleased
+        # behind a green run. The rollout is enabled - a push stages for real - so a dispatch that plans and
+        # does not stage is a mistake and must not read as success.
+        if: steps.plan.outputs.version != '' && github.event_name != 'push' && inputs.dry_run == true
+        run: |
+          echo "::error::planned ${{ steps.plan.outputs.version }} and released nothing: a dispatched release is read-only unless dry_run is false, so stage, check, land, draft and publish all skipped. Re-run the push-triggered release run for this commit, which keeps the push context and stages, or dispatch again with dry_run=false."
+          exit 1
 
   stage:
     needs: plan
