@@ -131,6 +131,15 @@ public final class ChunkSnapshotSender {
 		default boolean reuseDigest(UUID session, ChunkHashComparer.ChunkKey chunk, byte[] digest) {
 			return false;
 		}
+
+		/**
+		 * The chunks this session declared in this dimension and nothing has settled yet. They are the chunks the client
+		 * is holding still for, and the plan only ever reaches the ones inside the session's view square, so the sender
+		 * settles these itself before the plan takes the tick.
+		 */
+		default java.util.List<net.minecraft.world.level.ChunkPos> declared(UUID session, Identifier dimension) {
+			return java.util.List.of();
+		}
 	}
 
 	private final Boundaries boundaries;
@@ -227,6 +236,12 @@ public final class ChunkSnapshotSender {
 		Objects.requireNonNull(view, "view chunks");
 		Objects.requireNonNull(background, "background chunks");
 		Objects.requireNonNull(preparing, "preparing chunks");
+		// A declaration the plan cannot reach is settled here, before the plan takes the tick. The client that declared
+		// those chunks is holding still for every one of them, and the plan only ever offers the chunks inside the
+		// session's view square: a declared chunk outside it used to wait for an answer that could not come (run
+		// 53091391774: 31 declared, 27 answered, 4 with no comparison and no line). Settling spends the tick's capture,
+		// so the plan's own chunk waits for the next tick, which is the cost of answering a client that is waiting.
+		if (settleDeclaredBeforeThePlan(sessionId, current)) return Optional.empty();
 		BackgroundSyncQueue queue = queues.computeIfAbsent(sessionId, key -> new BackgroundSyncQueue());
 		// A replan replaces the pending order and leaves the in-flight chunk alone, so planning again when the inputs
 		// have moved is safe; it is not free, which is why the trigger is a change and not every call. It comes before
@@ -398,19 +413,33 @@ public final class ChunkSnapshotSender {
 	 * for the chunk is remembered, and it is compared as it stands: no capture is taken for a declaration and the capture
 	 * budget is untouched, and the answer goes out on the same callback.
 	 *
+	 * <p>A chunk this session was never streamed has no remembered digest, and it is answered from a capture taken now
+	 * instead of being left to the plan. That path is the one this method was missing: a declared chunk the plan never
+	 * reached produced no comparison, no line and no answer, and the client waited out its whole window (run 53091391774).
+	 *
 	 * <p>Nothing is sent from here: a chunk that turns out to be replaced is left to the plan, which offers it on its
 	 * own schedule.
+	 *
+	 * @return whether the declaration was answered at all; false means it waits for the plan, and the reason is logged
 	 */
-	public void settle(UUID sessionId, Identifier dimension, ChunkPos chunk) {
+	public boolean settle(UUID sessionId, Identifier dimension, ChunkPos chunk) {
 		Objects.requireNonNull(sessionId, "session");
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(chunk, "chunk");
 		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
 		var sent = streamed.get(sessionId);
 		byte[] remembered = sent == null ? null : sent.get(key);
-		// Nothing remembered means this server never streamed the chunk to this session: there is nothing to confirm,
-		// and the plan settles it when it offers the chunk.
-		if (remembered == null) return;
+		if (remembered == null) {
+			// Nothing is remembered for this chunk, which means this server never streamed it to this session - the
+			// client kept it from an earlier one. The declaration still has to be answered: the only honest answers are
+			// REUSE or REPLACEMENT from a comparison, and silence is what a waiting client cannot read (run 53091391774:
+			// `declared=31 kept=31`, 27 answers, and four chunks that produced no line at all because the plan never
+			// reached them inside the client's window). So the comparison is made from a capture taken now, exactly as
+			// the send path makes it for a chunk it is about to send. The cost is one capture per never-streamed
+			// declared chunk, bounded by the declaration the client sent, and it is paid only for a chunk the plan has
+			// not already answered from its own capture.
+			return settleByCapture(sessionId, key);
+		}
 		if (CoWorldLog.isDebugEnabled()) {
 			// The child logged the same members for the copy it holds, so the two lines name what differs when this
 			// declaration is answered REPLACEMENT from the digest this server sent before it arrived.
@@ -421,6 +450,62 @@ public final class ChunkSnapshotSender {
 			}
 		}
 		hashes.reuseDigest(sessionId, key, remembered);
+		return true;
+	}
+
+	/**
+	 * Settle as many of this session's pending declared chunks as the tick allows, oldest first, and say whether any of
+	 * them was settled.
+	 *
+	 * <p>A chunk with a remembered digest costs no capture, so a declaration that arrived after its chunks were streamed
+	 * settles here without touching the budget. The first chunk that needs a capture spends the tick, and the loop stops
+	 * there: the rest are settled on the following ticks, which is what keeps a rejoin from taking one capture per
+	 * declared chunk in a single tick.
+	 */
+	private boolean settleDeclaredBeforeThePlan(UUID sessionId, BackgroundSyncQueue.PlayerSample current) {
+		if (current == null) return false;
+		boolean settled = false;
+		for (var position : hashes.declared(sessionId, current.dimension())) {
+			if (!settle(sessionId, current.dimension(), position)) break;
+			settled = true;
+		}
+		return settled;
+	}
+
+	/**
+	 * Answer a declared chunk this server never streamed by capturing it now, the way the send path captures the chunk it
+	 * is about to send: the same one capture per chunk, compared against what the client declared.
+	 *
+	 * <p>A capture that cannot be taken leaves the declaration unanswered, and that is now a named line rather than
+	 * silence: the chunk waits for the plan, which is the rule this method exists to stop depending on.
+	 */
+	private boolean settleByCapture(UUID sessionId, ChunkHashComparer.ChunkKey key) {
+		var boundary = boundaries.boundaryOf(key);
+		if (boundary.isEmpty()) {
+			CoWorldLog.debug("[rejoin] declaration unanswered session={} chunk={},{} reason={}", sessionId,
+				key.position().x(), key.position().z(), "no-boundary");
+			return false;
+		}
+		long tick = ticks.completedTick();
+		if (!budget.tryTake(tick, sessionId)) {
+			CoWorldLog.debug("[rejoin] declaration unanswered session={} chunk={},{} reason={}", sessionId,
+				key.position().x(), key.position().z(), "budget");
+			return false;
+		}
+		var attempt = captures.capture(key, boundary.get());
+		if (attempt.canonical() == null) {
+			// The same rule as the send path: only an attempt that read nothing gives the tick's capture back.
+			if (!attempt.spent()) budget.refund(tick);
+			CoWorldLog.debug("[rejoin] declaration unanswered session={} chunk={},{} reason={}", sessionId,
+				key.position().x(), key.position().z(), "not-captured");
+			return false;
+		}
+		// The answer goes out from the caller's own comparison path, and a chunk it turns out the client must replace is
+		// left to the plan, which sends it on its own schedule - the same rule the digest path follows.
+		hashes.reuse(sessionId, key, attempt.canonical());
+		// Remembered so a second declaration for the chunk settles from memory instead of a second capture.
+		remember(sessionId, key, attempt.canonical());
+		return true;
 	}
 
 	/**
