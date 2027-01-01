@@ -353,8 +353,13 @@ public final class ResidentChunkGeneralInstall {
 			// tail, and that later tail is the one a normal-level log needs to carry.
 			describeQueuedLight(level, position, lightLayers, false);
 			forgetColumn(level, position);
-			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
-				publication);
+			// Which layer and section, which of the two absences, and the engine's own range: a MISSING verdict is
+			// permanent, and the four fields are the difference between a bug a run can name and one it cannot.
+			var engine = level.getLightEngine();
+			CoWorldLog.info("[install] light refused chunk={} reason={} detail={} sections={}..{}",
+				position.x() + "," + position.z(), publication,
+				ResidentChunkLightBoundary.missingDetail(engine, position, lightLayers), engine.getMinLightSection(),
+				engine.getMaxLightSection());
 			return Outcome.REFUSED_LIGHT;
 		}
 		try {
