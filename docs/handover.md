@@ -67,6 +67,14 @@ member at a generation the offer did not name, or a boundary that would move a m
 end it, so an aborted attempt - which is what the offer timeout produces - attests nothing afterwards, and a member
 installed late cannot revive it.
 
+A claim can also be contradicted. A child outlives the real server process it took a unit from, and the server that
+follows it has never committed that chunk, so it stamps every snapshot of it at the generation its empty ledger holds
+while the child still owns the chunk at the generation the old server committed. The child then refuses every snapshot
+of that chunk and the unit never prepares, so the claim on that chunk is dropped when the real server names an older
+generation for it on two separate snapshots - two, because a state captured before the commit can still be in flight
+when the commit lands. Only the chunk goes: the unit stays owned, its tickets stay held, the chunk is not unloaded and
+a hand-back still carries it.
+
 The boundary readiness names is the one the install anchored the chunk to, which is the state this child actually
 holds from the source. The ledger accepts it when it is at or after the frontier the chunk's committed state carries,
 which is the boundary the last commit installed - for a chunk the real server has always owned, the zero frontier -

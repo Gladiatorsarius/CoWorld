@@ -44,6 +44,21 @@ public final class SubServerOwnership {
 	private final Map<Long, TransferUnit> pending = new ConcurrentHashMap<>();
 	private final Map<TransferUnit, Long> owned = new ConcurrentHashMap<>();
 	/**
+	 * Chunks of an owned unit the real server has contradicted: it named a generation older than the claim, on two
+	 * separate snapshots. The claim on those chunks is gone while the unit itself stays owned, so nothing is unloaded
+	 * and a hand-back still knows whose the unit is.
+	 */
+	private final Set<Chunk> disowned = ConcurrentHashMap.newKeySet();
+	/** The first generation the real server named below the claim, per chunk, so one snapshot is not enough to drop it. */
+	private final Map<Chunk, Long> contradicted = new ConcurrentHashMap<>();
+	/** One chunk of one dimension, as the ownership maps key it. */
+	private record Chunk(Identifier dimension, ChunkPos position) {
+		private Chunk {
+			Objects.requireNonNull(dimension, "dimension");
+			Objects.requireNonNull(position, "position");
+		}
+	}
+	/**
 	 * Written on the link reader when the client names the session and read from the server thread when a delivery or a
 	 * hand-back asks who owns a chunk, so it is volatile rather than a plain field.
 	 */
@@ -102,6 +117,13 @@ public final class SubServerOwnership {
 		if (unit == null) return false;
 		if (session.equals(owner.sessionId())) {
 			owned.put(unit, generation);
+			// A commit is the real server naming this child the owner again, so any chunk of the unit it contradicted
+			// earlier is this child's once more.
+			for (var position : unit.chunks()) {
+				var key = new Chunk(unit.dimension(), position);
+				disowned.remove(key);
+				contradicted.remove(key);
+			}
 			tickets.retain(unit);
 			return true;
 		}
@@ -126,6 +148,11 @@ public final class SubServerOwnership {
 		Long held = owned.get(unit);
 		if (held == null || held > generation) return false;
 		owned.remove(unit);
+		for (var position : unit.chunks()) {
+			var key = new Chunk(unit.dimension(), position);
+			disowned.remove(key);
+			contradicted.remove(key);
+		}
 		tickets.release(unit);
 		return true;
 	}
@@ -148,12 +175,47 @@ public final class SubServerOwnership {
 	 */
 	public OptionalLong generationOf(Identifier dimension, ChunkPos chunk) {
 		if (dimension == null || chunk == null) return OptionalLong.empty();
+		if (disowned.contains(new Chunk(dimension, chunk))) return OptionalLong.empty();
 		for (var entry : owned.entrySet()) {
 			if (entry.getKey().dimension().equals(dimension) && entry.getKey().chunks().contains(chunk)) {
 				return OptionalLong.of(entry.getValue());
 			}
 		}
 		return OptionalLong.empty();
+	}
+
+	/**
+	 * The real server named a generation older than this child's claim for one chunk of a unit it owns.
+	 *
+	 * <p>That is the one thing a claim cannot survive: a child outlives the real server process it took the unit from,
+	 * and the server that follows it has never committed the chunk, so it stamps every snapshot of it at generation
+	 * zero and refuses nothing - the child refuses all of them, forever, and the unit that chunk belongs to never
+	 * prepares (run 53193900319: chunk -10,-38, snapshot_generation=0 owned_generation=1, eleven times).
+	 *
+	 * <p>Two snapshots are needed to drop the claim. A snapshot captured before the commit can still be in flight when
+	 * the commit lands - a multi-frame state can finish after it - and one frame that was already on its way must not
+	 * take away a claim the real server has just granted. A server that really is ahead of the child keeps naming the
+	 * older generation, so the second snapshot is the one that settles it.
+	 *
+	 * <p>Only the chunk goes. The unit stays owned, so its tickets stay held and the chunk is not unloaded: whatever
+	 * this child has not written yet is still written by its own save cadence, and a hand-back still knows the unit is
+	 * this child's and carries the chunk's state with it.
+	 *
+	 * @return true when this call dropped the claim
+	 */
+	public boolean contradicted(Identifier dimension, ChunkPos chunk, long namedGeneration) {
+		if (dimension == null || chunk == null) return false;
+		var key = new Chunk(dimension, chunk);
+		if (disowned.contains(key)) return false;
+		var held = generationOf(dimension, chunk);
+		if (held.isEmpty() || namedGeneration >= held.getAsLong()) {
+			contradicted.remove(key);
+			return false;
+		}
+		if (contradicted.putIfAbsent(key, namedGeneration) == null) return false;
+		contradicted.remove(key);
+		disowned.add(key);
+		return true;
 	}
 
 	/**

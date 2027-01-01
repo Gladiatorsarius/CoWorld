@@ -915,6 +915,15 @@ public final class SubServerSnapshotInstall {
 						snapshot.x() + "," + snapshot.z(), "not offered to this child");
 					return new Attempt(snapshot, null, Outcome.REFUSED_NOT_OWNED);
 				}
+				// A claim the real server contradicts is dropped, on the second snapshot that names an older generation
+				// for it: see SubServerOwnership.contradicted. Without this a child that outlived the server process it
+				// took the unit from refuses every snapshot of that chunk forever, and the unit never prepares.
+				if (held != Long.MIN_VALUE && snapshot.generation() < held
+						&& ownership.contradicted(snapshot.dimension(), position, snapshot.generation())) {
+					CoWorldLog.info("[subserver] claim dropped chunk={} reason={} snapshot_generation={}"
+							+ " owned_generation={}", snapshot.x() + "," + snapshot.z(),
+						"the real server named an older generation for it", snapshot.generation(), held);
+				}
 				CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} snapshot_generation={}"
 						+ " owned_generation={} offered_generation={}",
 					snapshot.x() + "," + snapshot.z(), "not authorized at this generation", snapshot.generation(),

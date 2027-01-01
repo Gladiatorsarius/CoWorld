@@ -189,6 +189,43 @@ class SubServerOwnershipTest {
 	}
 
 	@Test
+	void oneSnapshotNamingAnOlderGenerationDoesNotDropTheClaim() {
+		ownership.committed(9L, UNIT, CHILD, 1L);
+
+		assertFalse(ownership.contradicted(WORLD, WEST, 0L),
+			"a snapshot captured before the commit can still be in flight, so one frame settles nothing");
+		assertEquals(1L, ownership.generationOf(WORLD, WEST).orElseThrow(), "the claim stands");
+	}
+
+	@Test
+	void aSecondSnapshotNamingAnOlderGenerationDropsThatChunkOnly() {
+		ownership.committed(9L, UNIT, CHILD, 1L);
+		ownership.contradicted(WORLD, WEST, 0L);
+
+		assertTrue(ownership.contradicted(WORLD, WEST, 0L), "the real server named it again, so the claim goes");
+
+		assertTrue(ownership.generationOf(WORLD, WEST).isEmpty(), "the contradicted chunk is no longer claimed");
+		assertEquals(1L, ownership.generationOf(WORLD, EAST).orElseThrow(),
+			"the rest of the unit is untouched, so its hand-back and its tickets are unchanged");
+		assertEquals(OptionalLong.of(1L), ownership.generation(UNIT),
+			"the unit is still this child's, which is what a hand-back asks");
+		assertTrue(released.isEmpty(), "nothing is unloaded, so no unwritten state is lost");
+	}
+
+	@Test
+	void aFreshCommitTakesTheContradictedChunkBack() {
+		ownership.committed(9L, UNIT, CHILD, 1L);
+		ownership.contradicted(WORLD, WEST, 0L);
+		ownership.contradicted(WORLD, WEST, 0L);
+		assertTrue(ownership.generationOf(WORLD, WEST).isEmpty());
+
+		ownership.committed(10L, UNIT, CHILD, 2L);
+
+		assertEquals(2L, ownership.generationOf(WORLD, WEST).orElseThrow(),
+			"the real server naming this child the owner again settles it");
+	}
+
+	@Test
 	void aSessionIsAcceptedOnceAndRefusedWhenMissing() {
 		assertFalse(ownership.session(null));
 		assertTrue(ownership.session(CHILD.sessionId()));
