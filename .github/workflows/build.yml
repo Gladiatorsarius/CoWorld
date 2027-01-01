@@ -135,13 +135,37 @@ jobs:
         # 4G, not the 2G default: the redstone band capture retains enough graph state that the whole suite can fill
         # 2G on a runner and die with OutOfMemoryError in BorderBandIndex, which makes this job a coin flip. This is a
         # heap raise for CI, not a fix for the retention; that stays with #488.
-        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' -PgameTestHeap=4G
+        # A coin flip on a required check is a false red on main, and a false red on main is read as main being
+        # broken. Measured 2026-01-01: this job failed twice within twenty minutes on main (df2cee3c at 120s and
+        # 87090e3c at 112s) while the same two trees passed it elsewhere in 120s and 104s. So it gets a second
+        # attempt, as the client game test does. A real failure fails both, and the job is about two minutes, so the
+        # second attempt is cheap; the first attempt's logs are kept under their own directory because a flake is
+        # only diagnosable from the attempt that failed.
+        id: gametest-attempt1
+        continue-on-error: true
+        run: |
+          status=0
+          ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' -PgameTestHeap=4G || status=$?
+          if [ "$status" -ne 0 ]; then
+            rm -rf build/run/gameTest/logs-attempt1
+            cp -r build/run/gameTest/logs build/run/gameTest/logs-attempt1 2>/dev/null || true
+          fi
+          exit "$status"
+      - name: run server game tests a second time after a failed attempt
+        # The same commit in the same job, so a flake costs one more pass instead of a red main and a re-run.
+        if: ${{ steps.gametest-attempt1.outcome == 'failure' }}
+        run: |
+          echo "::warning::the first server game test attempt failed; running the same suite again on the same commit"
+          ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' -PgameTestHeap=4G
       - name: capture game test server log
-        if: failure()
+        # Either attempt failing is worth the log: the failing one is what explains a flake.
+        if: failure() || steps.gametest-attempt1.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
           name: gametest-log
-          path: CoWorld/build/run/gameTest/logs/
+          path: |
+            CoWorld/build/run/gameTest/logs/
+            CoWorld/build/run/gameTest/logs-attempt1/
           retention-days: 14
           if-no-files-found: ignore
 
