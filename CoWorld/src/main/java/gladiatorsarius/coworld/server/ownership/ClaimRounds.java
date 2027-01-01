@@ -471,7 +471,7 @@ public final class ClaimRounds {
             measurePending++;
             return null;
         }
-        var chunks = new HashSet<ChunkPos>(capacity(component.chunks().size()));
+        var chunks = new HashSet<ChunkPos>(capacityForMembers(component.chunks().size()));
         for (var chunk : component.chunks()) {
             if (topology.revision(key, chunk) == null) {
                 measureNoRevision++;
@@ -484,7 +484,7 @@ public final class ClaimRounds {
         // offers nothing while its seeds, its candidates and its readiness all look healthy. The largest unit is
         // reported against that cap in the round line.
         measureLargest = Math.max(measureLargest, unit.chunks().size());
-        var sampled = new HashMap<ChunkPos, MemberSample>(capacity(chunks.size()));
+        var sampled = new HashMap<ChunkPos, MemberSample>(capacityForMembers(chunks.size()));
         for (var position : unit.chunks()) {
             var revision = topology.revision(key, new Chunk(position.x(), position.z()));
             sampled.put(position, new MemberSample(revision,
@@ -492,7 +492,7 @@ public final class ClaimRounds {
         }
         var members = Map.copyOf(sampled);
         var candidates = round.candidates;
-        var caughtUp = new HashSet<UUID>(capacity(candidates.size()));
+        var caughtUp = new HashSet<UUID>(capacityForMembers(candidates.size()));
         for (var candidate : candidates) {
             // An admitted session is rankable even before its catch-up finishes: the offer is what lets it install
             // the unit's chunks, so waiting for the catch-up first would wait for the offer's own result.
@@ -517,7 +517,7 @@ public final class ClaimRounds {
         if (candidates.isEmpty() || round.awayPermitted.isEmpty() || !round.facts.awayFromEverySession(unit)) {
             return Set.of();
         }
-        var away = new HashSet<UUID>(capacity(candidates.size()));
+        var away = new HashSet<UUID>(capacityForMembers(candidates.size()));
         for (var candidate : candidates) {
             var sessionId = candidate.sessionId();
             if (!round.awayPermitted.contains(sessionId)) continue;
@@ -561,9 +561,10 @@ public final class ClaimRounds {
      * once while it fills. The doubled value is a hint to the table, not part of what the collection holds: a
      * mutation that halves it changes only how often the table resizes, never a result, so the gate excludes this
      * method by name (build.gradle, excludedMethods) with this argument beside it. The four call sites are the only
-     * place in this class where the choice of capacity could be mutated.
+     * place in this class where the choice of capacity could be mutated. The name is specific rather than generic so
+     * the name-based exclusion cannot reach a future method that happens to be called capacity.
      */
-    private static int capacity(int size) {
+    private static int capacityForMembers(int size) {
         return size * 2;
     }
 }

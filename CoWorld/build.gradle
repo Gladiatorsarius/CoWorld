@@ -341,7 +341,7 @@ pitest {
 	// runs. targetKind orders a chunk before a group in the target comparator; a chunk yields one and a group two,
 	// while the mutant yields zero for a chunk, so every comparison keeps its sign and two targets of one kind tie in
 	// both forms. Excluding each costs the arithmetic inside it, which the tests do kill.
-	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacity']
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers']
 	excludedClasses = ['gladiatorsarius.coworld.client.sync.ClientSyncBridge$CurrentGuard']
 	failWhenNoMutations = true
 }
