@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -118,6 +119,11 @@ public final class SnapshotEntityRestore {
 		RELOCATE,
 		/** Nothing proves the held copy older, so it stays and the replacement refuses. */
 		REFUSE
+	}
+
+	/** One copy that is planned to leave another chunk, kept so the line is written only once the move has happened. */
+	private record Moved(UUID identity, Identifier type, ChunkPos from, String fromTick, String fromVersion,
+			boolean owned) {
 	}
 
 	/**
@@ -280,6 +286,7 @@ public final class SnapshotEntityRestore {
 		var incoming = batch.copyRecord(position).map(record -> new Boundary(record.completedTick(), record.version()))
 			.orElse(null);
 		var relocating = new LinkedHashMap<UUID, Entity>();
+		var moves = new ArrayList<Moved>();
 		var heldCopy = new LinkedHashMap<UUID, String>();
 		for (var entry : held.entrySet()) {
 			var elsewhere = entry.getValue();
@@ -299,15 +306,12 @@ public final class SnapshotEntityRestore {
 				continue;
 			}
 			relocating.put(entry.getKey(), elsewhere);
-			// The anchor is named as "none" when there is none: an unowned chunk has no anchor by definition, and that is
-			// one of the two ways a copy gets here.
-			CoWorldLog.info("[install] entity relocated uuid={} type={} from={},{} from_tick={} from_version={} to={},{}"
-					+ " tick={} version={} owned={}", entry.getKey(),
-				BuiltInRegistries.ENTITY_TYPE.getKey(elsewhere.getType()), elsewhere.chunkPosition().x(),
-				elsewhere.chunkPosition().z(),
-				installed.map(one -> String.valueOf(one.completedTick())).orElse("none"),
-				installed.map(one -> String.valueOf(one.version())).orElse("none"), position.x(), position.z(),
-				incoming.completedTick(), incoming.version(), owned);
+			// The line is written once the move has happened, not when it is planned: a copy is only moved when the removal
+			// step and the add both succeed, and a refusal in either leaves the level as it was. The anchor is named as
+			// "none" when there is none, which is the unowned branch, and `owned` says which branch decided it.
+			moves.add(new Moved(entry.getKey(), BuiltInRegistries.ENTITY_TYPE.getKey(elsewhere.getType()),
+				elsewhere.chunkPosition(), installed.map(one -> String.valueOf(one.completedTick())).orElse("none"),
+				installed.map(one -> String.valueOf(one.version())).orElse("none"), owned));
 		}
 		if (!relocating.isEmpty()) heldElsewhere.removeAll(relocating.keySet());
 		// What has to leave the level is not only what the caller listed: its list was taken before this attempt, and an
@@ -377,6 +381,14 @@ public final class SnapshotEntityRestore {
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
 			var created = new ArrayList<Entity>();
 			for (var member : loaded.values()) created.add(member.entity());
+			// Both halves of every planned move are done: the copy left its chunk in the removal step above and the
+			// snapshot's copy is in the level, so the line describes a move that happened.
+			for (var move : moves) {
+				CoWorldLog.info("[install] entity relocated uuid={} type={} from={},{} from_tick={} from_version={} to={},{}"
+						+ " tick={} version={} owned={}", move.identity(), move.type(), move.from().x(), move.from().z(),
+					move.fromTick(), move.fromVersion(), position.x(), position.z(), incoming.completedTick(),
+					incoming.version(), move.owned());
+			}
 			return new Result(Outcome.REPLACED, loaded.size() + " entities", created);
 		} catch (RuntimeException failure) {
 			return new Result(Outcome.FAILED, String.valueOf(failure.getMessage()));

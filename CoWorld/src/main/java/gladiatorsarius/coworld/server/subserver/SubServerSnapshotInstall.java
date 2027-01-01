@@ -101,6 +101,37 @@ public final class SubServerSnapshotInstall {
 	}
 
 	/**
+	 * The anchors one child's install compares against: the boundary it installed a chunk at, the boundary a pending
+	 * install wrote there, and whether it owns the chunk at all.
+	 *
+	 * <p>The anchor comes first because it is the boundary the chunk reached; a pending install has no anchor yet, since
+	 * the anchor is recorded when the verification passes, so the boundary that install wrote is the fallback. Ownership
+	 * is the third answer and is not a boundary at all: a chunk this child gave back is the source's, and a release drops
+	 * its anchor with the ownership.
+	 */
+	public static SnapshotEntityRestore.Anchors anchors(SubServerChunkVersions versions, Intake snapshots,
+			SubServerOwnership ownership, Identifier dimension) {
+		Objects.requireNonNull(versions, "versions");
+		Objects.requireNonNull(snapshots, "snapshots");
+		Objects.requireNonNull(ownership, "ownership");
+		Objects.requireNonNull(dimension, "dimension");
+		return new SnapshotEntityRestore.Anchors() {
+			@Override
+			public Optional<SnapshotEntityRestore.Boundary> installedAt(ChunkPos position) {
+				return versions.installedAnchor(dimension, position)
+					.map(installed -> new SnapshotEntityRestore.Boundary(installed.completedTick(),
+						installed.version()))
+					.or(() -> snapshots.writtenBoundary(dimension, position));
+			}
+
+			@Override
+			public boolean owns(ChunkPos position) {
+				return ownership.generationOf(dimension, position).isPresent();
+			}
+		};
+	}
+
+	/**
 	 * The slot a chunk with nothing to write is anchored at.
 	 *
 	 * <p>Any slot will do when the bytes already match, but not literally any: the source track refuses a slot on the

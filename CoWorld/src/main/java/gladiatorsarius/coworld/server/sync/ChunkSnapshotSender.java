@@ -271,12 +271,14 @@ public final class ChunkSnapshotSender {
 			for (int heldBack = 0; heldBack < attempt.size(); heldBack++) {
 				var newer = newerWaiting(queue, next.get(), attempt);
 				if (newer.isEmpty()) break;
+				// The swap first and the line after it: a chunk that could not take the turn leaves the plan as it was, and a
+				// line written before the queue agreed would describe a hold that never happened.
+				if (!queue.promote(newer.get())) break;
 				CoWorldLog.info("[sync] unit held back for a newer unit session={} chunk={},{} tick={} version={}"
 						+ " newer={},{} newer_tick={} newer_version={}", sessionId, next.get().position().x(),
 					next.get().position().z(), boundaryTick(next.get()), boundaryVersion(next.get()),
 					newer.get().position().x(), newer.get().position().z(), boundaryTick(newer.get()),
 					boundaryVersion(newer.get()));
-				if (!queue.promote(newer.get())) break;
 				next = Optional.of(newer.get());
 			}
 		}
