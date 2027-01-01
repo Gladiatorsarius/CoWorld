@@ -120,6 +120,16 @@ class ResidentChunkGeneralInstallDifferingFieldsTest {
 	}
 
 	@Test
+	void aRootTheDecoderCannotReadIsNamedUndecodable() {
+		// A capture the decoder throws on is a difference the refusal has to state, not an empty list that reads as
+		// "nothing differs".
+		var named = ResidentChunkGeneralInstall.differingFields(new byte[] {(byte) 0xFF, 0, 0, 0},
+			snapshot(new byte[] {1, 2, 3}, true, true), LIMITS);
+
+		assertEquals(List.of("undecodable"), named, "a root the decoder cannot read was not named: " + named);
+	}
+
+	@Test
 	void anExtraSectionOnOneSideOnlyIsNamed() {
 		// A root that carries the extra compound on one side and not the other is a difference in its own right, not
 		// an empty comparison of two absent sections.
