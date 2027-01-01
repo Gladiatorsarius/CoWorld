@@ -1,6 +1,6 @@
 package gladiatorsarius.coworld.gametest;
 
-import gladiatorsarius.coworld.common.config.CoWorldDefaults;
+import gladiatorsarius.coworld.common.CoWorldCommon;
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
@@ -404,7 +404,7 @@ public final class RejoinGameTest {
 		var server = helper.getLevel().getServer();
 		var identity = identity(server);
 		var adapter = SnapshotAdapter.load().orElseThrow(() -> new IllegalStateException("no adapter manifest"));
-		var release = CoWorldDefaults.releaseVersion();
+		var release = CoWorldCommon.releaseVersion();
 		String minecraft = minecraftVersion();
 		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), identity.worldId(), release,
 			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
@@ -431,7 +431,7 @@ public final class RejoinGameTest {
 		var server = helper.getLevel().getServer();
 		var identity = identity(server);
 		var adapter = SnapshotAdapter.load().orElseThrow(() -> new IllegalStateException("no adapter manifest"));
-		var release = CoWorldDefaults.releaseVersion();
+		var release = CoWorldCommon.releaseVersion();
 		String minecraft = minecraftVersion();
 		var serverEntry = new CoWorldPackets.ManifestEntry(1, "mods/coworld.jar", 1024L, new byte[32]);
 		var declaredEntry = new CoWorldPackets.ManifestEntry(1, "mods/coworld.jar", 1024L,
@@ -455,7 +455,7 @@ public final class RejoinGameTest {
 		var server = helper.getLevel().getServer();
 		var identity = identity(server);
 		var adapter = SnapshotAdapter.load().orElseThrow(() -> new IllegalStateException("no adapter manifest"));
-		var release = CoWorldDefaults.releaseVersion();
+		var release = CoWorldCommon.releaseVersion();
 		String minecraft = minecraftVersion();
 		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), UUID.randomUUID(), release,
 			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
@@ -476,7 +476,7 @@ public final class RejoinGameTest {
 		var server = helper.getLevel().getServer();
 		var identity = identity(server);
 		var adapter = SnapshotAdapter.load().orElseThrow(() -> new IllegalStateException("no adapter manifest"));
-		var release = CoWorldDefaults.releaseVersion();
+		var release = CoWorldCommon.releaseVersion();
 		String minecraft = minecraftVersion();
 		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), identity.worldId(), release,
 			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,

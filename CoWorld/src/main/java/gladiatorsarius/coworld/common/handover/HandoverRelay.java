@@ -52,6 +52,11 @@ public final class HandoverRelay {
 	public static final byte SHADOW_REPORT = 15;
 	/** How much room the child's snapshot intake has left, which the client's relay waits on. */
 	public static final byte INTAKE_ROOM = 16;
+	/**
+	 * The destination's answer that one attempt's unit will not install at this child, which the real server ends the
+	 * attempt on rather than waiting for its offer timeout.
+	 */
+	public static final byte INSTALL_REFUSED = 24;
 	/** The child's messages to the real server. */
 	public static final byte READY = 5;
 	public static final byte FINAL_MARKER = 6;
@@ -95,7 +100,7 @@ public final class HandoverRelay {
 		return switch (frame[0]) {
 			case OFFER, STOP, COMMIT, ABORT, READY, FINAL_MARKER, INSTALLED, ABORT_APPLIED, HASH_REQUEST, HASH_REPLY,
 				PLAYER_STATE, PLAYER_POSITION, PLAYER_RELEASE, SHADOW_REQUEST, SHADOW_REPORT, INTAKE_ROOM,
-				PREPARE_REQUEST, PREPARED, ATTEMPT -> true;
+				PREPARE_REQUEST, PREPARED, ATTEMPT, INSTALL_REFUSED -> true;
 			default -> false;
 		};
 	}
@@ -126,6 +131,7 @@ public final class HandoverRelay {
 			case HandoverPackets.Ready ignored -> READY;
 			case HandoverPackets.FinalMarker ignored -> FINAL_MARKER;
 			case HandoverPackets.Installed ignored -> INSTALLED;
+			case HandoverPackets.InstallRefused ignored -> INSTALL_REFUSED;
 			case HandoverPackets.AbortApplied ignored -> ABORT_APPLIED;
 			case HashRelay.Request ignored -> HASH_REQUEST;
 			case HashRelay.Reply ignored -> HASH_REPLY;
@@ -151,6 +157,7 @@ public final class HandoverRelay {
 			case HandoverPackets.Ready value -> HandoverPackets.Ready.CODEC.encode(body, value);
 			case HandoverPackets.FinalMarker value -> HandoverPackets.FinalMarker.CODEC.encode(body, value);
 			case HandoverPackets.Installed value -> HandoverPackets.Installed.CODEC.encode(body, value);
+			case HandoverPackets.InstallRefused value -> HandoverPackets.InstallRefused.CODEC.encode(body, value);
 			case HandoverPackets.AbortApplied value -> HandoverPackets.AbortApplied.CODEC.encode(body, value);
 			case HashRelay.Request value -> HashRelay.Request.CODEC.encode(body, value);
 			case HashRelay.Reply value -> HashRelay.Reply.CODEC.encode(body, value);
@@ -184,6 +191,7 @@ public final class HandoverRelay {
 			case READY -> HandoverPackets.Ready.CODEC.decode(body);
 			case FINAL_MARKER -> HandoverPackets.FinalMarker.CODEC.decode(body);
 			case INSTALLED -> HandoverPackets.Installed.CODEC.decode(body);
+			case INSTALL_REFUSED -> HandoverPackets.InstallRefused.CODEC.decode(body);
 			case ABORT_APPLIED -> HandoverPackets.AbortApplied.CODEC.decode(body);
 			case HASH_REQUEST -> HashRelay.Request.CODEC.decode(body);
 			case HASH_REPLY -> HashRelay.Reply.CODEC.decode(body);

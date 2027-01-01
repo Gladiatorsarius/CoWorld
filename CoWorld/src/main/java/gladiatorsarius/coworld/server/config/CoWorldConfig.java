@@ -3,7 +3,6 @@ package gladiatorsarius.coworld.server.config;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.config.OffloadLevel;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
-import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -61,11 +60,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 			CoWorldDefaults.OFFLOAD_LEVEL);
 	}
 
-	public static CoWorldConfig load() {
-		return load(FabricLoader.getInstance().getConfigDir());
-	}
-
-	static CoWorldConfig load(Path configDirectory) {
+	public static CoWorldConfig load(Path configDirectory) {
 		CoWorldConfig defaults = defaults();
 		Path file = configDirectory.resolve("coworld-server.properties");
 		if (!Files.isRegularFile(file)) {
@@ -182,13 +177,13 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 		}
 	}
 
-	private static List<String> listProperty(Properties properties, String key, List<String> defaultValue) {
+	static List<String> listProperty(Properties properties, String key, List<String> defaultValue) {
 		String value = properties.getProperty(key);
 		if (value == null || value.isBlank()) return defaultValue;
 		return List.of(value.split(",")).stream().map(String::trim).filter(entry -> !entry.isEmpty()).toList();
 	}
 
-	private static boolean booleanProperty(Properties properties, String key, boolean defaultValue) {
+	static boolean booleanProperty(Properties properties, String key, boolean defaultValue) {
 		String value = properties.getProperty(key);
 		if (value == null) return defaultValue;
 		if (value.equalsIgnoreCase("true") || value.equalsIgnoreCase("false")) {
@@ -209,7 +204,7 @@ public record CoWorldConfig(boolean offloadEnabled, boolean requireCoworld, int 
 		}
 	}
 
-	private static long longProperty(Properties properties, String key, long defaultValue, long minimum, long maximum) {
+	static long longProperty(Properties properties, String key, long defaultValue, long minimum, long maximum) {
 		String value = properties.getProperty(key);
 		if (value == null) return defaultValue;
 		try {

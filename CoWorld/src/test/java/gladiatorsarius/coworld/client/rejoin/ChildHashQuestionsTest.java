@@ -11,6 +11,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ChildHashQuestionsTest {
@@ -105,5 +106,11 @@ class ChildHashQuestionsTest {
 
 	private static ActiveCacheArea area(Identifier dimension, int radius) {
 		return new ActiveCacheArea(dimension, new ChunkPos(0, 0), 0, radius);
+	}
+
+	@Test
+	void oneChunkPerQuestionIsTheSmallestThatIsAccepted() {
+		assertTrue(questions.ask(area(OVERWORLD, 1), 1, asked::add) > 0);
+		assertThrows(IllegalArgumentException.class, () -> questions.ask(area(OVERWORLD, 1), 0, asked::add));
 	}
 }

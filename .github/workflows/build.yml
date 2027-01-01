@@ -135,13 +135,37 @@ jobs:
         # 4G, not the 2G default: the redstone band capture retains enough graph state that the whole suite can fill
         # 2G on a runner and die with OutOfMemoryError in BorderBandIndex, which makes this job a coin flip. This is a
         # heap raise for CI, not a fix for the retention; that stays with #488.
-        run: ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' -PgameTestHeap=4G
+        # A coin flip on a required check is a false red on main, and a false red on main is read as main being
+        # broken. Measured 2026-01-01: this job failed twice within twenty minutes on main (df2cee3c at 120s and
+        # 87090e3c at 112s) while the same two trees passed it elsewhere in 120s and 104s. So it gets a second
+        # attempt, as the client game test does. A real failure fails both, and the job is about two minutes, so the
+        # second attempt is cheap; the first attempt's logs are kept under their own directory because a flake is
+        # only diagnosable from the attempt that failed.
+        id: gametest-attempt1
+        continue-on-error: true
+        run: |
+          status=0
+          ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' -PgameTestHeap=4G || status=$?
+          if [ "$status" -ne 0 ]; then
+            rm -rf build/run/gameTest/logs-attempt1
+            cp -r build/run/gameTest/logs build/run/gameTest/logs-attempt1 2>/dev/null || true
+          fi
+          exit "$status"
+      - name: run server game tests a second time after a failed attempt
+        # The same commit in the same job, so a flake costs one more pass instead of a red main and a re-run.
+        if: ${{ steps.gametest-attempt1.outcome == 'failure' }}
+        run: |
+          echo "::warning::the first server game test attempt failed; running the same suite again on the same commit"
+          ./gradlew runGameTest -PgameTestFilter='coworld-gametest:*' -PgameTestHeap=4G
       - name: capture game test server log
-        if: failure()
+        # Either attempt failing is worth the log: the failing one is what explains a flake.
+        if: failure() || steps.gametest-attempt1.outcome == 'failure'
         uses: actions/upload-artifact@v7
         with:
           name: gametest-log
-          path: CoWorld/build/run/gameTest/logs/
+          path: |
+            CoWorld/build/run/gameTest/logs/
+            CoWorld/build/run/gameTest/logs-attempt1/
           retention-days: 14
           if-no-files-found: ignore
 
@@ -307,7 +331,42 @@ jobs:
       - name: run client game tests against it
         # The client's own output is the only place a client game test reports itself, and the game writes no log file
         # in a run directory this job can find, so the whole output is kept here and printed by the next step.
+        # This is the one gate that goes red on a commit that is already proven. Measured over one hour after #590
+        # merged: 7 of 12 client-gametest runs failed, including a head whose own commit touches one test file
+        # (BrainCaptureTest, on test/pit-widen-common, 275s) and the post-merge run of a tree that had passed on its
+        # pull request fifteen minutes earlier (236s against the same tree's 582s green). Every one of those reds
+        # cost a decider round, a fix pass and a fresh run, so the suite gets a second attempt on the same commit.
+        # A real defect fails both attempts, and the first attempt's log is kept beside the second's so a flake
+        # stays visible instead of being retried into silence.
+        id: client-gametest-attempt1
+        continue-on-error: true
         run: |
+          set -o pipefail
+          # The run shell is bash -e, so a failing pipeline ends the step where it fails and the status below is
+          # never read. `|| status=$?` keeps that failure out of -e's way, and the exit carries it to the step.
+          status=0
+          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache \
+            -PclientGameTestOnly="${{ github.event.inputs.client_gametest_only || '' }}" 2>&1 | tee client-gametest.log || status=$?
+          # The diagnostic steps below print client-gametest.log, so the failing attempt keeps its own copy before
+          # the second attempt writes over it.
+          if [ "$status" -ne 0 ]; then
+            mv client-gametest.log client-gametest-attempt1.log
+          fi
+          exit "$status"
+      - name: run client game tests a second time after a failed attempt
+        # The same commit in the same job, so a flake costs one more attempt instead of a decider round, a fix pass
+        # and a new run. The dedicated server the setup steps started is still up, which is the state the suite
+        # expects; only a client the failed attempt left behind has to go first, because it holds the display and
+        # the loopback link.
+        # Pull requests only. The retry protects a merge decision, and only a pull request makes one: a push to main
+        # and a dispatch run gate nothing, so a second attempt there cannot rescue anything a lane was about to
+        # merge. Measured over the retry's first hour, the two runs that paid for a second attempt were both
+        # deterministic reds on runs that gate no merge (main's post-merge run, 1044s, and a rejoin dispatch run,
+        # 21m46), and no flake was caught in that hour at all.
+        if: ${{ github.event_name == 'pull_request' && steps.client-gametest-attempt1.outcome == 'failure' }}
+        run: |
+          echo "::warning::the first client game test attempt failed; running the same suite again on the same commit"
+          pkill -f '[n]et.minecraft.client.main.Main' || true
           set -o pipefail
           xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace --no-configuration-cache \
             -PclientGameTestOnly="${{ github.event.inputs.client_gametest_only || '' }}" 2>&1 | tee client-gametest.log
@@ -593,6 +652,7 @@ jobs:
           # The client game test's own output, the game's log wherever the harness puts it, and any crash report.
           path: |
             CoWorld/client-gametest.log
+            CoWorld/client-gametest-attempt1.log
             CoWorld/server.log
             CoWorld/server-declining.log
             CoWorld/build/run/clientGameTest/**/*.log

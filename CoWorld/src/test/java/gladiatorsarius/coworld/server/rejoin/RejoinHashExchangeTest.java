@@ -232,4 +232,44 @@ class RejoinHashExchangeTest {
 		for (int index = 0; index < digest.length; index++) digest[index] = (byte) (seed * 31 + index);
 		return digest;
 	}
+
+	@Test
+	void aDeclarationOnTheLastTickOfTheWindowStillCounts() {
+		exchange.join(SESSION, JOIN_TICK);
+
+		assertEquals(1, exchange.accept(SESSION, hashes(List.of(new Entry(0, 0, digest(1)))),
+			JOIN_TICK + RejoinHashExchange.DECLARATION_WINDOW_TICKS));
+	}
+
+	@Test
+	void aTrimmedDeclarationIsReported() {
+		exchange.join(SESSION, JOIN_TICK);
+		fill(VIEW_SQUARE - 1);
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+
+		try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			exchange.accept(SESSION, hashes(fresh(VIEW_SQUARE - RejoinPackets.MAX_CHUNKS, RejoinPackets.MAX_CHUNKS)),
+				JOIN_TICK);
+
+			assertEquals(1, capture.lines().size(), "one line about the trim: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().startsWith("[rejoin] declared hashes trimmed"));
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
+		}
+	}
+
+	@Test
+	void aDeclarationThatFitsIsNotReportedAsTrimmed() {
+		exchange.join(SESSION, JOIN_TICK);
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+
+		try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			assertEquals(2, exchange.accept(SESSION, hashes(List.of(new Entry(0, 0, digest(1)), new Entry(1, 0, digest(2)))),
+				JOIN_TICK));
+
+			assertEquals(0, capture.lines().size(), "nothing was trimmed, so nothing is reported: " + capture.lines());
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("normal");
+		}
+	}
 }

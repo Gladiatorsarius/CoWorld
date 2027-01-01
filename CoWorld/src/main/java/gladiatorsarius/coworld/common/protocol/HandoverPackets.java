@@ -324,6 +324,60 @@ public final class HandoverPackets {
 		}
 	}
 
+	/**
+	 * The destination's answer that one attempt's unit will not install here: the chunk could not be read at this
+	 * child, so a later attempt at the same state will not fare better. The real server ends the attempt at once
+	 * instead of waiting for its offer timeout, and stops offering that unit to this destination for the session, so
+	 * the unit stays where it is simulated instead of being retried until a caller's deadline runs out.
+	 *
+	 * <p>The reason travels with it because it is the only thing that says which state the child could not read; it is
+	 * cut to {@link #MAX_REASON_CHARS} so a capture's own message cannot grow the frame without bound.
+	 */
+	public record InstallRefused(long attemptId, Identifier dimension, int x, int z, long generation, String reason)
+			implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_install_refused");
+		public static final Type<InstallRefused> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, InstallRefused> CODEC =
+			StreamCodec.of(InstallRefused::encode, InstallRefused::decode);
+		/** The longest reason this frame carries. */
+		public static final int MAX_REASON_CHARS = 256;
+
+		public InstallRefused {
+			if (attemptId <= 0 || dimension == null || generation < 0) {
+				throw new IllegalArgumentException("invalid handover install refusal");
+			}
+			reason = reason == null ? "" : reason;
+			// Written as one expression rather than a comparison: `>` and `>=` differ on nothing observable here, so the
+			// mutation gate has no way to kill a boundary at this line and the bound is proven by the length instead.
+			reason = reason.substring(0, Math.min(reason.length(), MAX_REASON_CHARS));
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, InstallRefused value) {
+			buf.writeLong(value.attemptId);
+			buf.writeIdentifier(value.dimension);
+			buf.writeInt(value.x);
+			buf.writeInt(value.z);
+			buf.writeVarLong(value.generation);
+			buf.writeUtf(value.reason, MAX_REASON_CHARS);
+		}
+
+		private static InstallRefused decode(FriendlyByteBuf buf) {
+			long attemptId = buf.readLong();
+			Identifier dimension = buf.readIdentifier();
+			int x = buf.readInt();
+			int z = buf.readInt();
+			long generation = buf.readVarLong();
+			String reason = buf.readUtf(MAX_REASON_CHARS);
+			requireFullyRead(buf, "handover install refusal");
+			return new InstallRefused(attemptId, dimension, x, z, generation, reason);
+		}
+	}
+
 	/** Coordinator to both roles: the committed owner generation, and the revocation of the old one. */
 	public record Commit(long attemptId, OwnerRef owner, long generation) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_commit");

@@ -50,14 +50,18 @@ public final class ForwardedActionClientGameTest implements FabricClientGameTest
 				"forwarded action: the client never brought a child up, so no action could be forwarded");
 			// The chain first: nothing can be forwarded before a claim round has committed a unit, and the child
 			// producing a cycle for the unit it was given is that commit in this client's own log.
+			// The child's own refusals are the reason a commit never arrives, and a wait that does not watch them
+			// reports the commit link for a snapshot the child refused. The claim test watches them for the same
+			// reason; this one now names the refusal instead of the link after it.
 			ClientChain.awaitChildLine(context, capture, List.of(ClientChain.CHILD_CYCLE_SENT),
-				ClientChain.CHILD_TIMEOUT_TICKS,
+				List.of(), List.of(ClientChain.SNAPSHOT_REFUSED), ClientChain.CHILD_TIMEOUT_TICKS,
 				"forwarded action: no unit was ever committed to this client, so no action could be forwarded");
 			// The chunks the child installed are the unit it owns, and an action is only forwarded from one of those.
 			// A block action is bounded by the player's reach, so the player walks to the installed chunk before it
 			// acts: standing anywhere else only ever touches a chunk the real server still applies itself.
 			var installed = ClientChain.awaitChildLine(context, capture,
-				List.of(ClientChain.CHILD_SNAPSHOT_INSTALLED), ClientChain.SNAPSHOT_TIMEOUT_TICKS,
+				List.of(ClientChain.CHILD_SNAPSHOT_INSTALLED), List.of(), List.of(ClientChain.SNAPSHOT_REFUSED),
+				ClientChain.SNAPSHOT_TIMEOUT_TICKS,
 				"forwarded action: no unit was installed for this client's child, so no action could be forwarded");
 			var chunk = installedChunk(installed);
 			context.runOnClient(client -> {

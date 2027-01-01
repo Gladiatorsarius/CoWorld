@@ -30,7 +30,7 @@ public final class ServerConfigFileGameTest {
 		} catch (IOException unreadable) {
 			throw helper.assertionException("the config file the server wrote cannot be read: " + unreadable);
 		}
-		CoWorldConfig loaded = CoWorldConfig.load();
+		CoWorldConfig loaded = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		for (String key : new String[] {"offload_enabled", "require_coworld", "max_ping", "max_ownership_radius",
 				"disconnect_grace_ticks", "min_subserver_tps", "redstone_claim_radius_chunks",
 				"forward_player_input", "offload_level"}) {

@@ -147,6 +147,28 @@ class BackgroundSyncQueueTest {
 	}
 
 	@Test
+	void aPromotedChunkTakesTheTurnAndTheChunkItDisplacedTakesItsPlace() {
+		var queue = new BackgroundSyncQueue();
+		var first = pos(0, 0);
+		var second = pos(1, 0);
+		var third = pos(2, 0);
+		queue.replan(null, sample(7, HERE, 0, 0, false), List.of(first, second, third), List.of(), Map.of());
+		var held = queue.beginNext().orElseThrow();
+		assertEquals(chunk(HERE, first), held);
+		var promoted = chunk(HERE, third);
+
+		assertTrue(queue.promote(promoted));
+		assertFalse(queue.promote(promoted), "the chunk already in flight cannot take its own turn");
+		assertFalse(queue.promote(chunk(HERE, pos(9, 9))), "a chunk the plan does not hold cannot take a turn");
+		assertFalse(queue.promote(null));
+		assertEquals(List.of(chunk(HERE, second), held), queue.waiting(),
+			"the held chunk takes the promoted chunk's place, and every other chunk keeps its place");
+
+		assertTrue(queue.finish(promoted));
+		assertEquals(List.of(chunk(HERE, second), held), drain(queue));
+	}
+
+	@Test
 	void negativePositionImmediatelyBelowZeroIsInTheNegativeChunk() {
 		var current = sample(1, HERE, -Double.MIN_VALUE, 0, false);
 
@@ -197,5 +219,94 @@ class BackgroundSyncQueueTest {
 
 	private static Identifier dimension(String namespace, String path) {
 		return Identifier.fromNamespaceAndPath(namespace, path);
+	}
+
+	@Test
+	void anotherDimensionsStoredBackgroundComesAfterThisDimensionsView() {
+		// The player's own dimension is left out of the trailing pass, so its chunks are not queued twice and the other
+		// dimension's stored work still follows.
+		var queue = new BackgroundSyncQueue();
+		var here = pos(0, 0);
+		var there = pos(5, 5);
+		var nether = dimension("minecraft", "the_nether");
+		var end = dimension("minecraft", "the_end");
+
+		queue.replan(null, sample(1, HERE, 0, 0, false), List.of(here), List.of(),
+			Map.of(HERE, List.of(here), nether, List.of(there), end, List.of(there)));
+
+		// Two other dimensions, so the dimension comparator actually runs, and they are ordered by name.
+		assertEquals(List.of(chunk(HERE, here), chunk(end, there), chunk(nether, there)), drain(queue));
+	}
+
+	@Test
+	void otherDimensionsAreOrderedByNameWhateverOrderTheMapGives() {
+		var queue = new BackgroundSyncQueue();
+		var there = pos(5, 5);
+		var aaa = dimension("aaa", "z");
+		var mmm = dimension("mmm", "a");
+		var zzz = dimension("zzz", "a");
+		var stored = new java.util.LinkedHashMap<Identifier, java.util.List<ChunkPos>>();
+		stored.put(zzz, List.of(there));
+		stored.put(aaa, List.of(there));
+		stored.put(mmm, List.of(there));
+
+		queue.replan(null, sample(1, HERE, 0, 0, false), List.of(), List.of(), stored);
+
+		assertEquals(List.of(chunk(aaa, there), chunk(mmm, there), chunk(zzz, there)), drain(queue),
+			"the other dimensions are drained in name order, not in the order the map happened to hold them");
+	}
+
+	@Test
+	void aPlayerExactlyAtTheLowestChunkCoordinateIsAccepted() {
+		var queue = new BackgroundSyncQueue();
+		double lowest = 16.0 * Integer.MIN_VALUE;
+
+		queue.replan(null, sample(1, HERE, lowest, lowest, false), List.of(pos(0, 0)), List.of(), Map.of());
+
+		assertEquals(List.of(chunk(HERE, pos(0, 0))), drain(queue));
+	}
+
+	@Test
+	void aPlayerExactlyAtTheHighestChunkCoordinateIsAccepted() {
+		var queue = new BackgroundSyncQueue();
+		double highest = 16.0 * Integer.MAX_VALUE;
+
+		queue.replan(null, sample(1, HERE, highest, highest, false), List.of(pos(0, 0)), List.of(), Map.of());
+
+		assertEquals(List.of(chunk(HERE, pos(0, 0))), drain(queue));
+	}
+
+	@Test
+	void aMovingPlayerIsOfferedTheChunksAheadFirst() {
+		// Same distance on both sides, so only the direction of travel decides: the chunk the player is heading for
+		// comes before the one behind.
+		var ahead = pos(12, 0);
+		var behind = pos(10, 0);
+
+		var order = ordered(sample(7, HERE, 160.0, 0, false), sample(8, HERE, 176.0, 0, false),
+			List.of(behind, ahead));
+
+		assertEquals(List.of(chunk(HERE, ahead), chunk(HERE, behind)), order);
+	}
+
+	@Test
+	void theFacingKeyProjectsTheChunkOntoTheDirectionOfTravel() {
+		// The plan only ever compares these keys, so a constant added to all of them would order the same plan. The key
+		// is therefore pinned by value: ahead of a player heading +x is negative, behind is positive, and a chunk level
+		// with the player is exactly zero.
+		assertEquals(-2.0, BackgroundSyncQueue.facingPriority(pos(12, 4), 10, 4, 1.0, 0.0), 0.0);
+		assertEquals(2.0, BackgroundSyncQueue.facingPriority(pos(8, 4), 10, 4, 1.0, 0.0), 0.0);
+		assertEquals(-3.0, BackgroundSyncQueue.facingPriority(pos(10, 7), 10, 4, 0.0, 1.0), 0.0);
+		assertEquals(3.0, BackgroundSyncQueue.facingPriority(pos(10, 1), 10, 4, 0.0, 1.0), 0.0);
+		assertEquals(0.0, BackgroundSyncQueue.facingPriority(pos(10, 4), 10, 4, 1.0, 0.0), 0.0);
+	}
+
+	@Test
+	void aPlayerSampleAtTickZeroIsAccepted() {
+		var queue = new BackgroundSyncQueue();
+
+		queue.replan(null, sample(0, HERE, 0, 0, false), List.of(pos(0, 0)), List.of(), Map.of());
+
+		assertEquals(List.of(chunk(HERE, pos(0, 0))), drain(queue));
 	}
 }

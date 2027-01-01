@@ -57,22 +57,44 @@ public final class ChunkSnapshotSender {
 	/** The canonical snapshot bytes for a chunk at a boundary, or empty when it cannot capture them. */
 	public interface Captures {
 		/**
-		 * What one capture attempt did. {@code canonical} is null when the attempt declined, and {@code spent} says
-		 * whether it had already read the chunk when it did: the caller's budget bounds that read, so only an attempt
-		 * that read nothing may give the tick back.
+		 * What one capture attempt did. {@code canonical} is null when the attempt declined, {@code spent} says
+		 * whether it had already read the chunk when it did - the caller's budget bounds that read, so only an attempt
+		 * that read nothing may give the tick back - and {@code reason} names why it declined. The reason travels with
+		 * the answer because a caller that reports it rather than acting on it has nothing else to say: a reader that
+		 * only sees an empty result can tell a chunk that is not loaded from light the engine still holds.
 		 */
-		record Captured(byte[] canonical, boolean spent) {
+		record Captured(byte[] canonical, boolean spent, String reason, List<UUID> identities) {
 			public static Captured of(byte[] canonical) {
-				return new Captured(Objects.requireNonNull(canonical, "canonical"), true);
+				return of(canonical, List.of());
+			}
+
+			/**
+			 * A capture that also names the entity identities the unit carries. The sender compares them across the
+			 * units it sends to one session, because a mob that crosses a chunk border between two unit captures is in
+			 * both snapshots and the destination can only refuse the second one as an identity in use.
+			 */
+			public static Captured of(byte[] canonical, List<UUID> identities) {
+				return new Captured(Objects.requireNonNull(canonical, "canonical"), true, null,
+					List.copyOf(Objects.requireNonNull(identities, "identities")));
 			}
 
 			/** A decline: {@code spent} when the chunk had already been read and the read was refused. */
 			public static Captured declined(boolean spent) {
-				return new Captured(null, spent);
+				return declined(spent, null);
+			}
+
+			/** A decline that names its cause, for a caller that has to say more than "no value". */
+			public static Captured declined(boolean spent, String reason) {
+				return new Captured(null, spent, reason, List.of());
 			}
 
 			public Optional<byte[]> bytes() {
 				return Optional.ofNullable(canonical);
+			}
+
+			/** Why the attempt declined, or empty when it did not decline or nothing recorded a cause. */
+			public Optional<String> declinedBecause() {
+				return Optional.ofNullable(reason);
 			}
 		}
 
@@ -125,6 +147,9 @@ public final class ChunkSnapshotSender {
 	 */
 	private static final int MAX_REMEMBERED_DIGESTS = 8192;
 	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, byte[]>> streamed = new HashMap<>();
+
+	/** The entity identities each session's units have carried, so two units of one session can be compared. */
+	private final CrossUnitIdentities carriedIdentities = new CrossUnitIdentities();
 	/**
 	 * The members of each remembered capture, kept only while debug is on. A declaration answered from the remembered
 	 * digest has no canonical left to describe, and a replacement says only that two values differ, so this is the one
@@ -236,6 +261,33 @@ public final class ChunkSnapshotSender {
 			queue.replan(previous, current, ownership, view, background);
 			next = queue.beginNext();
 		}
+		// A unit of this attempt that is older than another unit of the same attempt still waiting for this session gives
+		// its turn to the newer one and takes that unit's place in the plan. The newer capture is the one that says where
+		// a member that moved ended up, so the destination installs it from that unit; sending the older one first would
+		// put the member where it no longer is and leave the newer unit's copy refused as an identity already in use.
+		//
+		// Only the attempt's own units are compared. docs/sync.md fixes the ring order for everything else, and a chunk
+		// this session is not being offered has no capture in this attempt to conflict with, so holding a unit against
+		// it would reorder the plan and buy nothing. The held unit is swapped into the newer unit's place rather than
+		// sent to the back of the plan: a unit pushed behind a whole view square can lose its turn for thousands of
+		// ticks, while a swap moves it one place and takes one newer unit out of the plan, so a unit is held at most
+		// once per newer unit of its attempt and then goes out.
+		if (next.isPresent() && !preparing.isEmpty()) {
+			var attempt = attemptUnits(current.dimension(), preparing);
+			for (int heldBack = 0; heldBack < attempt.size(); heldBack++) {
+				var newer = newerWaiting(queue, next.get(), attempt);
+				if (newer.isEmpty()) break;
+				// The swap first and the line after it: a chunk that could not take the turn leaves the plan as it was, and a
+				// line written before the queue agreed would describe a hold that never happened.
+				if (!queue.promote(newer.get())) break;
+				CoWorldLog.info("[sync] unit held back for a newer unit session={} chunk={},{} tick={} version={}"
+						+ " newer={},{} newer_tick={} newer_version={}", sessionId, next.get().position().x(),
+					next.get().position().z(), boundaryTick(next.get()), boundaryVersion(next.get()),
+					newer.get().position().x(), newer.get().position().z(), boundaryTick(newer.get()),
+					boundaryVersion(newer.get()));
+				next = Optional.of(newer.get());
+			}
+		}
 		if (next.isEmpty()) return Optional.empty();
 		BackgroundSyncQueue.Chunk chunk = next.get();
 		try {
@@ -267,12 +319,74 @@ public final class ChunkSnapshotSender {
 			// taken for this chunk, and a confirmed one is not sent.
 			if (hashes.reuse(sessionId, key, canonical)) return Optional.empty();
 			remember(sessionId, key, canonical);
+			carriedIdentities.report(sessionId, key, boundary.get(), attempt.identities())
+				.ifPresent(shared -> CoWorldLog.info("[sync] unit carries an identity another unit carries session={}"
+					+ " uuid={} chunk={},{} tick={} version={} other={},{} other_tick={} other_version={}",
+					sessionId, shared.identity(), shared.key().position().x(), shared.key().position().z(),
+					boundary.get().completedTick(), boundary.get().version(),
+					shared.other().key().position().x(), shared.other().key().position().z(),
+					shared.other().tick(), shared.other().version()));
 			return Optional.of(new SnapshotPackets.Snapshot(sessionId, key.dimension(), key.position().x(),
 				key.position().z(), boundary.get().completedTick(), boundary.get().version(),
 				boundary.get().generation(), canonical));
 		} finally {
 			queue.finish(chunk);
 		}
+	}
+
+	/**
+	 * The waiting unit with the newest boundary, when that boundary is newer than the one this unit names and the unit
+	 * is one of this attempt's own.
+	 *
+	 * <p>Only a boundary comparison: what a unit carries is not known until it is captured, and capturing ahead to
+	 * find out would spend the server's one-capture-a-tick budget on units that are not being sent. A unit with no
+	 * boundary yet is not newer than anything, because there is nothing to compare. A chunk the session is not being
+	 * offered is not part of the attempt: its capture is not one of the two that can carry the same moved member, and
+	 * letting it hold a unit back would reorder the plan docs/sync.md fixes.
+	 */
+	private Optional<BackgroundSyncQueue.Chunk> newerWaiting(BackgroundSyncQueue queue,
+			BackgroundSyncQueue.Chunk chosen, java.util.Set<BackgroundSyncQueue.Chunk> attempt) {
+		var mine = boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(chosen.dimension(), chosen.position()));
+		if (mine.isEmpty()) return Optional.empty();
+		BackgroundSyncQueue.Chunk best = null;
+		Boundary bestBoundary = null;
+		for (var candidate : queue.waiting()) {
+			if (candidate.equals(chosen)) continue;
+			if (!attempt.contains(candidate)) continue;
+			var boundary = boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(candidate.dimension(),
+				candidate.position()));
+			if (boundary.isEmpty()) continue;
+			if (boundary.get().completedTick() < mine.get().completedTick()) continue;
+			if (boundary.get().completedTick() == mine.get().completedTick()
+				&& boundary.get().version() <= mine.get().version()) continue;
+			if (bestBoundary == null || boundary.get().completedTick() > bestBoundary.completedTick()
+				|| (boundary.get().completedTick() == bestBoundary.completedTick()
+					&& boundary.get().version() > bestBoundary.version())) {
+				best = candidate;
+				bestBoundary = boundary.get();
+			}
+		}
+		return Optional.ofNullable(best);
+	}
+
+	/** The chunks of this session's active offers in this dimension, as the queue names them: one attempt's units. */
+	private static java.util.Set<BackgroundSyncQueue.Chunk> attemptUnits(Identifier dimension,
+			Collection<ChunkPos> preparing) {
+		var attempt = new java.util.HashSet<BackgroundSyncQueue.Chunk>(Math.max(4, preparing.size() * 2));
+		for (var position : preparing) {
+			if (position != null) attempt.add(new BackgroundSyncQueue.Chunk(dimension, position));
+		}
+		return attempt;
+	}
+
+	private long boundaryTick(BackgroundSyncQueue.Chunk chunk) {
+		return boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(chunk.dimension(), chunk.position()))
+			.map(Boundary::completedTick).orElse(-1L);
+	}
+
+	private long boundaryVersion(BackgroundSyncQueue.Chunk chunk) {
+		return boundaries.boundaryOf(new ChunkHashComparer.ChunkKey(chunk.dimension(), chunk.position()))
+			.map(Boundary::version).orElse(-1L);
 	}
 
 	/**
@@ -334,6 +448,7 @@ public final class ChunkSnapshotSender {
 		planned.remove(Objects.requireNonNull(sessionId, "session"));
 		streamed.remove(Objects.requireNonNull(sessionId, "session"));
 		streamedMembers.remove(sessionId);
+		carriedIdentities.forget(sessionId);
 		budget.release(sessionId);
 	}
 

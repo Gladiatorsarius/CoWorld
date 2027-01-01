@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server;
 
+import gladiatorsarius.coworld.common.CoWorldCommon;
+import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.networking.v1.PacketSender;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -119,6 +121,7 @@ import gladiatorsarius.coworld.server.disconnect.ReclaimRetries;
 import gladiatorsarius.coworld.server.entity.EntityGroupInstalls;
 import gladiatorsarius.coworld.server.entity.EntityTickHold;
 import gladiatorsarius.coworld.server.entity.EntityTransferCoordinator;
+import gladiatorsarius.coworld.server.entity.GroupedBoundary;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupSlots;
 import gladiatorsarius.coworld.server.entity.ServerEntityGroupDelivery;
 import gladiatorsarius.coworld.server.entity.ServerEntityRoster;
@@ -323,7 +326,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 	@Override
 	public void onInitializeServer() {
 		CoWorldLog.info("Server loading");
-		CoWorldConfig config = CoWorldConfig.load();
+		CoWorldConfig config = CoWorldConfig.load(FabricLoader.getInstance().getConfigDir());
 		stateDomains = ModStateDomains.load(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir()
 			.resolve("coworld/state-domains.json"));
 		stateDomains.report();
@@ -661,6 +664,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			if (entityTransfers != null) entityTransfers.clear();
 			entityTransfers = null;
 			EntityTickHold.clear();
+			GroupedBoundary.clear();
 			entityInstalls = null;
 			claimRounds = null;
 			claimEligibility = null;
@@ -695,7 +699,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		sync = new ServerSyncCoordinator();
 		ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> {
 			HandshakeHandler handler = new HandshakeHandler(config, sessions, listener,
-				CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+				CoWorldCommon.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 				modStateEvidence, carriedSettings);
 			handler.start(server.getTickCount());
 			HANDSHAKES.put(listener.player, handler);
@@ -766,7 +770,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayNetworking.registerGlobalReceiver(CoWorldPackets.Hello.TYPE, (payload, context) -> {
 			HandshakeHandler handler = HANDSHAKES.computeIfAbsent(context.player(),
 				player -> new HandshakeHandler(config, sessions, player.connection,
-					CoWorldDefaults.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+					CoWorldCommon.releaseVersion(), ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 					modStateEvidence, carriedSettings));
 			Object result = handler.receiveHello(payload);
 			sendHandshakeResult(context.player(), context.responseSender(), HandshakeTick.of(handler, result));
@@ -847,6 +851,8 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.Installed.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.AbortApplied.TYPE,
+			(payload, context) -> receiveHandover(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(HandoverPackets.InstallRefused.TYPE,
 			(payload, context) -> receiveHandover(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(HandoverShadowPackets.ShadowHashReport.TYPE,
 			(payload, context) -> receiveShadowReport(context.player(), payload));

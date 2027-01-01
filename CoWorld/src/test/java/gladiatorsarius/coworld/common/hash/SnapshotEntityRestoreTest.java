@@ -41,6 +41,15 @@ class SnapshotEntityRestoreTest {
 	}
 
 	@Test
+	void aRefusalNamesWhereTheLevelHoldsTheIdentity() {
+		var detail = SnapshotEntityRestore.refusalDetail(MOB, "minecraft:cod", -1, 0, "ENTITY_TICKING", "live");
+
+		assertEquals(MOB + " minecraft:cod held in -1,0 ENTITY_TICKING live", detail,
+			"a refusal has to name the holding chunk and whether the copy there is live: the uuid alone cannot tell a "
+				+ "member the level holds twice over from a copy a removal left registered");
+	}
+
+	@Test
 	void aSnapshotWithNoHeldIdentityKeepsNothing() {
 		var decision = SnapshotEntityRestore.decideIdentities(Set.of(MOB, PLAYER), Set.of(), Set.of(), Set.of());
 

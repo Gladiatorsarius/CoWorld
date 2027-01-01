@@ -389,6 +389,42 @@ class SubServerSnapshotIntakeTest {
 	}
 
 	@Test
+	void aPendingInstallNamesTheBoundaryItWroteAndNothingElse() {
+		own(CHUNK);
+		pendingChunks.add(CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(CHUNK));
+		intake.drainAtTickTail(installer());
+
+		assertEquals(java.util.Optional.of(
+				new gladiatorsarius.coworld.common.hash.SnapshotEntityRestore.Boundary(TICK, VERSION)),
+			intake.writtenBoundary(DIMENSION, CHUNK),
+			"a chunk that is written and not yet verified has no anchor, so the boundary its install wrote is the answer");
+		assertTrue(intake.writtenBoundary(DIMENSION, OTHER_CHUNK).isEmpty(), "nothing is waiting there");
+	}
+
+	@Test
+	void theInstallAnchorsPreferTheAnchorThenAPendingInstallAndAnswerOwnership() {
+		own(CHUNK);
+		own(OTHER_CHUNK);
+		pendingChunks.add(OTHER_CHUNK);
+		var intake = intake(4);
+		intake.accept(snapshot(OTHER_CHUNK));
+		intake.drainAtTickTail(installer());
+		versions.anchor(DIMENSION, CHUNK, TICK, VERSION);
+
+		var anchors = SubServerSnapshotInstall.anchors(versions, intake, ownership, DIMENSION);
+		var boundary = new gladiatorsarius.coworld.common.hash.SnapshotEntityRestore.Boundary(TICK, VERSION);
+
+		assertEquals(java.util.Optional.of(boundary), anchors.installedAt(CHUNK), "the anchor is the answer");
+		assertEquals(java.util.Optional.of(boundary), anchors.installedAt(OTHER_CHUNK),
+			"a chunk with no anchor falls back to the boundary a pending install wrote");
+		assertTrue(anchors.installedAt(new ChunkPos(9, 9)).isEmpty(), "neither an anchor nor a pending install");
+		assertTrue(anchors.owns(CHUNK), "the ledger answers ownership");
+		assertFalse(anchors.owns(new ChunkPos(9, 9)));
+	}
+
+	@Test
 	void aPendingInstallThatFailsItsVerificationIsDropped() {
 		own(CHUNK);
 		pendingChunks.add(CHUNK);

@@ -87,4 +87,19 @@ class HeartbeatEmitterTest {
 		assertTrue(emitter.emit(ScopeState.FIXED_ACTIVE, previous(), partial, changes(), 0, 10).isEmpty());
 		assertEquals(0, emitter.lastSequence());
 	}
+
+	@Test
+	void adoptingAFrontierLetsACycleStepFromItAgain() {
+		// A driver whose tick produced nothing hands the frontier it still stands on back in, or every later cycle is
+		// refused as an offer from a frontier the producer already left.
+		var emitter = emitter();
+		emitter.emit(ScopeState.FIXED_ACTIVE, previous(), rows(true), changes(), 0, 10).orElseThrow();
+
+		assertTrue(emitter.emit(ScopeState.FIXED_ACTIVE, previous(), rows(false), List.of(), 0, 11).isEmpty(),
+			"the producer stands on the frontier it emitted, not on the one the caller still holds");
+
+		emitter.adopt(previous());
+
+		assertTrue(emitter.emit(ScopeState.FIXED_ACTIVE, previous(), rows(false), List.of(), 0, 12).isPresent());
+	}
 }

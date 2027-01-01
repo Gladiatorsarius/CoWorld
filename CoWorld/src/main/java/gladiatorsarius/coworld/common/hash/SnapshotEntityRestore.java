@@ -2,6 +2,7 @@ package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.log.CoWorldLog;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -13,6 +14,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -75,6 +77,101 @@ public final class SnapshotEntityRestore {
 	}
 
 	/**
+	 * Which boundary this level installed a chunk at, so a copy held there can be compared with the snapshot that would
+	 * replace it.
+	 *
+	 * <p>A caller that installs into a level whose installed boundaries it does not track passes {@link #NONE}: nothing is
+	 * provably older then, so every held copy refuses exactly as it did before this seam existed.
+	 */
+	public interface Anchors {
+		Anchors NONE = new Anchors() {
+			@Override
+			public Optional<Boundary> installedAt(ChunkPos position) {
+				return Optional.empty();
+			}
+		};
+
+		Optional<Boundary> installedAt(ChunkPos position);
+
+		/**
+		 * Whether this level owns the chunk, so a copy held there is the level's own state rather than a leftover of a
+		 * chunk it gave back. A caller that tracks no ownership answers true, which keeps the anchor comparison as the
+		 * only way a copy is taken out.
+		 */
+		default boolean owns(ChunkPos position) {
+			return true;
+		}
+	}
+
+	/** One chunk's boundary: the completed tick it reached and the version that tick produced. */
+	public record Boundary(long completedTick, long version) {
+		public Boundary {
+			if (completedTick < 0 || version < 0) throw new IllegalArgumentException("negative chunk boundary");
+		}
+	}
+
+	/**
+	 * What to do with a member whose identity this level holds in another chunk: take that copy out for this snapshot,
+	 * or refuse the replacement as a duplicate.
+	 */
+	enum HeldCopy {
+		/** The held copy is provably older than this snapshot, so it leaves the level before this snapshot's copy is added. */
+		RELOCATE,
+		/** Nothing proves the held copy older, so it stays and the replacement refuses. */
+		REFUSE
+	}
+
+	/** One copy that is planned to leave another chunk, kept so the line is written only once the move has happened. */
+	private record Moved(UUID identity, Identifier type, ChunkPos from, String fromTick, String fromVersion,
+			boolean owned) {
+	}
+
+	/**
+	 * Why a copy held in another chunk was not taken out for this snapshot: the two boundaries the comparison had, and the
+	 * state of the copy. The refusal line names the identity and where the level holds it; this names the reason the
+	 * comparison answered no, which is the one fact a later run needs to tell "no anchor" from "not newer".
+	 */
+	static String heldCopyDetail(boolean removedThere, boolean linked, Optional<Boundary> installedThere,
+			Boundary incoming, boolean ownedThere) {
+		var copy = removedThere ? "removed" : linked ? "linked" : "live";
+		return "copy=" + copy + " owned=" + ownedThere
+			+ " anchor=" + installedThere.map(one -> one.completedTick() + "." + one.version()).orElse("none")
+			+ " incoming=" + (incoming == null ? "none" : incoming.completedTick() + "." + incoming.version());
+	}
+
+	/**
+	 * Whether a copy held in another chunk may be taken out for this snapshot.
+	 *
+	 * <p>Only a boundary that is provably newer may move a live entity, and only for a copy whose links are all in this
+	 * snapshot: the level installed the copy it holds at some boundary, and this snapshot is the source's state at a later
+	 * one, so the source wins and the held copy leaves. A copy that is not provably older is refused rather than removed,
+	 * because removing it would delete an entity nothing has replaced. Three cases stay refusals whatever the boundaries
+	 * say: a copy already removed there, which is a removal the engine still has registered rather than an entity to move;
+	 * a copy carrying passengers, or riding a vehicle this snapshot does not carry, which is not taken out from under the
+	 * entity it is tied to; and a snapshot whose own boundary cannot be stated, which proves nothing.
+	 *
+	 * <p>A chunk this level does not own is the source's, and there is no anchor to compare because a release drops it.
+	 * The copy the level still holds there is what it had before it gave the chunk back, so the source is the authority in
+	 * that chunk and the snapshot is the newer state there by authority rather than by boundary. That is a deliberate
+	 * answer and not an oversight: nothing else can order the two, and refusing leaves a unit that can never commit.
+	 */
+	static HeldCopy decideHeldCopy(boolean removedThere, boolean linked, Optional<Boundary> installedThere,
+			Boundary incoming, boolean ownedThere) {
+		Objects.requireNonNull(installedThere, "installedThere");
+		if (incoming == null || removedThere || linked) return HeldCopy.REFUSE;
+		// A chunk this level does not own is the source's: the copy here is what the level held before it gave the chunk
+		// back, so the snapshot is the authority there whatever the two boundaries say, and there is no anchor to compare
+		// because a release drops it.
+		if (!ownedThere) return HeldCopy.RELOCATE;
+		if (installedThere.isEmpty()) return HeldCopy.REFUSE;
+		var installed = installedThere.get();
+		boolean newer = incoming.completedTick() != installed.completedTick()
+			? incoming.completedTick() > installed.completedTick()
+			: incoming.version() > installed.version();
+		return newer ? HeldCopy.RELOCATE : HeldCopy.REFUSE;
+	}
+
+	/**
 	 * What the destination's held identities mean for one replacement: the members that stay where they are because
 	 * they are the player this destination is connected to, or the first identity that still refuses.
 	 */
@@ -109,6 +206,28 @@ public final class SnapshotEntityRestore {
 		return new IdentityDecision(Set.copyOf(kept), null);
 	}
 
+	/**
+	 * What one identity refusal can say about where the level holds that identity: the uuid, the entity's type, the
+	 * chunk it is in, that chunk's status, and whether the copy there is a live entity.
+	 *
+	 * <p>Those answer the only question a refusal leaves open. A live entity in another chunk is a member this level
+	 * holds twice over, which is a transfer to resolve between the two chunks; an entity that is already removed there
+	 * is a copy a removal left registered, which is a different fault with a different fix.
+	 */
+	private static String refusalDetail(ServerLevel level, UUID refused, Entity elsewhere) {
+		if (elsewhere == null) return refused.toString();
+		var chunk = elsewhere.chunkPosition();
+		var held = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
+		return refusalDetail(refused, String.valueOf(BuiltInRegistries.ENTITY_TYPE.getKey(elsewhere.getType())),
+			chunk.x(), chunk.z(), held == null ? "not loaded" : held.getFullStatus().toString(),
+			elsewhere.isRemoved() ? "removed=" + elsewhere.getRemovalReason() : "live");
+	}
+
+	/** The refusal detail as one line: identity, type, holding chunk, that chunk's status, and the held copy's state. */
+	static String refusalDetail(UUID refused, String type, int chunkX, int chunkZ, String visibility, String state) {
+		return refused + " " + type + " held in " + chunkX + "," + chunkZ + " " + visibility + " " + state;
+	}
+
 	private SnapshotEntityRestore() {
 	}
 
@@ -119,10 +238,23 @@ public final class SnapshotEntityRestore {
 	 */
 	public static Result replaceAtPausedTickTail(ServerLevel level, ChunkPos position, SnapshotEnvelopeBatch batch,
 			List<? extends Entity> current) {
+		return replaceAtPausedTickTail(level, position, batch, current, Anchors.NONE);
+	}
+
+	/**
+	 * Replaces the chunk's entities with the snapshot's, vehicle first.
+	 *
+	 * @param anchors the boundary this level installed each chunk at, so a member the level holds in another chunk can be
+	 *                compared with this snapshot rather than refused as a duplicate on sight
+	 * @param current the entities the destination chunk holds now, which leave the level before the snapshot's arrive
+	 */
+	public static Result replaceAtPausedTickTail(ServerLevel level, ChunkPos position, SnapshotEnvelopeBatch batch,
+			List<? extends Entity> current, Anchors anchors) {
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(position, "position");
 		Objects.requireNonNull(batch, "batch");
 		Objects.requireNonNull(current, "current");
+		Objects.requireNonNull(anchors, "anchors");
 		if (!level.getServer().isSameThread() || level.isHandlingTick()) {
 			throw new IllegalStateException("entity restore is not on the destination server thread outside level handling");
 		}
@@ -135,15 +267,53 @@ public final class SnapshotEntityRestore {
 		var graph = SnapshotEntityGraph.stage(batch);
 		var members = graph.members(position);
 		var memberIds = new HashSet<UUID>();
-		var heldElsewhere = new HashSet<UUID>();
+		var held = new LinkedHashMap<UUID, Entity>();
 		var playersElsewhere = new HashSet<UUID>();
 		for (var member : members) {
 			memberIds.add(member.uuid());
 			var elsewhere = level.getEntity(member.uuid());
 			if (elsewhere == null) continue;
-			heldElsewhere.add(member.uuid());
+			held.put(member.uuid(), elsewhere);
 			if (elsewhere instanceof ServerPlayer) playersElsewhere.add(member.uuid());
 		}
+		var heldElsewhere = new HashSet<UUID>(held.keySet());
+		// A member this level holds live in another chunk is not always a duplicate. When that chunk was installed at a
+		// boundary this snapshot is provably newer than, the copy there is the older one: it leaves the level in the same
+		// removal step the destination's own entities leave in, so the engine's identity guard is released before this
+		// snapshot's copy is added, and the member moves to where the source says it is instead of the whole chunk being
+		// refused. Run 53059787030 is the case: a cow installed in 1,-1 at tick 2719 was refused when a later attempt
+		// carried it in 1,0 at tick 2852, the retry was refused every 20 ticks, and the unit never committed.
+		var incoming = batch.copyRecord(position).map(record -> new Boundary(record.completedTick(), record.version()))
+			.orElse(null);
+		var relocating = new LinkedHashMap<UUID, Entity>();
+		var moves = new ArrayList<Moved>();
+		var heldCopy = new LinkedHashMap<UUID, String>();
+		for (var entry : held.entrySet()) {
+			var elsewhere = entry.getValue();
+			if (playersElsewhere.contains(entry.getKey())) continue;
+			// This chunk's own copy is not held elsewhere: it is one of the entities that leave with `current` below.
+			if (elsewhere.chunkPosition().equals(position)) continue;
+			var installed = anchors.installedAt(elsewhere.chunkPosition());
+			// A copy that is tied to an entity staying behind is not moved: a passenger whose vehicle this snapshot does not
+			// carry would be discarded out of a vehicle that stays, and a copy carrying passengers is not taken out from
+			// under them. Only a copy whose links are all in this snapshot is moved whole.
+			var vehicle = elsewhere.getVehicle();
+			boolean linked = !elsewhere.getPassengers().isEmpty()
+				|| (vehicle != null && !memberIds.contains(vehicle.getUUID()));
+			boolean owned = anchors.owns(elsewhere.chunkPosition());
+			if (decideHeldCopy(elsewhere.isRemoved(), linked, installed, incoming, owned) != HeldCopy.RELOCATE) {
+				heldCopy.put(entry.getKey(), heldCopyDetail(elsewhere.isRemoved(), linked, installed, incoming, owned));
+				continue;
+			}
+			relocating.put(entry.getKey(), elsewhere);
+			// The line is written once the move has happened, not when it is planned: a copy is only moved when the removal
+			// step and the add both succeed, and a refusal in either leaves the level as it was. The anchor is named as
+			// "none" when there is none, which is the unowned branch, and `owned` says which branch decided it.
+			moves.add(new Moved(entry.getKey(), BuiltInRegistries.ENTITY_TYPE.getKey(elsewhere.getType()),
+				elsewhere.chunkPosition(), installed.map(one -> String.valueOf(one.completedTick())).orElse("none"),
+				installed.map(one -> String.valueOf(one.version())).orElse("none"), owned));
+		}
+		if (!relocating.isEmpty()) heldElsewhere.removeAll(relocating.keySet());
 		// What has to leave the level is not only what the caller listed: its list was taken before this attempt, and an
 		// entity that arrived in the chunk since then is the destination's just as much. Without it a repeated attempt
 		// adds the snapshot's entities beside copies of themselves - the level refuses each copy as a duplicate UUID and
@@ -157,11 +327,18 @@ public final class SnapshotEntityRestore {
 				candidate -> !candidate.isRemoved() && candidate.chunkPosition().equals(position))) {
 			present.putIfAbsent(entity.getUUID(), entity);
 		}
-		var leaving = List.copyOf(present.values());
+		var leaving = new ArrayList<Entity>(present.values());
+		// A copy taken out of another chunk leaves in the same step, before any of this snapshot's entities is added.
+		leaving.addAll(relocating.values());
 		var currentIds = new HashSet<UUID>(present.keySet());
 		var identities = decideIdentities(memberIds, heldElsewhere, playersElsewhere, currentIds);
 		if (identities.hasRefusal()) {
-			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, identities.refused().toString());
+			// Where the level holds that identity is the whole of what this refusal can say, and it is what decides
+			// what the refusal means: the chunk it is in, its type, and whether it is a live entity there. A live one
+			// in another chunk is a member this level holds twice over; a copy already removed there is one a removal
+			// left registered. The uuid alone names neither the chunk nor which of the two it is.
+			return new Result(Outcome.REFUSED_IDENTITY_IN_USE, refusalDetail(level, identities.refused(),
+				held.get(identities.refused())) + " " + heldCopy.getOrDefault(identities.refused(), "copy=unknown"));
 		}
 		if (!identities.kept().isEmpty()) {
 			var kept = identities.kept();
@@ -204,6 +381,14 @@ public final class SnapshotEntityRestore {
 			EntityRestoreCore.addVehiclesFirst(level, loaded);
 			var created = new ArrayList<Entity>();
 			for (var member : loaded.values()) created.add(member.entity());
+			// Both halves of every planned move are done: the copy left its chunk in the removal step above and the
+			// snapshot's copy is in the level, so the line describes a move that happened.
+			for (var move : moves) {
+				CoWorldLog.info("[install] entity relocated uuid={} type={} from={},{} from_tick={} from_version={} to={},{}"
+						+ " tick={} version={} owned={}", move.identity(), move.type(), move.from().x(), move.from().z(),
+					move.fromTick(), move.fromVersion(), position.x(), position.z(), incoming.completedTick(),
+					incoming.version(), move.owned());
+			}
 			return new Result(Outcome.REPLACED, loaded.size() + " entities", created);
 		} catch (RuntimeException failure) {
 			return new Result(Outcome.FAILED, String.valueOf(failure.getMessage()));

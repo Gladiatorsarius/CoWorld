@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.gametest.support.GameTestCapture;
 import gladiatorsarius.coworld.gametest.support.SnapshotTails;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
@@ -46,7 +47,7 @@ public final class SnapshotRealSeedGameTest {
 					// A capture that read nothing is a tail this case cannot read, not a capture that found nothing:
 					// the next quiet tail asks again.
 					result.set("declined " + (captured.spent() ? "after reading the sections" : "before reading")
-						+ " at tick " + level.getGameTime());
+						+ " at tick " + level.getGameTime() + ": " + GameTestCapture.whyDeclined(captured));
 					return false;
 				}
 				result.set("captured " + captured.bytes().get().length);
@@ -73,7 +74,8 @@ public final class SnapshotRealSeedGameTest {
 				if (captured.bytes().isEmpty()) {
 					// The capture declined before it reached its own boundary check, so this tail says nothing about
 					// the refusal the case is about: ask again at the next quiet one.
-					result.set("declined at tick " + level.getGameTime());
+					result.set("declined at tick " + level.getGameTime() + ": "
+						+ GameTestCapture.whyDeclined(captured));
 					return false;
 				}
 				result.set("captured");

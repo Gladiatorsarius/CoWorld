@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.handshake;
 
+import gladiatorsarius.coworld.common.CoWorldCommon;
 import gladiatorsarius.coworld.server.sync.ModStateEvidence;
 
 import java.util.Objects;
@@ -8,7 +9,6 @@ import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Decline;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
-import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
@@ -53,7 +53,7 @@ public final class HandshakeHandler implements HandshakeTick.Peer {
 
 	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,
 							ServerGamePacketListenerImpl listener, String schemaId, int schemaVersion) {
-		this(config, sessions, listener, CoWorldDefaults.releaseVersion(), schemaId, schemaVersion);
+		this(config, sessions, listener, CoWorldCommon.releaseVersion(), schemaId, schemaVersion);
 	}
 
 	public HandshakeHandler(CoWorldConfig config, SessionManager sessions,

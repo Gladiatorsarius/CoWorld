@@ -258,6 +258,26 @@ class HandoverRelayTest {
 		assertThrows(IllegalArgumentException.class, () -> HandoverRelay.payload(extended));
 	}
 
+	@Test
+	void framesTheDestinationsInstallRefusalWithItsOwnTag() {
+		var refused = new HandoverPackets.InstallRefused(7L, OVERWORLD, WEST.x(), WEST.z(), 3L,
+			"install REFUSED_ENTITIES");
+
+		assertRelays(HandoverRelay.INSTALL_REFUSED, refused);
+		assertEquals(refused, HandoverRelay.payload(HandoverRelay.frame(refused)),
+			"the reason and the exact target travel with the refusal");
+	}
+
+	@Test
+	void cutsAnInstallRefusalReasonToItsBound() {
+		var long_ = "x".repeat(HandoverPackets.InstallRefused.MAX_REASON_CHARS + 50);
+
+		var refused = new HandoverPackets.InstallRefused(7L, OVERWORLD, WEST.x(), WEST.z(), 3L, long_);
+
+		assertEquals(HandoverPackets.InstallRefused.MAX_REASON_CHARS, refused.reason().length(),
+			"a capture's own message cannot grow the frame past its bound");
+	}
+
 	private static void assertRelays(byte tag, net.minecraft.network.protocol.common.custom.CustomPacketPayload target) {
 		var frame = HandoverRelay.frame(target);
 

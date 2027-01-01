@@ -49,7 +49,7 @@ public final class ModSetIdentity {
 
 	public static String of(List<ManifestEntry> manifest) {
 		Objects.requireNonNull(manifest);
-		var bytes = new ByteArrayOutputStream(manifest.size() * 72);
+		var bytes = new ByteArrayOutputStream();
 		try (var out = new DataOutputStream(bytes)) {
 			byte[] previous = null;
 			for (ManifestEntry entry : manifest) {

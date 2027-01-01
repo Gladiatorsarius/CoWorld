@@ -119,4 +119,41 @@ class DeltaProducerTest {
 		assertThrows(IllegalArgumentException.class,
 			() -> producer.produce(ScopeState.FIXED_ACTIVE, previous(), rows(), changes(), -1, 10));
 	}
+
+	@Test
+	void aCycleWithNoBookkeepingCostAtTickZeroIsAccepted() {
+		var producer = new DeltaProducer(new CycleEnvelopeCodec(), new ResendHistory(200, 64_000_000));
+
+		assertTrue(producer.produce(ScopeState.FIXED_ACTIVE, previous(), rows(), changes(), 0, 0).isPresent());
+	}
+
+	@Test
+	void aNegativeBookkeepingCostIsRefused() {
+		var producer = new DeltaProducer(new CycleEnvelopeCodec(), new ResendHistory(200, 64_000_000));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> producer.produce(ScopeState.FIXED_ACTIVE, previous(), rows(), changes(), -1, 0));
+	}
+
+	@Test
+	void theLargestBookkeepingCostThatStillFitsIsAccepted() {
+		var codec = new CycleEnvelopeCodec();
+		int encodedLength = new DeltaProducer(codec, new ResendHistory(200, 64_000_000))
+			.produce(ScopeState.FIXED_ACTIVE, previous(), rows(), changes(), 0, 10).orElseThrow().encoded().length;
+		var producer = new DeltaProducer(codec, new ResendHistory(200, 64_000_000));
+
+		assertTrue(producer.produce(ScopeState.FIXED_ACTIVE, previous(), rows(), changes(),
+			Long.MAX_VALUE - encodedLength, 10).isPresent());
+	}
+
+	@Test
+	void theBookkeepingCostIsAddedToWhatTheHistoryAccounts() {
+		// A cap of one byte: a cycle whose accounted bytes are the envelope plus nothing is evicted at once, while a
+		// subtraction would leave it in place.
+		var producer = new DeltaProducer(new CycleEnvelopeCodec(), new ResendHistory(200, 1));
+
+		var produced = producer.produce(ScopeState.FIXED_ACTIVE, previous(), rows(), changes(), 0, 10).orElseThrow();
+
+		assertFalse(produced.retained(), "a cycle over the byte cap is not retained");
+	}
 }

@@ -27,6 +27,7 @@ import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.hash.PublishedLightGate;
+import gladiatorsarius.coworld.common.hash.SnapshotEntityRestore;
 import gladiatorsarius.coworld.common.protocol.HandoverShadowPackets;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.protocol.PartAssemblies;
@@ -1047,8 +1048,58 @@ public final class SubServerAgent {
 		if (attempt.installed() != null) {
 			trackInstalled(attempt.installed());
 			attestReady(attempt.installed());
-		} else if (attempt.untrustworthy()) {
-			abandon(attempt.snapshot());
+		} else {
+			if (attempt.refusal() != null && terminalRefusal(attempt.refusal())) {
+				reportInstallRefused(attempt.snapshot(), attempt.refusal());
+			}
+			if (attempt.untrustworthy()) {
+				abandon(attempt.snapshot());
+			}
+		}
+	}
+
+	/**
+	 * Whether a refused install is one this child cannot recover from at all, which is the only kind worth ending the
+	 * attempt over.
+	 *
+	 * <p>A write that could not be verified is deliberately not one. The chunk is then neither its old state nor the
+	 * snapshot's, the child already drops it through {@link #abandon}, and the unit has to stay offerable: the next
+	 * attempt at a later state can install, and the handover's own scenario waits on exactly that second attempt. An
+	 * outcome that only says the snapshot is stale, early or unauthorized is not terminal either - those are the
+	 * ordinary refusals of an attempt that arrives at the wrong moment.
+	 */
+	static boolean terminalRefusal(SubServerSnapshotInstall.Outcome refusal) {
+		return switch (refusal) {
+			case REFUSED_NOT_A_PLAIN_CHUNK, REFUSED_MALFORMED -> true;
+			case INSTALLED, PENDING_VERIFICATION, REFUSED_NOT_OWNED, REFUSED_SUPERSEDED, REFUSED_NOT_PAUSED,
+				REFUSED_NOT_ONE_SLOT, REFUSED_UNSUPPORTED_PAIR, REFUSED_UNVERIFIED, FAILED -> false;
+		};
+	}
+
+	/**
+	 * Tell the real server that one attempt's unit will not install here, with the cause this child gave. Until this
+	 * frame existed the refusal was silent: the server saw a stalled attempt, waited out the offer timeout, and offered
+	 * the unit again, so a refusal that cannot clear was retried until the caller's deadline ran out. The real server
+	 * ends the attempt on this frame and stops offering the unit to this child for the session.
+	 *
+	 * <p>Only an attempt this child was offered is reported. A view chunk's snapshot is authorized by no offer, and a
+	 * refusal of one ends nothing the server is waiting on.
+	 */
+	private void reportInstallRefused(SnapshotPackets.Snapshot snapshot, SubServerSnapshotInstall.Outcome refusal) {
+		var session = ownership.session();
+		if (session.isEmpty()) {
+			return;
+		}
+		var position = new net.minecraft.world.level.ChunkPos(snapshot.x(), snapshot.z());
+		var attempt = offers.authorizedAttempt(session.get(), position, snapshot.generation());
+		if (attempt.isEmpty()) {
+			return;
+		}
+		var reason = "install " + refusal;
+		if (send(HandoverRelay.frame(new HandoverPackets.InstallRefused(attempt.getAsLong(), snapshot.dimension(),
+				snapshot.x(), snapshot.z(), snapshot.generation(), reason)))) {
+			CoWorldLog.info("[subserver] install refused and reported attempt={} chunk={} reason={}",
+				attempt.getAsLong(), snapshot.x() + "," + snapshot.z(), reason);
 		}
 	}
 
@@ -1437,8 +1488,13 @@ public final class SubServerAgent {
 			return new SubServerSnapshotInstall.Result(SubServerSnapshotInstall.Outcome.REFUSED_MALFORMED, null);
 		}
 		LevelChunk chunk = level.getChunk(snapshot.x(), snapshot.z());
+		// The install anchor per chunk is what lets a member this child already holds in another chunk be moved rather
+		// than refused: the copy there is the older one exactly when this snapshot's boundary is newer than the boundary
+		// that chunk was installed at. An install that has written its chunk and is still waiting for its verdict has no
+		// anchor yet, so the boundary it wrote there is the fallback: same comparison, one fewer reason to refuse.
 		return SubServerSnapshotInstall.install(level, installAuthority, snapshot, session, CanonicalReader.SNAPSHOT_LIMITS,
-			entitiesOf(level, chunk.getPos()), randoms);
+			entitiesOf(level, chunk.getPos()), randoms,
+			SubServerSnapshotInstall.anchors(versions, snapshots, ownership, snapshot.dimension()));
 	}
 
 	/** The units this child currently owns, as the real server committed them. */

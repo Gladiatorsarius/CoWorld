@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.gametest;
 
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
+import gladiatorsarius.coworld.gametest.support.GameTestCapture;
 import gladiatorsarius.coworld.gametest.support.TickProbe;
 import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.sync.ChunkSnapshotSender;
@@ -40,7 +41,7 @@ public final class ServerSeedCaptureGameTest {
 				var randoms = new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create()));
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
 				var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
-				byte[] payload = captures.capture(chunk, boundary).bytes().orElseThrow();
+				byte[] payload = GameTestCapture.bytesOrDecline(captures.capture(chunk, boundary));
 				CanonicalReader.decodeRoot(payload, LIMITS);
 				result.set(payload.length > 0 ? "captured" : "empty payload");
 			} catch (RuntimeException failed) {
@@ -68,8 +69,8 @@ public final class ServerSeedCaptureGameTest {
 				var randoms = new ServerChunkRandoms(new ServerChunkSeeds(RandomSource.create()));
 				var captures = new ServerChunkCaptures(dimension -> level, (at, pos) -> List.of(), randoms, LIMITS);
 				var boundary = new ChunkSnapshotSender.Boundary(level.getGameTime(), 1L, 0L);
-				byte[] first = captures.capture(chunk, boundary).bytes().orElseThrow();
-				byte[] second = captures.capture(chunk, boundary).bytes().orElseThrow();
+				byte[] first = GameTestCapture.bytesOrDecline(captures.capture(chunk, boundary));
+				byte[] second = GameTestCapture.bytesOrDecline(captures.capture(chunk, boundary));
 				result.set(java.util.Arrays.equals(first, second) ? "same" : "different");
 			} catch (RuntimeException failed) {
 				result.set("failed: " + failed);

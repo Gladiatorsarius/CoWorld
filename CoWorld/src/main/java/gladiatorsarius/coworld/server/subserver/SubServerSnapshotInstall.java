@@ -6,6 +6,7 @@ import gladiatorsarius.coworld.common.hash.PublishedLightGate;
 import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
+import gladiatorsarius.coworld.common.hash.SnapshotEntityRestore;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSnapshotInstall;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.ScheduledTickClock;
@@ -33,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -97,6 +99,37 @@ public final class SubServerSnapshotInstall {
 		 * is why {@code untrustworthy()} treats this outcome the way it treats a refused verification.
 		 */
 		FAILED
+	}
+
+	/**
+	 * The anchors one child's install compares against: the boundary it installed a chunk at, the boundary a pending
+	 * install wrote there, and whether it owns the chunk at all.
+	 *
+	 * <p>The anchor comes first because it is the boundary the chunk reached; a pending install has no anchor yet, since
+	 * the anchor is recorded when the verification passes, so the boundary that install wrote is the fallback. Ownership
+	 * is the third answer and is not a boundary at all: a chunk this child gave back is the source's, and a release drops
+	 * its anchor with the ownership.
+	 */
+	public static SnapshotEntityRestore.Anchors anchors(SubServerChunkVersions versions, Intake snapshots,
+			SubServerOwnership ownership, Identifier dimension) {
+		Objects.requireNonNull(versions, "versions");
+		Objects.requireNonNull(snapshots, "snapshots");
+		Objects.requireNonNull(ownership, "ownership");
+		Objects.requireNonNull(dimension, "dimension");
+		return new SnapshotEntityRestore.Anchors() {
+			@Override
+			public Optional<SnapshotEntityRestore.Boundary> installedAt(ChunkPos position) {
+				return versions.installedAnchor(dimension, position)
+					.map(installed -> new SnapshotEntityRestore.Boundary(installed.completedTick(),
+						installed.version()))
+					.or(() -> snapshots.writtenBoundary(dimension, position));
+			}
+
+			@Override
+			public boolean owns(ChunkPos position) {
+				return ownership.generationOf(dimension, position).isPresent();
+			}
+		};
 	}
 
 	/**
@@ -262,8 +295,23 @@ public final class SubServerSnapshotInstall {
 	public static Result install(ServerLevel level, Authority authority, SnapshotPackets.Snapshot snapshot,
 								 ChunkCatchUpSession session, CanonicalReader.Limits limits,
 								 List<? extends Entity> entities, SubServerChunkRandoms randoms) {
+		return install(level, authority, snapshot, session, limits, entities, randoms,
+			SnapshotEntityRestore.Anchors.NONE);
+	}
+
+	/**
+	 * Installs the snapshot into this child's chunk at a paused tail, with the boundary this child installed each chunk at.
+	 *
+	 * @param anchors the install anchor per chunk, so a member this child holds live in another chunk is compared with
+	 *                this snapshot's boundary and moved rather than refused as a duplicate; {@code Anchors.NONE} keeps
+	 *                the refusal for a caller that tracks no anchors
+	 */
+	public static Result install(ServerLevel level, Authority authority, SnapshotPackets.Snapshot snapshot,
+								 ChunkCatchUpSession session, CanonicalReader.Limits limits,
+								 List<? extends Entity> entities, SubServerChunkRandoms randoms,
+								 SnapshotEntityRestore.Anchors anchors) {
 		if (level == null || authority == null || snapshot == null || session == null || limits == null
-				|| entities == null || randoms == null) {
+				|| entities == null || randoms == null || anchors == null) {
 			return new Result(Outcome.REFUSED_MALFORMED, null);
 		}
 		var position = new ChunkPos(snapshot.x(), snapshot.z());
@@ -358,7 +406,7 @@ public final class SubServerSnapshotInstall {
 				// Nothing was read, so there is nothing to compare against: a destination whose own light has not
 				// settled cannot be shown to hold the source's state, and the general step is the install for it.
 				return generalInstall(level, chunk, position, snapshot, session, limits, entities, randoms,
-					wanted, wantedRoot, captureTick, scope, boundary);
+					wanted, wantedRoot, captureTick, scope, boundary, anchors);
 			}
 			BlockPos slot;
 			if (Arrays.equals(before, wanted)) {
@@ -377,7 +425,7 @@ public final class SubServerSnapshotInstall {
 					// after the write, which costs the chunk. The general install replaces terrain, block entities,
 					// metadata, scheduled queues and light instead, and is the step that reaches the snapshot.
 					return generalInstall(level, chunk, position, snapshot, session, limits, entities, randoms,
-						wanted, wantedRoot, captureTick, scope, boundary);
+						wanted, wantedRoot, captureTick, scope, boundary, anchors);
 				}
 				slot = only.slot();
 			}
@@ -411,7 +459,8 @@ public final class SubServerSnapshotInstall {
 	private static Result generalInstall(ServerLevel level, LevelChunk chunk, ChunkPos position,
 			SnapshotPackets.Snapshot snapshot, ChunkCatchUpSession session, CanonicalReader.Limits limits,
 			List<? extends Entity> entities, SubServerChunkRandoms randoms, byte[] wanted, CompoundTag wantedRoot,
-			long captureTick, ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary) {
+			long captureTick, ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary,
+			SnapshotEntityRestore.Anchors anchors) {
 		var unit = new TransferUnit(snapshot.dimension(), Set.of(position));
 		var envelope = new SnapshotEnvelopeBatch.Envelope(position, captureTick, snapshot.version(),
 			snapshot.generation(), wantedRoot);
@@ -423,7 +472,7 @@ public final class SubServerSnapshotInstall {
 		var pending = new Pending(snapshot, wanted, wantedRoot, entities, batch, limits, scope, boundary, partitions,
 			partition, session, randoms, interiorSlot(position, level.getMinY()));
 		var outcome = ResidentChunkGeneralInstall.installAtPausedTickTail(level, chunk, wantedRoot, wanted, batch,
-			limits, entities, partitions);
+			limits, entities, partitions, anchors);
 		if (outcome == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
 			// The light is queued and the engine publishes it on its own thread, so this chunk is not the snapshot's
 			// yet: nothing is published, anchored or adopted until a later tail verifies it.
@@ -586,6 +635,22 @@ public final class SubServerSnapshotInstall {
 
 		/** One pending install and how many tails it has been waiting. */
 		private record Held(Object state, int attempts) {
+		}
+
+		/**
+		 * The boundary a pending install wrote for this chunk, or empty when nothing is waiting there.
+		 *
+		 * <p>An install that has written its chunk and not yet had its verdict has no install anchor: the anchor is
+		 * recorded when the verification passes. Its boundary is still the boundary this child wrote there, so a copy held
+		 * in that chunk is older than any snapshot newer than this one, and the comparison that decides a held copy can use
+		 * it instead of refusing for want of an anchor.
+		 */
+		public Optional<SnapshotEntityRestore.Boundary> writtenBoundary(Identifier dimension, ChunkPos position) {
+			if (dimension == null || position == null) return Optional.empty();
+			var held = pending.get(new Key(dimension.toString(), position));
+			if (held == null || !(held.state() instanceof Pending written)) return Optional.empty();
+			var snapshot = written.snapshot();
+			return Optional.of(new SnapshotEntityRestore.Boundary(snapshot.completedTick(), snapshot.version()));
 		}
 
 		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,

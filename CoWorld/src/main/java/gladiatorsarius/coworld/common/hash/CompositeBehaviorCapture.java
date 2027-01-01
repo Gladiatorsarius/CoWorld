@@ -84,6 +84,13 @@ final class CompositeBehaviorCapture {
 				if (child.getStatus() == Behavior.Status.RUNNING) {
 					state.putLong("end_timestamp", TimedBehaviorCapture.deadline(child));
 				}
+			} else if (child.getStatus() != Behavior.Status.RUNNING) {
+				// A child this build has no mapping for is skipped while it is not running: its entry names the class
+				// and the weight and claims nothing about its state, and restore leaves the destination's own instance
+				// as its brain built it. Declining here declined the whole chunk for a child that may well carry
+				// nothing - and on a child server that stalled every unit the session owned. A running one still
+				// declines: its state exists, cannot be carried, and a destination that ran it on invented state
+				// would be a different world.
 			} else {
 				throw invalid(child);
 			}
@@ -139,6 +146,10 @@ final class CompositeBehaviorCapture {
 				if (childState.size() == 3 && childState.get("end_timestamp") instanceof LongTag end) {
 					restores.add(TimedBehaviorCapture.resume(child, end.value()));
 				} else if (childState.size() != 2 || childState.contains("end_timestamp")) throw invalid();
+			} else if (unmapped(child) && childState.size() == 2) {
+				// A child this build has no mapping for, captured while it was not running: the entry names the class
+				// and the weight and carries no state, so there is nothing to restore. An entry that carries one is
+				// refused below, because this build could not have written it.
 			} else {
 				throw invalid(child);
 			}
@@ -150,6 +161,12 @@ final class CompositeBehaviorCapture {
 			(isTriggerGate(gate) ? triggerStatus : status).set(gate,
 				running.value() == 1 ? Behavior.Status.RUNNING : Behavior.Status.STOPPED);
 		};
+	}
+
+	/** Whether no capture path covers this child, which is what restore reads to skip a stopped one's entry. */
+	private static boolean unmapped(BehaviorControl<?> child) {
+		return !supports(child) && !OneShotCapture.supports(child) && !TimedBehaviorCapture.hasPersistentTimer(child)
+			&& !TimedBehaviorCapture.supports(child);
 	}
 
 	private static Map<Object, Integer> index(List<ShufflingList.WeightedEntry<?>> nativeEntries, List<?> initial) {

@@ -101,6 +101,22 @@ public final class ResidentChunkGeneralInstall {
 	public static Outcome installAtPausedTickTail(ServerLevel level, LevelChunk target, CompoundTag root, byte[] wanted,
 			SnapshotEnvelopeBatch batch, CanonicalReader.Limits limits, List<? extends Entity> entities,
 			RngCapture.Partitions partitions) {
+		return installAtPausedTickTail(level, target, root, wanted, batch, limits, entities, partitions,
+			SnapshotEntityRestore.Anchors.NONE);
+	}
+
+	/**
+	 * Installs this snapshot into the chunk and verifies the result.
+	 *
+	 * @param anchors the boundary this level installed each chunk at, so a member the level holds in another chunk is
+	 *                compared with this snapshot instead of being refused as a duplicate on sight; a caller that does not
+	 *                track them passes {@link SnapshotEntityRestore.Anchors#NONE} and keeps the refusal
+	 * @param wanted the snapshot's canonical bytes, already corrected onto this level's clock
+	 * @param entities the chunk's own entities, which the verification capture compares as part of the chunk
+	 */
+	public static Outcome installAtPausedTickTail(ServerLevel level, LevelChunk target, CompoundTag root, byte[] wanted,
+			SnapshotEnvelopeBatch batch, CanonicalReader.Limits limits, List<? extends Entity> entities,
+			RngCapture.Partitions partitions, SnapshotEntityRestore.Anchors anchors) {
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(target, "target");
 		Objects.requireNonNull(root, "root");
@@ -109,6 +125,7 @@ public final class ResidentChunkGeneralInstall {
 		Objects.requireNonNull(limits, "limits");
 		Objects.requireNonNull(entities, "entities");
 		Objects.requireNonNull(partitions, "partitions");
+		Objects.requireNonNull(anchors, "anchors");
 		ChunkPos position = target.getPos();
 		if (!level.getServer().isSameThread() || level.isHandlingTick() || target.getLevel() != level
 			|| target.getClass() != LevelChunk.class
@@ -176,7 +193,7 @@ public final class ResidentChunkGeneralInstall {
 		try {
 			// The entities go last before verification: the destination's leave the level, the snapshot's arrive
 			// vehicle first, and an entity the snapshot does not carry is gone rather than merged.
-			var entityResult = SnapshotEntityRestore.replaceAtPausedTickTail(level, position, batch, entities);
+			var entityResult = SnapshotEntityRestore.replaceAtPausedTickTail(level, position, batch, entities, anchors);
 			created = entityResult.installed();
 			if (!entityResult.replaced()) {
 				CoWorldLog.info("[install] entities refused chunk={} reason={} detail={}",
@@ -288,18 +305,24 @@ public final class ResidentChunkGeneralInstall {
 		}
 		ListTag lightRows;
 		ResidentChunkLightBoundary.Publication publication;
+		List<ChunkLightRestore.Layer> lightLayers;
 		try {
 			// The snapshot's own rows, staged against this engine: a row the engine will not accept throws here, and
-			// this is the one read in the method that a caller cannot survive as an escape into its tick.
+			// this is the one read in the method that a caller cannot survive as an escape into its tick. The staged
+			// layers come back with the verdict, so the account below does not stage the same rows again.
 			lightRows = root.getCompound("extra").orElseThrow().getList("light").orElseThrow();
-			publication = ResidentChunkLightBoundary.publication(level, position, lightRows);
+			var reading = ResidentChunkLightBoundary.reading(level.getLightEngine(), position, lightRows);
+			publication = reading.publication();
+			lightLayers = reading.layers();
 		} catch (RuntimeException failure) {
 			CoWorldLog.warn("[install] verification failed chunk={} reason={} at={}",
 				position.x() + "," + position.z(), failure, frame(failure));
 			return Outcome.FAILED;
 		}
 		if (publication == ResidentChunkLightBoundary.Publication.QUEUED) {
-			// The engine has not published the light this install queued yet. That is a wait, not a verdict.
+			// The engine has not published the light this install queued yet. That is a wait, not a verdict - unless
+			// the engine has nothing it could publish, which the first read of this chunk says in one line.
+			describeQueuedLight(level, position, lightLayers, true);
 			return Outcome.PENDING_VERIFICATION;
 		}
 		if (publication == ResidentChunkLightBoundary.Publication.BYTES_DIFFER) {
@@ -307,7 +330,10 @@ public final class ResidentChunkGeneralInstall {
 		}
 		if (publication != ResidentChunkLightBoundary.Publication.PUBLISHED) {
 			// The engine neither queued nor published a layer the snapshot carries: it was dropped rather than
-			// published, and no later tail publishes it.
+			// published, and no later tail publishes it. The account is worth a debug line here, but it must not spend
+			// the chunk's one normal-level line: a chunk can be refused and then found genuinely queued on a later
+			// tail, and that later tail is the one a normal-level log needs to carry.
+			describeQueuedLight(level, position, lightLayers, false);
 			forgetColumn(level, position);
 			CoWorldLog.info("[install] light refused chunk={} reason={}", position.x() + "," + position.z(),
 				publication);
@@ -681,6 +707,86 @@ public final class ResidentChunkGeneralInstall {
 			return Outcome.REFUSED_LIGHT;
 		}
 		return Outcome.PENDING_VERIFICATION;
+	}
+
+	/**
+	 * Chunks whose queued light has already been described, so one stuck chunk says its reason once, not every tail. A
+	 * key is the dimension and the chunk, because two levels can hold the same coordinates, and the set is bounded: a
+	 * session that installs for hours must not keep one string per chunk it ever touched.
+	 */
+	private static final Set<String> queuedLightDescribed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	/** How many described chunks are remembered before the set is emptied. */
+	private static final int QUEUED_LIGHT_DESCRIBED_MAX = 512;
+
+	/**
+	 * Says once per chunk why a queued light row has not published: whether the engine's storage holds a layer for each
+	 * section the snapshot carries, and whether the engine holds any light work at all. A queued row is published only
+	 * for a section the engine stores, and the update pass leaves every other row in the queue for good - which reads
+	 * exactly like a row the engine has not run yet. Run 53043409502's child deferred 1448 tails and read MISSING 42
+	 * times in one session without ever reading the publication, and the lines the install writes today cannot tell the
+	 * two apart.
+	 */
+	private static void describeQueuedLight(ServerLevel level, ChunkPos position,
+			List<ChunkLightRestore.Layer> layers, boolean queued) {
+		var line = queuedLightLine(queuedLightDescribed,
+			level.dimension().identifier() + "|" + position.x() + "," + position.z(), CoWorldLog.isDebugEnabled(),
+			queued);
+		if (line == QueuedLightLine.NONE) return;
+		String chunk = position.x() + "," + position.z();
+		String account;
+		try {
+			var engine = level.getChunkSource().getLightEngine();
+			account = ResidentChunkLightBoundary.describeQueuedSections(engine, position, layers);
+			if (account == null) throw new IllegalStateException("native light storage unreadable");
+			write(line, chunk, account, null);
+		} catch (RuntimeException unreadable) {
+			write(line, chunk, null, unreadable);
+		}
+	}
+
+	/**
+	 * Writes the line the decision chose. A first description is the one a normal-level server carries, because the
+	 * destination that keeps reading QUEUED never says so on its own; a repeat is worth a line only when debug is on.
+	 */
+	private static void write(QueuedLightLine line, String chunk, String account, RuntimeException unreadable) {
+		boolean first = line == QueuedLightLine.FIRST;
+		if (account != null) {
+			if (first) CoWorldLog.info("[install] light queued chunk={} {}", chunk, account);
+			else CoWorldLog.debug("[install] light queued chunk={} {}", chunk, account);
+			return;
+		}
+		if (first) CoWorldLog.info("[install] light queued chunk={} account unavailable reason={}", chunk, unreadable);
+		else CoWorldLog.debug("[install] light queued chunk={} account unavailable reason={}", chunk, unreadable);
+	}
+
+	/** The line a tail writes for a chunk whose queued light has not published. */
+	enum QueuedLightLine {
+		/** This tail is the first to describe this chunk, so it is worth the normal-level line. */
+		FIRST,
+		/** A repeat, worth a line only when debug is on. */
+		REPEAT,
+		/** Nothing to write: a repeat at normal level. */
+		NONE
+	}
+
+	/**
+	 * Decides which line a tail writes. The first tail that finds a chunk's light still queued says so at normal level,
+	 * because a destination that never publishes it would otherwise say nothing at all: run 53043409502 deferred 1448
+	 * tails at normal level and the only account of it sat behind the debug guard. Repeats stay at debug so a stuck
+	 * chunk cannot flood a normal-level log.
+	 *
+	 * <p>Only a genuinely queued tail may spend the first line. The same account is asked for on the branch where the
+	 * engine neither queued nor published the layer, and that branch already writes its own normal-level refusal: a
+	 * chunk refused there keeps its first line for the later tail that finds it queued, which is the case this line
+	 * exists to explain.
+	 */
+	static QueuedLightLine queuedLightLine(Set<String> described, String key, boolean debug, boolean queued) {
+		if (queued && described.add(key)) {
+			if (described.size() > QUEUED_LIGHT_DESCRIBED_MAX) described.clear();
+			return QueuedLightLine.FIRST;
+		}
+		return debug ? QueuedLightLine.REPEAT : QueuedLightLine.NONE;
 	}
 
 	/**

@@ -15,12 +15,27 @@ import gladiatorsarius.coworld.common.protocol.RejoinPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.simdistance.SimulationDistanceUpdate;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 
 import net.minecraft.resources.Identifier;
 
 public class CoWorldCommon implements ModInitializer {
 	public static final String MOD_ID = "coworld";
+
+	/**
+	 * The mod's own version, as the jar's {@code fabric.mod.json} carries it.
+	 *
+	 * <p>It lives here rather than beside the shared defaults because reading it needs the loader: the
+	 * defaults are plain constants a unit test can measure, and a method that calls into FabricLoader
+	 * cannot be reached outside the game.
+	 */
+	public static String releaseVersion() {
+		return FabricLoader.getInstance()
+			.getModContainer(MOD_ID)
+			.map(container -> container.getMetadata().getVersion().getFriendlyString())
+			.orElseThrow(() -> new IllegalStateException("coworld mod metadata is unavailable"));
+	}
 
 	@Override
 	public void onInitialize() {
@@ -123,6 +138,12 @@ public class CoWorldCommon implements ModInitializer {
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.FinalMarker.TYPE,
 			HandoverPackets.FinalMarker.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Installed.TYPE, HandoverPackets.Installed.CODEC);
+		// The install refusal travels the loopback link from the child to its client as a link frame, and the play
+		// connection from that client to the real server, which is the only side that reads it. Registering it in the
+		// serverbound direction is what a handler needs: without it the server refuses to start, because a receiver
+		// with no registered payload type cannot be bound.
+		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.InstallRefused.TYPE,
+			HandoverPackets.InstallRefused.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.AbortApplied.TYPE,
 			HandoverPackets.AbortApplied.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverShadowPackets.ShadowHashRequest.TYPE,

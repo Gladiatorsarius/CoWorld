@@ -216,6 +216,12 @@ public final class EntityRestoreCore {
 			position.x() + "," + position.z(), chunk.getFullStatus(), before, trackedCount(level, position));
 	}
 
+	/** One member as a log line names it: identity, type and where it stands. */
+	private static String identity(Entity entity) {
+		return entity.getUUID() + " " + BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType())
+			+ " at " + entity.chunkPosition().x() + "," + entity.chunkPosition().z();
+	}
+
 	/** The entities the level tracks in one chunk now: what every reader of the chunk's entity set sees. */
 	private static int trackedCount(ServerLevel level, net.minecraft.world.level.ChunkPos position) {
 		return level.getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(Entity.class),
@@ -279,7 +285,23 @@ public final class EntityRestoreCore {
 					reconcileVisibility(level, member.entity().chunkPosition());
 				}
 				if (!level.addFreshEntity(member.entity())) {
-					throw new IllegalStateException("level refused a snapshot entity");
+					// The level refuses an identity it already knows. Whether its own lookup can find that identity
+					// decides what the refusal is: not findable means the identity is registered somewhere no reader
+					// and no removal reaches, and every later attempt at this member is refused the same way.
+					var known = level.getEntity(member.entity().getUUID());
+					throw new IllegalStateException("level refused a snapshot entity " + identity(member.entity())
+						+ (known == null ? " known but not findable" : " findable as " + known.chunkPosition()));
+				}
+				// The pair of lines this and the engine's own `UUID of added entity already exists` warning make: a
+				// warning with no added line before it in the same tick is not this install's add, and one with an
+				// added line beside it is an add that landed where the level's lookup cannot see it.
+				// The lookup is only worth paying when the line will be written: CoWorldLog.debug evaluates its
+				// arguments eagerly, and this runs for every member an install adds.
+				if (CoWorldLog.isDebugEnabled()) {
+					CoWorldLog.debug("[install] entity added uuid={} type={} chunk={} tracked={}",
+						member.entity().getUUID(), BuiltInRegistries.ENTITY_TYPE.getKey(member.entity().getType()),
+						member.entity().chunkPosition().x() + "," + member.entity().chunkPosition().z(),
+						level.getEntity(member.entity().getUUID()) == member.entity());
 				}
 				added.put(entry.getKey(), member.entity());
 				iterator.remove();
