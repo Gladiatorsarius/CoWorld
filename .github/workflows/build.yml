@@ -942,3 +942,61 @@ jobs:
           path: CoWorld/build/reports/pitest
           retention-days: 14
           if-no-files-found: ignore
+
+  reap-if-stalled:
+    # Insurance against a stall pattern, not a fix for one observed: no job has been seen past its ceiling, and
+    # the ceilings themselves are not enforced reliably on these runners. The scheduled run-watchdog workflow
+    # merged at 1b801554 and never fired once, so it is removed in this change, and the only bound left is a
+    # cancel from outside the stalled job. The limits below sit at main's own ceilings - check and mutation 2100,
+    # client-gametest and gametest 1800, everything else 900 - so a healthy job is never touched. This job lives
+    # exactly as long as the run and exits as soon as every sibling has finished.
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: cancel this run if a sibling job stops moving
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 55); do
+            sleep 60
+            gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | [.name, .status, (.started_at // "-")] | @tsv' > /tmp/jobs.tsv
+            now=$(date +%s)
+            stuck=''
+            active=0
+            while IFS=$'\t' read -r name status started; do
+              [ "$name" = 'reap-if-stalled' ] && continue
+              case "$status" in
+                in_progress|queued) active=$((active + 1)) ;;
+              esac
+              [ "$status" = 'in_progress' ] || continue
+              [ "$started" = '-' ] && continue
+              case "$name" in
+                mutation) limit=2100 ;;
+                client-gametest|gametest) limit=1800 ;;
+                check) limit=2100 ;;
+                *) limit=900 ;;
+              esac
+              age=$(( now - $(date -d "$started" +%s) ))
+              if [ "$age" -gt "$limit" ]; then
+                stuck="$stuck $name(age ${age}s, limit ${limit}s)"
+              fi
+            done < /tmp/jobs.tsv
+            if [ -n "$stuck" ]; then
+              echo "cancelling run $RUN_ID:$stuck"
+              gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/cancel" || true
+              exit 0
+            fi
+            if [ "$active" -eq 0 ]; then
+              echo 'every sibling job has finished'
+              exit 0
+            fi
+          done
+          echo 'nothing stalled after 55 minutes; leaving the run alone'
