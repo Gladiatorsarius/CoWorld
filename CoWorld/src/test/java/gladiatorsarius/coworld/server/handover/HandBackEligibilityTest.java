@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.server.handover;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -91,9 +92,14 @@ class HandBackEligibilityTest {
 	@Test
 	void aMemberTheAttemptRecordedNoGenerationForRefusesTheStop() {
 		// The generation map is what the attempt recorded per member; a member missing from it cannot be compared,
-		// and an uncomparable member is not one still committed to the source.
+		// and an uncomparable member is not one still committed to the source. The state has to be one where the
+		// source really owns both members, or the ownership check on the other member refuses first and the arm
+		// never decides anything.
+		handBack();
+		assertEquals(ALICE, ledger.ownership(WORLD, WEST).owner(), "the fixture must leave the members with the source");
+		assertEquals(ALICE, ledger.ownership(WORLD, EAST).owner(), "the fixture must leave the members with the source");
 		var partial = new OwnershipLedger.Offer(99L, UNIT, ALICE, OwnershipLedger.RealServer.INSTANCE,
-			Map.of(WEST, 11L), 100);
+			Map.of(WEST, ledger.ownership(WORLD, WEST).generation()), 100);
 
 		assertFalse(rule(Reason.ROUTINE).stillEligible(partial));
 	}
