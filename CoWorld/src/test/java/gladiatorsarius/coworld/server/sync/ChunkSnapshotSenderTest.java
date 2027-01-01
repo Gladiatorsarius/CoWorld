@@ -4,6 +4,7 @@ import gladiatorsarius.coworld.server.rejoin.ChunkHashComparer;
 import gladiatorsarius.coworld.server.syncorder.BackgroundSyncQueue;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -709,5 +710,42 @@ class ChunkSnapshotSenderTest {
 			"a player who moved did not replan from the ownership chunk");
 		assertEquals(second, new ChunkPos(stillNext.orElseThrow().x(), stillNext.orElseThrow().z()),
 			"a still player restarted the plan instead of carrying on");
+	}
+
+	@Test
+	void aHeldBackUnitSaysWhichUnitTookItsTurn() {
+		var chosen = new ChunkPos(2, 2);
+		var newer = new ChunkPos(3, 3);
+		var boundaries = Map.of(
+			chosen, new ChunkSnapshotSender.Boundary(10L, 3L, 0L),
+			newer, new ChunkSnapshotSender.Boundary(11L, 3L, 0L));
+		var sender = sender(chunk -> Optional.ofNullable(boundaries.get(chunk.position())),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(chosen, newer));
+
+			assertEquals("[sync] unit held back for a newer unit session=" + SESSION
+				+ " chunk=2,2 tick=10 version=3 newer=3,3 newer_tick=11 newer_version=3",
+				capture.lines().getFirst().message(), "the hold was not reported with the boundaries it compared");
+		}
+	}
+
+	@Test
+	void aUnitCarryingAnIdentityAnotherUnitCarriesSaysSo() {
+		var first = new ChunkPos(2, 2);
+		var second = new ChunkPos(3, 3);
+		var shared = UUID.randomUUID();
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}, List.of(shared)));
+
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(first));
+			sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(second));
+
+			assertEquals("[sync] unit carries an identity another unit carries session=" + SESSION
+				+ " uuid=" + shared + " chunk=3,3 tick=10 version=3 other=2,2 other_tick=10 other_version=3",
+				capture.lines().getFirst().message(), "a shared identity was not reported");
+		}
 	}
 }
