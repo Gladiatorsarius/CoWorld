@@ -279,7 +279,13 @@ public final class ManifestBuilder {
 		long modified = attributes.lastModifiedTime().toMillis();
 		byte[] hash = digestOf(file, attributes.size(), modified);
 		stamps.put(file, new Stamp(attributes.size(), modified));
-		return new RuntimeArtifact(name, attributes.size(), hash);
+		try {
+			return new RuntimeArtifact(name, attributes.size(), hash);
+		} catch (IllegalArgumentException exception) {
+			// The artifact's name is a manifest path like any entry's: a name the format refuses is an
+			// unsupported entry, so it leaves the builder as a SyncFailure instead of a crash.
+			throw SyncFailure.unsupported(exception.getMessage() + ": " + name, exception);
+		}
 	}
 
 	/** One file's digest, from the cache when this installation has not changed it since the digest was taken. */

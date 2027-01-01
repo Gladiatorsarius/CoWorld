@@ -77,6 +77,19 @@ class ManifestBuilderTest {
 	}
 
 	@Test
+	void rejectsAWindowsReservedRuntimeArtifactNameAsAnUnsupportedEntry() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp);
+		Path artifact = temp.resolve("CON.jar");
+		Files.writeString(artifact, "device name");
+		SelectedRoots reserved = new SelectedRoots(roots.roots(), artifact);
+
+		SyncFailure failure = assertThrows(SyncFailure.class, () -> new ManifestBuilder().build(reserved));
+
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+		assertTrue(failure.getMessage().contains("CON.jar"), failure.getMessage());
+	}
+
+	@Test
 	void rejectsAWindowsReservedNameAsAnUnsupportedEntry() throws Exception {
 		SelectedRoots roots = Fixtures.roots(temp);
 		Fixtures.write(roots.root(1).base(), "CON.jar", "device name");
