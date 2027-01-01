@@ -477,7 +477,7 @@ jobs:
         # server's in its own, and notices are public on the commit.
         if: always()
         run: |
-          { grep -hE '\[rejoin\] child digest' client-gametest.log 2>/dev/null | tail -5
+          { grep -hE '\[rejoin\] child digest' client-gametest.log client-gametest-attempt1.log 2>/dev/null | tail -5
             grep -hE '\[rejoin\] (differs|capture)' server.log 2>/dev/null | tail -5; } \
             | sed -e 's/%/%25/g' -e 's/\r//g' \
             | while IFS= read -r line; do echo "::notice::${line}"; done
