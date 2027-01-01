@@ -61,6 +61,17 @@ class CacheEvictionGuardTest {
 	}
 
 	@Test
+	void refusesACandidateAnotherGuardSelected() throws IOException, SyncFailure {
+		Files.createDirectories(uses.directory(FIRST));
+		CacheEvictionGuard other = new CacheEvictionGuard(root, uses, pins);
+
+		try (var candidate = guard.selectOldest().orElseThrow()) {
+			assertFalse(other.runIfCurrent(candidate, UNEXPECTED),
+				"a candidate belongs to the guard that selected it");
+		}
+	}
+
+	@Test
 	void refusesAPinAcquiredAfterSelection() throws IOException {
 		Files.createDirectories(uses.directory(FIRST));
 		Files.createDirectories(uses.directory(SECOND));
