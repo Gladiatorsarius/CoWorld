@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -55,6 +56,18 @@ class CanonicalChunkHasherTest {
 	}
 
 	/** Everything else in the canonical still counts: a chunk whose own state changed is not the same chunk. */
+	@Test
+	void aStringThatEndsExactlyAtTheRootIsWalked() {
+		// A value whose stated length is exactly the bytes that are left ends at the last byte, which is inside the
+		// root. Reading it as "past the end" would refuse a canonical the writer produces.
+		CanonicalWriter writer = new CanonicalWriter().rootCompound();
+		writer.putString("aaa", "end");
+		byte[] canonical = writer.end().toByteArray();
+
+		assertDoesNotThrow(() -> CanonicalChunkHasher.comparison(canonical),
+			"a string that ends exactly at the root was refused");
+	}
+
 	@Test
 	void theComparisonDigestIsTheDigestOfTheSameCaptureWithAZeroCounter() {
 		// Holding the counter out is exactly that: the same canonical hashed with its counter written as zero. Both
