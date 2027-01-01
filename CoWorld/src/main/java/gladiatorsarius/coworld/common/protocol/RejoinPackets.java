@@ -41,6 +41,17 @@ public final class RejoinPackets {
 	/** The vanilla serverbound custom payload limit a message of this kind has to stay inside. */
 	public static final int MAX_ENCODED_BYTES = 32 * 1024;
 	public static final int MAX_DIMENSION_CHARS = 256;
+	/**
+	 * How long a client waits for the child's cached-chunk answer before it leaves without one, in ticks.
+	 *
+	 * <p>It lives here because both ends have to agree on it and they are built from different source sets: the client
+	 * waits this long, and the child's own deadlines for a chunk it cannot resolve ({@code ChildChunkHashes}'
+	 * {@code HOLD_TIMEOUT_TICKS} and {@code UNPROBED_TIMEOUT_NANOS}) have to fall inside it. The child sends its answer
+	 * only when every chunk it was asked about is answered or given up, so a deadline past this number is a question
+	 * that can never be answered in time: run 53075665086 waited 300 ticks for an answer whose chunks were held for 400
+	 * and 20 s, answered 5, and left without one 16 times out of 19.
+	 */
+	public static final int ANSWER_WAIT_TICKS = 300;
 
 	private RejoinPackets() {
 	}

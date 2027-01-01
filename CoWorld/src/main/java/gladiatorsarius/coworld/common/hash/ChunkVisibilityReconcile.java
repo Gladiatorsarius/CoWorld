@@ -21,4 +21,12 @@ import net.minecraft.world.level.ChunkPos;
 public interface ChunkVisibilityReconcile {
 	/** Applies {@code status} to the chunk's entity sections and to the manager's own record of the chunk. */
 	void coworld$reconcileChunkVisibility(ChunkPos position, FullChunkStatus status);
+
+	/**
+	 * Test-only: hides a chunk from the entity manager, which unloads the entities it holds, so a game test can put a
+	 * chunk in the state an install has to wait for. There is no production caller: an install never hides a chunk, and
+	 * the name says which caller the entry exists for. The level's own next status notification makes the chunk visible
+	 * again, so the state lasts exactly as long as the test holds it.
+	 */
+	void coworld$hideChunkForTest(ChunkPos position);
 }

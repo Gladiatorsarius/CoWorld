@@ -29,4 +29,11 @@ public abstract class ServerLevelEntityVisibilityMixin implements ChunkVisibilit
 	public void coworld$reconcileChunkVisibility(ChunkPos position, FullChunkStatus status) {
 		entityManager.updateChunkStatus(position, status);
 	}
+
+	@Override
+	public void coworld$hideChunkForTest(ChunkPos position) {
+		// The manager's own visibility entry point with the lowest status: the chunk's entities leave the manager,
+		// which is the state a game test needs and the state an install has to wait for.
+		entityManager.updateChunkStatus(position, net.minecraft.world.level.entity.Visibility.HIDDEN);
+	}
 }

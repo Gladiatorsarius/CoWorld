@@ -90,4 +90,87 @@ class CachedChunkAnswersTest {
 		// would still agree with a summary that only ever had two non-zero.
 		assertEquals(3, new CachedChunkAnswers.Summary(1, 1, 1).settled());
 	}
+	/**
+	 * A declared chunk the server never answers is kept and lazy, not a lost declaration: docs/rejoin.md keeps a cached
+	 * chunk outside the active area lazy and hash-checks it when the player approaches, so the client has to be able to
+	 * say which chunks those are.
+	 */
+	@Test
+	void aDeclaredChunkTheServerNeverAnswersIsKeptAndLazy() {
+		declareAndInstall();
+		answers.declared(new RejoinPackets.ChunkHashes(session(), OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)))));
+
+		assertEquals(1, answers.keptLazy(OVERWORLD), "nothing answered it, and this client still holds the copy");
+	}
+
+	@Test
+	void anAnsweredChunkIsNoLongerKeptLazy() {
+		declareAndInstall();
+		answers.declared(new RejoinPackets.ChunkHashes(session(), OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)))));
+
+		answers.accept(OVERWORLD, List.of(
+			new RejoinPackets.Answer(CHUNK.x(), CHUNK.z(), RejoinPackets.Decision.REUSE)));
+
+		assertEquals(0, answers.keptLazy(OVERWORLD), "the server answered it, so it is settled rather than lazy");
+	}
+
+	@Test
+	void aDeclaredChunkWhoseDigestWentIsNotKeptLazy() {
+		declareAndInstall();
+		answers.declared(new RejoinPackets.ChunkHashes(session(), OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)))));
+		digests.changed(OVERWORLD, CHUNK);
+
+		assertEquals(0, answers.keptLazy(OVERWORLD),
+			"a chunk whose digest went is not a copy this client can stand behind, so it is not kept");
+	}
+
+	private static java.util.UUID session() {
+		return new java.util.UUID(0L, 1L);
+	}
+
+	/**
+	 * A declaration belongs to the session that sent it. A waiting set that outlived its session would count chunks this
+	 * connection never declared, and a chunk that is neither answered nor held would slip through the accounting on the
+	 * strength of an earlier join's leftovers.
+	 */
+	@Test
+	void aNewSessionsDeclarationStartsTheWaitingSetAgain() {
+		var other = new ChunkPos(CHUNK.x() + 1, CHUNK.z());
+		digests.received(OVERWORLD, CHUNK, digest(1));
+		digests.installed(OVERWORLD, CHUNK);
+		digests.received(OVERWORLD, other, digest(2));
+		digests.installed(OVERWORLD, other);
+		answers.declared(new RejoinPackets.ChunkHashes(new java.util.UUID(0L, 1L), OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)),
+				new RejoinPackets.Entry(other.x(), other.z(), digest(2)))));
+		assertEquals(2, answers.keptLazy(OVERWORLD), "both chunks of the first session's declaration are waiting");
+
+		answers.declared(new RejoinPackets.ChunkHashes(new java.util.UUID(0L, 2L), OVERWORLD,
+			List.of(new RejoinPackets.Entry(other.x(), other.z(), digest(2)))));
+
+		assertEquals(1, answers.keptLazy(OVERWORLD),
+			"the new session declared one chunk, so the earlier session's unanswered chunk is not counted");
+	}
+
+	@Test
+	void theMessagesOfOneSessionAddToTheSameWaitingSet() {
+		var other = new ChunkPos(CHUNK.x() + 1, CHUNK.z());
+		digests.received(OVERWORLD, CHUNK, digest(1));
+		digests.installed(OVERWORLD, CHUNK);
+		digests.received(OVERWORLD, other, digest(2));
+		digests.installed(OVERWORLD, other);
+		var session = new java.util.UUID(0L, 7L);
+
+		answers.declared(new RejoinPackets.ChunkHashes(session, OVERWORLD,
+			List.of(new RejoinPackets.Entry(CHUNK.x(), CHUNK.z(), digest(1)))));
+		answers.declared(new RejoinPackets.ChunkHashes(session, OVERWORLD,
+			List.of(new RejoinPackets.Entry(other.x(), other.z(), digest(2)))));
+
+		assertEquals(2, answers.keptLazy(OVERWORLD),
+			"a wide view distance sends one declaration as several messages, and they belong to one set");
+	}
+
 }

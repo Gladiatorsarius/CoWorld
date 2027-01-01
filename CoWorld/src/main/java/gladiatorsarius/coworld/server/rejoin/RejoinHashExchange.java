@@ -139,9 +139,28 @@ public final class RejoinHashExchange {
 		return Optional.of(Arrays.equals(declaredDigest, captureDigest) ? Decision.REUSE : Decision.REPLACEMENT);
 	}
 
+	/**
+	 * The chunks one session declared in this dimension and this server has not settled yet.
+	 *
+	 * <p>They are the session's pending work: a declared chunk is answered only from a capture this server sends for it,
+	 * so the plan has to reach it before the client can stop waiting. The snapshot chain takes them ahead of the view
+	 * square for that reason, beside the unit the session is preparing.
+	 */
+	public java.util.List<net.minecraft.world.level.ChunkPos> declared(UUID session, Identifier dimension) {
+		Objects.requireNonNull(dimension, "dimension");
+		Map<Key, byte[]> held = declared.get(session);
+		if (held == null || held.isEmpty()) return java.util.List.of();
+		var positions = new java.util.ArrayList<net.minecraft.world.level.ChunkPos>(held.size());
+		for (Key key : held.keySet()) {
+			if (key.dimension().equals(dimension)) {
+				positions.add(new net.minecraft.world.level.ChunkPos(key.x(), key.z()));
+			}
+		}
+		return java.util.List.copyOf(positions);
+	}
+
 	/** How many declared chunks one session is still holding for a capture. */
-	public int pending(UUID session) {
-		Map<Key, byte[]> held = declared.get(Objects.requireNonNull(session, "session"));
+	public int pending(UUID session) {		Map<Key, byte[]> held = declared.get(Objects.requireNonNull(session, "session"));
 		return held == null ? 0 : held.size();
 	}
 }

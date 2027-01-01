@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.hash.CanonicalChunkHasher;
+import gladiatorsarius.coworld.common.hash.CanonicalMemberDigests;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
@@ -237,6 +238,12 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 				CoWorldLog.debug("[rejoin] child hash capture refused chunk={},{} reason=size", position.getMinBlockX()
 					>> 4, position.getMinBlockZ() >> 4);
 				return Optional.empty();
+			}
+			if (CoWorldLog.isDebugEnabled()) {
+				// The real server logs the same members for the capture it compares against, so a chunk answered
+				// REPLACEMENT names the member that differs instead of only the fact that one does.
+				CoWorldLog.debug("[rejoin] child digest chunk={},{} members={}", position.x(), position.z(),
+					CanonicalMemberDigests.line(canonical));
 			}
 			return Optional.of(CanonicalChunkHasher.comparison(canonical));
 		} catch (RuntimeException refused) {

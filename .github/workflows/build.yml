@@ -469,6 +469,18 @@ jobs:
           grep -hE '\[sync\]' server.log 2>/dev/null | tail -9 \
             | sed -e 's/%/%25/g' -e 's/\r//g' \
             | while IFS= read -r line; do echo "::notice::${line}"; done
+      - name: show which member made a rejoin comparison differ
+        # A chunk the real server answered REPLACEMENT says only that two digests differ: a random tick, an entity, a
+        # due scheduled tick and a field the comparison should have held out all look the same from outside. The child
+        # reports the members of the copy it holds and the real server the members of its own capture, so the two lines
+        # for one chunk say which member it was. Both files are needed: the child's line is in the client log, the
+        # server's in its own, and notices are public on the commit.
+        if: always()
+        run: |
+          { grep -hE '\[rejoin\] child digest' client-gametest.log client-gametest-attempt1.log 2>/dev/null | tail -5
+            grep -hE '\[rejoin\] (differs|capture)' server.log 2>/dev/null | tail -5; } \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::notice::${line}"; done
       - name: summarise the ownership stage over the whole log
         # The claim rounds near the end of the log happen after the client has timed out and gone, so a tail of them
         # says nothing about the session that failed. This step reads the whole file and reports what a tail cannot:

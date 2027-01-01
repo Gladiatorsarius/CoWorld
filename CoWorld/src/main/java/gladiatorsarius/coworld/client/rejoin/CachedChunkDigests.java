@@ -116,6 +116,19 @@ public final class CachedChunkDigests {
 		return entries;
 	}
 
+	/**
+	 * Whether this client still holds the copy it declared for a chunk: a digest it received and the child installed.
+	 * That is what "kept and lazy" means for a chunk the server never answered - the copy is here, and the hash check
+	 * happens when the player's approach makes the chunk active (docs/rejoin.md: "Cached chunks outside the active area
+	 * stay lazy and can be stale. Hash-check them before they enter active use as the player approaches.").
+	 */
+	public boolean holds(Identifier dimension, ChunkPos position) {
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(position, "position");
+		Held existing = held.get(new Key(dimension, position.x(), position.z()));
+		return existing != null && existing.installed;
+	}
+
 	/** How many chunks this holds a digest for, declarable or not. */
 	public int size() {
 		return held.size();

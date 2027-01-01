@@ -6,10 +6,12 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import gladiatorsarius.coworld.client.cache.CacheDirectoryManager;
@@ -123,6 +125,28 @@ public final class ClientChain {
 	public static final String REJOIN_ASKED = "[rejoin] asked child for cached chunks";
 	public static final String REJOIN_ANSWERED = "[rejoin] child answered cached chunks";
 	public static final String REJOIN_DECLARED = "[rejoin] declared cached chunks";
+	/**
+	 * The handback asked the child which chunks it holds on the way out and stopped only once the answer was in, which
+	 * is what lets the next join declare before the real server sends anything.
+	 */
+	public static final String REJOIN_HAND_BACK_ANSWER = "[rejoin] handback went with the answer in hand answered=true";
+	/**
+	 * The handback waited its bound and stopped the child without an answer, which leaves the next join nothing to
+	 * declare. It is a failure with a cause of its own - a child gone or silent before the leave - not an ask that was
+	 * never made.
+	 */
+	public static final String REJOIN_HAND_BACK_NO_ANSWER = "[rejoin] handback went with the answer in hand answered=false";
+	/**
+	 * The real server settled what this client declared: how many of those chunks it keeps, replaces and cannot compare.
+	 * A reused chunk is never sent, so this line is the only proof that the rejoin kept it instead of sending it again.
+	 */
+	public static final String REJOIN_ANSWERS = "[rejoin] answers dimension=";
+	/**
+	 * How many of the declared chunks the server has not settled and this client still holds: kept and lazy, hash-checked
+	 * when the player approaches the chunk rather than replaced. docs/rejoin.md makes that the answer for a cached chunk
+	 * outside the active area, so a declaration is accounted for when it is either answered or kept this way.
+	 */
+	public static final String REJOIN_KEPT_LAZY = "[rejoin] declaration kept lazy dimension=";
 	/** The rejoin declaration is refused, on purpose, when the child runs a world this client generated. */
 	public static final String REJOIN_GENERATED_WORLD =
 		"[rejoin] no cached chunks asked for reason=child runs a generated world";
@@ -137,6 +161,11 @@ public final class ClientChain {
 	 * relay. That makes this the row a client test without a claim can prove, and the install the row a claim adds.
 	 */
 	public static final String CHILD_SNAPSHOT_RECEIVED = "[subserver] snapshot received chunk=";
+	/**
+	 * The child wrote its world while it runs. A rejoin reads that world, so this is the line that says a session has
+	 * left something behind: a child that installed a chunk but never wrote it leaves the next session nothing.
+	 */
+	public static final String CHILD_WORLD_SAVED = "[subserver] world saved while running";
 	public static final String CHILD_COMMIT = "[subserver] commit attempt=";
 	/**
 	 * The post-offer links, one child line each, in the order the transfer walks them: readiness for the unit it
@@ -184,7 +213,7 @@ public final class ClientChain {
 	 * How long a test's teardown waits for the child it launched to exit. A disconnect stops the child, and the next
 	 * test's join must not overlap that shutdown; a session that launched no child waits this long once and moves on.
 	 */
-	public static final int CHILD_EXIT_GRACE_TICKS = 200;
+	public static final int CHILD_EXIT_GRACE_TICKS = 600;
 
 	private ClientChain() {
 	}
@@ -690,10 +719,20 @@ public final class ClientChain {
 			this.appender = appender;
 		}
 
+		/**
+		 * The number this capture's appender is named with. Removing an appender removes every appender of that name, so
+		 * two captures that shared a name were never two captures: the short one {@link #leave} installs to watch the
+		 * child exit took the test's own capture with it when it closed, and every line after the first disconnect went
+		 * unseen. That is how a child that answered was reported as a child that never answered (run 52882713221: the
+		 * rejoin's answer was in the log, and the assertion that wanted it saw nothing).
+		 */
+		private static final AtomicInteger INSTALLED = new AtomicInteger();
+
 		public static Capture install() {
 			List<String> lines = new CopyOnWriteArrayList<>();
 			Logger root = (Logger) LogManager.getRootLogger();
-			AbstractAppender appender = new AbstractAppender("coworld-chain-gametest", null, null, true) {
+			AbstractAppender appender = new AbstractAppender(
+				"coworld-chain-gametest-" + INSTALLED.incrementAndGet(), null, null, true) {
 				@Override
 				public void append(LogEvent event) {
 					lines.add(event.getMessage().getFormattedMessage());
@@ -719,6 +758,19 @@ public final class ClientChain {
 			for (String line : lines) {
 				if (line.contains(needle)) {
 					return line;
+				}
+			}
+			return null;
+		}
+
+		/**
+		 * The newest captured line that contains {@code needle}, or null. A link a later connection repeats - an ask, a
+		 * declaration, an answer - is read from its latest line, because the earlier ones belong to the connection before.
+		 */
+		public String lastContaining(String needle) {
+			for (int index = lines.size() - 1; index >= 0; index--) {
+				if (lines.get(index).contains(needle)) {
+					return lines.get(index);
 				}
 			}
 			return null;
@@ -754,6 +806,22 @@ public final class ClientChain {
 			return index < 0 || index >= lines.size() ? null : lines.get(index);
 		}
 
+		/**
+		 * Every captured line at or after {@code from} that contains {@code needle}, in the order they were logged.
+		 *
+		 * <p>A link the real server answers one chunk at a time arrives as one line per chunk, so a wait that reads a
+		 * single line reads the first verdict and reports the rest as never settled.
+		 */
+		public List<String> allContainingFrom(String needle, int from) {
+			List<String> found = new ArrayList<>();
+			for (int index = Math.max(0, from); index < lines.size(); index++) {
+				if (lines.get(index).contains(needle)) {
+					found.add(lines.get(index));
+				}
+			}
+			return found;
+		}
+
 		/** The first captured line at or after {@code from} that contains {@code needle}, or null. */
 		public String firstContainingFrom(String needle, int from) {
 			for (int index = Math.max(0, from); index < lines.size(); index++) {
@@ -769,6 +837,20 @@ public final class ClientChain {
 			int seen = 0;
 			for (String line : lines) {
 				if (line.startsWith(prefix)) {
+					seen++;
+				}
+			}
+			return seen;
+		}
+
+		/**
+		 * How many captured lines contain {@code needle}, which is the count a child line needs: the client forwards the
+		 * child's own output with its own prefix in front, so such a line never starts with the child's text.
+		 */
+		public int countContaining(String needle) {
+			int seen = 0;
+			for (String line : lines) {
+				if (line.contains(needle)) {
 					seen++;
 				}
 			}

@@ -62,6 +62,14 @@ public final class ChildHashQuestions {
 	}
 
 	/**
+	 * Whether a question is still waiting for its answer, which is what the handback waits on when it asked on the way
+	 * out and what a caller reads to know an answer is still owed.
+	 */
+	public boolean pending() {
+		return !outstanding.isEmpty();
+	}
+
+	/**
 	 * One answer from the child.
 	 *
 	 * @return the dimension whose answer is now complete, or empty while something asked for is still outstanding

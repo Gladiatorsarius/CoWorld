@@ -17,6 +17,7 @@ import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
+import gladiatorsarius.coworld.server.sync.ChunkEntityLoad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
@@ -357,6 +358,21 @@ public final class SubServerSnapshotInstall {
 			// passes over every block row to change a handful of due times.
 			long offset = Math.subtractExact(snapshot.completedTick(), captureTick);
 			var wantedRoot = SnapshotAdapter.decodeRoot(snapshot.canonical(), limits, snapshot.dimension(), position);
+			if (ChunkEntityLoad.pending(level, position, wantedRoot)) {
+				// The chunk's own entities are not in the level yet and this snapshot carries members, so the entity
+				// replace would read a chunk that looks empty, add the snapshot's members beside copies of the
+				// destination's, and refuse the chunk for a count it created itself (run 53043957112: `count expected=1
+				// captured=16`, 510 item entities the scan never saw). Nothing is written and nothing compared, so this
+				// is the deferral the intake already has: the snapshot goes back to the front and the next tail tries
+				// again, bounded, and a chunk whose entities never load is abandoned with a warning rather than cycling
+				// forever. The question is asked in `ChunkEntityLoad`, which the hand-back member install asks too, so
+				// the ordering rule has one home. The same wait serves the cache round trip: a saved entity the engine
+				// loads after the install placed its own is refused one identity at a time (`UUID of added entity already
+				// exists`) in runs that pass, and both cases want that load finished before the set is replaced.
+				CoWorldLog.debug("[subserver] snapshot waits for the chunk's entities chunk={} tick={}",
+					snapshot.x() + "," + snapshot.z(), snapshot.completedTick());
+				return new Result(Outcome.PENDING_VERIFICATION, null, null);
+			}
 			boolean shifted = ScheduledTickClock.shift(wantedRoot, -offset);
 			// Only a due time that actually moved needs the bytes rewritten; without one the snapshot's own bytes are
 			// the clock-corrected bytes, and re-encoding them would be the same document at the cost of a full pass.
@@ -599,6 +615,19 @@ public final class SubServerSnapshotInstall {
 		 */
 		private final Map<Key, Integer> deferrals = new HashMap<>();
 		/**
+		 * Deferred snapshots that are waiting for a slot to try again in. They are not in {@link #waiting} and do not
+		 * count against {@link #capacity}: a chunk that cannot be read yet must not take room from the unit the client is
+		 * still trying to send, because that is the snapshot the whole chain is waiting on (run 53055053711: 184
+		 * `the intake is full` refusals across the view square, and the unit's own chunk refused 19 times behind them).
+		 */
+		private final Map<Key, SnapshotPackets.Snapshot> parked = new LinkedHashMap<>();
+		/**
+		 * Told how many snapshots are waiting whenever an arrival is refused because the queue is full. A full queue is
+		 * the one moment the client must hear about, and it happens on the link's reader thread, which is exactly when the
+		 * tail that would otherwise report it is busy installing.
+		 */
+		private final java.util.function.IntConsumer roomSink;
+		/**
 		 * How many tails a pending install may wait for the engine to publish its light. One verification runs per
 		 * tail, so this is also the number of ticks: a worker that never publishes must not hold a chunk forever.
 		 */
@@ -626,12 +655,18 @@ public final class SubServerSnapshotInstall {
 
 		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,
 				int capacity) {
+			this(ownership, offers, versions, capacity, null);
+		}
+
+		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,
+				int capacity, java.util.function.IntConsumer roomSink) {
 			this.ownership = Objects.requireNonNull(ownership, "ownership");
 			this.offers = Objects.requireNonNull(offers, "offers");
 			this.authority = ownedOrOffered(ownership, offers);
 			this.versions = Objects.requireNonNull(versions, "versions");
 			if (capacity < 1) throw new IllegalArgumentException("an intake needs room for one snapshot");
 			this.capacity = capacity;
+			this.roomSink = roomSink;
 		}
 
 		/** Whether this session is offered the snapshot's chunk, which is what makes it part of a unit being prepared. */
@@ -693,12 +728,18 @@ public final class SubServerSnapshotInstall {
 					if (!offered(session.get(), snapshot) || !makeRoomFor(session.get())) {
 						CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={}",
 							snapshot.x() + "," + snapshot.z(), "the intake is full");
+						var room = roomSink;
+						if (room != null) room.accept(waiting.size());
 						return false;
 					}
 				}
 				var held = pending.get(key);
 				var heldSnapshot = held == null ? null : snapshotOf(held.state());
 				if (heldSnapshot == null || newerThan(heldSnapshot, snapshot)) pending.remove(key);
+				// A parked snapshot for this chunk is superseded the same way a queued one is: a newer snapshot takes its
+				// place, and leaving both would install the older one after the newer one was refused.
+				var parkedHere = parked.get(key);
+				if (parkedHere != null && newerThan(parkedHere, snapshot)) parked.remove(key);
 				waiting.addLast(snapshot);
 				return true;
 			}
@@ -716,15 +757,51 @@ public final class SubServerSnapshotInstall {
 		public List<Attempt> drainAtTickTail(Installer installer) {
 			Objects.requireNonNull(installer, "installer");
 			var taken = new ArrayList<SnapshotPackets.Snapshot>();
+			var abandoned = new ArrayList<SnapshotPackets.Snapshot>();
 			synchronized (this) {
+				requeueParked(abandoned);
 				taken.addAll(waiting);
 				waiting.clear();
+			}
+			for (var snapshot : abandoned) {
+				ResidentChunkGeneralInstall.forgetLightRequeues(snapshot.dimension().toString(),
+					new ChunkPos(snapshot.x(), snapshot.z()));
+				CoWorldLog.warn("[subserver] snapshot abandoned after {} tails without a readable chunk={}",
+					MAX_VERIFY_ATTEMPTS, snapshot.x() + "," + snapshot.z());
 			}
 			var attempts = new ArrayList<Attempt>(taken.size());
 			for (var snapshot : taken) {
 				attempts.add(installOne(snapshot, installer));
 			}
 			return attempts;
+		}
+
+		/**
+		 * Gives parked snapshots the slots that are free at this tail. One that still finds no room counts a tail, and a
+		 * parked snapshot that spends the whole deferral budget without ever getting a slot is abandoned with the same
+		 * warning a deferred install gets: nothing may wait for room forever.
+		 */
+		private void requeueParked(List<SnapshotPackets.Snapshot> abandoned) {
+			var resumed = new ArrayList<SnapshotPackets.Snapshot>();
+			for (var iterator = parked.entrySet().iterator(); iterator.hasNext();) {
+				var entry = iterator.next();
+				if (waiting.size() + resumed.size() < capacity) {
+					iterator.remove();
+					resumed.add(entry.getValue());
+					continue;
+				}
+				int waited = deferrals.merge(entry.getKey(), 1, Integer::sum);
+				if (waited <= MAX_VERIFY_ATTEMPTS) continue;
+				iterator.remove();
+				deferrals.remove(entry.getKey());
+				abandoned.add(entry.getValue());
+			}
+			// Ahead of what arrived while it was parked, which is where a deferred snapshot used to go when it was put
+			// back at the front of the queue: the chunk it could not read is the one the chain has been waiting for the
+			// longest, and a newer snapshot for the same chunk still wins where every install passes.
+			for (int index = resumed.size() - 1; index >= 0; index--) {
+				waiting.addFirst(resumed.get(index));
+			}
 		}
 
 		/**
@@ -793,14 +870,16 @@ public final class SubServerSnapshotInstall {
 			Result result = installWith(installer, snapshot, catchUp);
 			var key = new Key(snapshot.dimension().toString(), position);
 			if (result != null && result.deferredBeforeReading()) {
-				// The chunk could not be read at this tail, so nothing was written and nothing compared: the snapshot
-				// goes back to the front of the intake for the next tail instead of being refused. Bounded like the
-				// verification wait, so a column the engine never publishes is abandoned with a warning rather than
-				// cycling forever.
+				// The chunk could not be read at this tail, so nothing was written and nothing compared: the snapshot is
+				// parked instead of refused, and it tries again at a later tail. It does not go back into the queue: a
+				// chunk that cannot be read yet would then hold a slot the client needs for the unit it is still sending,
+				// which is the snapshot the whole chain is waiting on (run 53055053711: 184 `the intake is full` refusals
+				// across the view square). Bounded like the verification wait, so a column the engine never publishes is
+				// abandoned with a warning rather than cycling forever.
 				int deferred;
 				synchronized (this) {
 					deferred = deferrals.merge(key, 1, Integer::sum);
-					if (deferred <= MAX_VERIFY_ATTEMPTS) waiting.addFirst(snapshot);
+					if (deferred <= MAX_VERIFY_ATTEMPTS) parked.put(key, snapshot);
 					else deferrals.remove(key);
 				}
 				if (deferred > MAX_VERIFY_ATTEMPTS) {

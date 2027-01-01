@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,6 +20,21 @@ class ChildHashQuestionsTest {
 
 	private final List<HashRelay.Request> asked = new ArrayList<>();
 	private final ChildHashQuestions questions = new ChildHashQuestions();
+
+	/**
+	 * The handback waits on exactly this: a question is pending until its dimension is answered, so the ask on the way
+	 * out holds the child open only as long as the answer is still owed.
+	 */
+	@Test
+	void aQuestionIsPendingUntilItsDimensionIsAnswered() {
+		assertFalse(questions.pending(), "nothing is outstanding before a question is asked");
+		questions.ask(area(OVERWORLD, 1), HashRelay.MAX_CHUNKS, asked::add);
+
+		assertTrue(questions.pending(), "a question nobody has answered is pending");
+		questions.answered(new HashRelay.Reply(OVERWORLD, List.of()));
+
+		assertFalse(questions.pending(), "the dimension's answer ends the wait");
+	}
 
 	@Test
 	void aNarrowAreaNamesEveryChunkOfItsSquare() {

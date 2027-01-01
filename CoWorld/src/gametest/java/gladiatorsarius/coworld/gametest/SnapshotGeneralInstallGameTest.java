@@ -278,6 +278,56 @@ public final class SnapshotGeneralInstallGameTest {
 	}
 
 	/**
+	 * An install into a chunk whose own entities are not loaded is not attempted at all: the entity replace reads the
+	 * level to decide which members leave, so an unloaded chunk reads as one that holds nothing and the install would
+	 * add the snapshot's members beside copies of the destination's own. Nothing is written, and the snapshot is left
+	 * for the next tail - which is the deferral the intake already retries.
+	 */
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void anInstallWaitsForAChunkWhoseEntitiesAreNotLoaded(GameTestHelper helper) {
+		var held = HeldChunk.of(helper);
+		var problem = new AtomicReference<String>();
+		var verdict = new AtomicReference<String>();
+		// The snapshot has to carry a member: the wait is owed only when the chunk is not entity-loaded and the
+		// snapshot itself carries entities, because an empty snapshot cannot create the duplicate count it guards.
+		var fixture = new AtomicReference<net.minecraft.world.entity.Entity>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (problem.get() != null || verdict.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				var ready = held.at(level);
+				if (ready.problem() != null) problem.set(ready.problem());
+				if (ready.chunk() == null) return;
+				var chunk = ready.chunk().getPos();
+				var stand = fixture.updateAndGet(known -> known != null && !known.isRemoved()
+					? known : stand(level, chunk, held.ground(3, 3) + 1, 3));
+				var staged = captureOrNull(level, ready.chunk(), withStands(level, chunk, stand));
+				if (staged == null) return;
+				if (held.settle(staged, LIMITS) != HeldChunk.Settle.READY) return;
+				// The chunk's own entities leave the manager, which is the state an install has to wait for. The level
+				// promotes the chunk again on its own, so the test holds the state only for this tail.
+				((gladiatorsarius.coworld.common.hash.ChunkVisibilityReconcile) level).coworld$hideChunkForTest(chunk);
+				if (level.areEntitiesLoaded(chunk.pack())) return;
+				var install = SubServerSnapshotInstall.install(level,
+					SubServerSnapshotInstall.ownership(owning(chunk, GENERATION)), snapshot(level, chunk, staged),
+					new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, List.of(), new SubServerChunkRandoms());
+				verdict.set(install.outcome() + " deferred=" + install.deferredBeforeReading() + " pending="
+					+ (install.pending() != null) + " installed=" + install.installed());
+			} catch (RuntimeException failure) {
+				problem.set(describe(failure));
+			}
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var seen = verdict.get();
+			helper.assertTrue(seen != null, "the install never ran on a chunk whose entities were hidden");
+			helper.assertTrue(seen.equals("PENDING_VERIFICATION deferred=true pending=false installed=false"),
+				"an install into a chunk whose entities are not loaded must not be attempted: " + seen);
+		});
+	}
+
+	/**
 	 * A member this level holds live in another chunk: moved by a snapshot that is provably newer, refused by one that
 	 * is not.
 	 *
@@ -757,9 +807,6 @@ public final class SnapshotGeneralInstallGameTest {
 		var problem = new AtomicReference<String>();
 		var replaced = new AtomicBoolean();
 		var settle = new AtomicReference<java.util.function.Supplier<ResidentChunkGeneralInstall.Outcome>>();
-		// The last thing the deferred verification said, so a run that never gets its verdict names the state it
-		// ended in instead of leaving "not run" to be read as a case that did nothing.
-		var lastVerdict = new AtomicReference<String>();
 		var probe = SnapshotTails.open(helper.getLevel(), VERDICT_TICKS - 20, level -> {
 			// The case has its answer once it recorded one: an install verdict, or a failure it will report.
 			if (problem.get() != null || !"not run".equals(outcome.get())) return true;
@@ -822,16 +869,6 @@ public final class SnapshotGeneralInstallGameTest {
 				}
 				var verdict = settle.get().get();
 				if (verdict == null) return false;
-				lastVerdict.set(verdict.name());
-				if (verdict == ResidentChunkGeneralInstall.Outcome.PENDING_VERIFICATION) {
-					// Not a verdict: the verification's own contract says the engine has not published this column's
-					// light yet, which is the state the live caller asks again for rather than a refusal. The answer
-					// this case is about is already decided above - the destination's queue was replaced and both
-					// rows read back - so a light the engine publishes a tail or two later costs the next tail and
-					// nothing else. Reading it here as the verdict is what made this case fail on a busy runner while
-					// the queue it is about was correct (runs 53029338646, 53036962926).
-					return false;
-				}
 				if (verdict != ResidentChunkGeneralInstall.Outcome.INSTALLED) {
 					outcome.set(verdict.name());
 					return true;
@@ -848,8 +885,7 @@ public final class SnapshotGeneralInstallGameTest {
 			probe.assertNoFailure(helper);
 			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
 			helper.assertTrue(replaced.get(), "the install never replaced the queue: " + outcome.get());
-			helper.assertTrue("INSTALLED".equals(outcome.get()),
-				"block event install: " + outcome.get() + " (last verdict " + lastVerdict.get() + ")");
+			helper.assertTrue("INSTALLED".equals(outcome.get()), "block event install: " + outcome.get());
 		});
 	}
 

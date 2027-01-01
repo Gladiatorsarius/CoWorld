@@ -42,8 +42,20 @@ public final class ChildChunkHashes {
 	public static final int MAX_HELD = 256;
 	/** The most chunks started in one tick: a load and a capture are not free, and the child has a tick to finish. */
 	public static final int LOADS_PER_TICK = 2;
-	/** How long a loaded chunk may wait for its capture before it is released and left out of the answer. */
-	public static final int HOLD_TIMEOUT_TICKS = 400;
+	/**
+	 * How long a loaded chunk may wait for its capture before it is released and left out of the answer, in wall time.
+	 *
+	 * <p>Inside {@link RejoinPackets#ANSWER_WAIT_TICKS} (about fifteen seconds at twenty ticks), because the child sends
+	 * its answer only when every chunk it was asked about is answered or given up: a hold that outlasts the client's wait
+	 * is a chunk that keeps the whole answer from arriving. It also drains the hold, which is what keeps
+	 * `holding + unprobed` from filling {@link #MAX_HELD} and refusing the asks the client is still waiting on.
+	 *
+	 * <p>Wall time and not ticks, for the reason the unprobed bound gives: the two clocks are not the same clock. The
+	 * client's wait is its own ticks, and a child that is installing is not ticking at twenty a second - run 53079906792
+	 * held its chunks past a 200-tick bound for the whole of a client's 300-tick wait and released none of them, because
+	 * two hundred of its ticks were longer than three hundred of the client's.
+	 */
+	public static final long HOLD_TIMEOUT_NANOS = 8_000_000_000L;
 	/**
 	 * How long a chunk may stay unprobed before the answer gives up on it, in wall time rather than ticks.
 	 *
@@ -51,9 +63,10 @@ public final class ChildChunkHashes {
 	 * against a tick count that starts again at zero, so it never reaches the bound and the answer it belongs to is
 	 * never sent. Run 52900845482 is that: four questions of sixty-four chunks stayed at `unknown=64` for the whole
 	 * session with no give-up line, the client was never answered, and it declared nothing. Wall time is the same
-	 * clock before and after a restart.
+	 * clock before and after a restart. It is also inside {@link RejoinPackets#ANSWER_WAIT_TICKS} for the reason the hold
+	 * is: an answer cannot arrive while one of its chunks is still waiting to be probed.
 	 */
-	public static final long UNPROBED_TIMEOUT_NANOS = 20_000_000_000L;
+	public static final long UNPROBED_TIMEOUT_NANOS = 8_000_000_000L;
 	/**
 	 * How much of one child tick a rejoin answer may spend capturing. A capture is a whole chunk written canonically,
 	 * so two of them can cost more than the tick has; this is the ceiling the answer is held to, and it is a constant
@@ -104,12 +117,12 @@ public final class ChildChunkHashes {
 		void send(HashRelay.Reply reply);
 	}
 
-	/** One asked-for chunk and the tick it was first held at. */
+	/** One asked-for chunk and when it was first held, by the clock rather than by a tick count. */
 	private static final class Held {
-		private final long since;
+		private final long sinceNanos;
 
-		private Held(long since) {
-			this.since = since;
+		private Held(long sinceNanos) {
+			this.sinceNanos = sinceNanos;
 		}
 	}
 
@@ -169,7 +182,7 @@ public final class ChildChunkHashes {
 			}
 			switch (source.exists(request.dimension(), position)) {
 				case PRESENT -> {
-					holding.put(position, new Held(tick));
+					holding.put(position, new Held(System.nanoTime()));
 					answer.waiting.add(position);
 					accepted++;
 				}
@@ -224,8 +237,7 @@ public final class ChildChunkHashes {
 			for (var asked : new ArrayList<>(answer.unprobed.entrySet())) {
 				ChunkPos position = asked.getKey();
 				long askedNanos = answer.askedAtNanos.getOrDefault(position, clock.getAsLong());
-				if (tick - asked.getValue() >= HOLD_TIMEOUT_TICKS
-					|| clock.getAsLong() - askedNanos >= UNPROBED_TIMEOUT_NANOS) {
+				if (clock.getAsLong() - askedNanos >= UNPROBED_TIMEOUT_NANOS) {
 					answer.unprobed.remove(position);
 					answer.askedAtNanos.remove(position);
 					// The chunk is given up on and left out of the answer, which is what an absent chunk is: the real
@@ -240,7 +252,7 @@ public final class ChildChunkHashes {
 					case PRESENT -> {
 						answer.unprobed.remove(position);
 						answer.askedAtNanos.remove(position);
-						holding.put(position, new Held(tick));
+						holding.put(position, new Held(clock.getAsLong()));
 						answer.waiting.add(position);
 					}
 					case ABSENT -> {
@@ -251,15 +263,17 @@ public final class ChildChunkHashes {
 					}
 				}
 			}
-			var still = new ArrayList<ChunkPos>(answer.waiting.size());
+			var still = new java.util.ArrayDeque<ChunkPos>(answer.waiting.size());
+			var unexamined = new ArrayList<ChunkPos>();
 			for (ChunkPos position : answer.waiting) {
-				if (budget == 0 || clock.getAsLong() - start >= budgetNanos) {
-					still.add(position);
-					continue;
-				}
 				Held state = holding.get(position);
 				if (state == null) continue;
-				if (tick - state.since >= HOLD_TIMEOUT_TICKS) {
+				// Expiry is decided for every waiting chunk on every tail and before the budget: it costs nothing, and a
+				// queue that only ever examined the head would never reach the rest. Run 53084050739 answered six chunks of
+				// about fifty and released none, because the first two in the queue could not be captured, took the whole
+				// per-tail allowance between them, and stayed at the head - the forty-odd behind them were never looked at,
+				// so none of them ever expired and the answer never completed.
+				if (clock.getAsLong() - state.sinceNanos >= HOLD_TIMEOUT_NANOS) {
 					// Nothing was produced in the whole hold window: give the chunk up rather than keep it loaded.
 					source.release(dimension, position);
 					holding.remove(position);
@@ -267,10 +281,16 @@ public final class ChildChunkHashes {
 						position.z());
 					continue;
 				}
+				if (budget == 0 || clock.getAsLong() - start >= budgetNanos) {
+					unexamined.add(position);
+					continue;
+				}
 				budget--;
 				Optional<byte[]> digest = source.digest(dimension, position);
 				if (digest.isEmpty()) {
-					still.add(position);
+					// To the back, not back where it was: a chunk that cannot be captured yet must not keep the tail's
+					// whole allowance to itself while the chunks behind it are never tried.
+					still.addLast(position);
 					continue;
 				}
 				answer.chunks.add(new HashRelay.Held(position.x(), position.z(), digest.get()));
@@ -279,7 +299,10 @@ public final class ChildChunkHashes {
 				captured++;
 			}
 			answer.waiting.clear();
-			answer.waiting.addAll(still);
+			// What this tail examined and could not capture goes behind what it never reached, so the next tail spends its
+			// allowance on chunks that have not been tried instead of on the same head again.
+			unexamined.addAll(still);
+			answer.waiting.addAll(unexamined);
 			if (answer.waiting.isEmpty() && answer.unprobed.isEmpty()) {
 				// Everything asked for is answered: one reply, and this dimension is done.
 				sends.send(new HashRelay.Reply(dimension, answer.chunks));

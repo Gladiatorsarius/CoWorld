@@ -47,6 +47,25 @@ class RejoinHashExchangeTest {
 	}
 
 	@Test
+	void theDeclaredChunksAreTheOnesStillWaitingForACapture() {
+		var second = new ChunkPos(3, 4);
+		exchange.join(SESSION, JOIN_TICK);
+		assertEquals(2, exchange.accept(SESSION, hashes(List.of(new Entry(CHUNK.x(), CHUNK.z(), digest(1)),
+			new Entry(second.x(), second.z(), digest(2)))), JOIN_TICK));
+
+		assertEquals(java.util.Set.of(CHUNK, second), java.util.Set.copyOf(exchange.declared(SESSION, OVERWORLD)));
+		assertTrue(exchange.declared(SESSION, Identifier.withDefaultNamespace("the_nether")).isEmpty(),
+			"a chunk declared in another dimension is not this dimension's pending work");
+
+		assertEquals(Decision.REPLACEMENT, exchange.settle(SESSION, OVERWORLD, CHUNK, digest(9), true).orElseThrow());
+
+		assertEquals(List.of(second), exchange.declared(SESSION, OVERWORLD),
+			"a settled chunk stops being work the plan owes the session");
+		assertTrue(exchange.declared(new UUID(0, 9), OVERWORLD).isEmpty(),
+			"a session that declared nothing has nothing pending");
+	}
+
+	@Test
 	void aChunkASubServerOwnsIsNeverReusedFromThisServersCopy() {
 		byte[] digest = digest(1);
 		declare(new Entry(CHUNK.x(), CHUNK.z(), digest));

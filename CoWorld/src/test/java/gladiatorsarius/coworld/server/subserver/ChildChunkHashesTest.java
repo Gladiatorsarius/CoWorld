@@ -20,6 +20,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ChildChunkHashesTest {
 	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
 
+	@Test
+	void everyDeadlineForAChunkFallsInsideTheClientsWaitForTheAnswer() {
+		// The child answers only when every chunk it was asked about is answered or given up, so a deadline past the
+		// client's wait is a question that can never be answered in time - run 53075665086 answered five chunks, left
+		// the client waiting 300 ticks, and the client went without an answer 16 times out of 19.
+		long clientWaitNanos = RejoinPackets.ANSWER_WAIT_TICKS * 50_000_000L;
+		assertTrue(ChildChunkHashes.HOLD_TIMEOUT_NANOS < clientWaitNanos,
+			"a held chunk may not outlast the client's wait: hold=" + ChildChunkHashes.HOLD_TIMEOUT_NANOS
+				+ "ns wait=" + clientWaitNanos + "ns");
+		assertTrue(ChildChunkHashes.UNPROBED_TIMEOUT_NANOS < clientWaitNanos,
+			"an unprobed chunk may not outlast the client's wait: unprobed="
+				+ ChildChunkHashes.UNPROBED_TIMEOUT_NANOS + "ns wait=" + clientWaitNanos + "ns");
+	}
+
 	private final Map<ChunkPos, ChildChunkHashes.Presence> onDisk = new HashMap<>();
 	private final Map<ChunkPos, byte[]> producible = new HashMap<>();
 	private final Set<ChunkPos> released = new HashSet<>();
@@ -82,12 +96,46 @@ class ChildChunkHashesTest {
 	}
 
 	@Test
+	void aChunkThatCannotBeCapturedDoesNotStarveTheOnesBehindIt() {
+		// The per-tail allowance is LOADS_PER_TICK. Two chunks that cannot be captured sit in front of one that can, so
+		// a queue that kept them at the head would spend the whole allowance on them every tail and never reach the
+		// third - run 53084050739 answered six chunks of about fifty and released none.
+		var stuckOne = new ChunkPos(1, 1);
+		var stuckTwo = new ChunkPos(2, 2);
+		var good = new ChunkPos(3, 3);
+		for (var position : List.of(stuckOne, stuckTwo, good)) onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
+		producible.put(good, digest(1));
+		hashes.accept(request(stuckOne, stuckTwo, good), 0);
+
+		assertEquals(0, hashes.tick(1, replies::add), "the allowance went on the two that cannot be captured");
+		assertEquals(1, hashes.tick(2, replies::add), "the next tail reaches the one behind them");
+		assertEquals(0, replies.size(), "the answer still waits for the two that are held");
+
+		// The held two expire on the wall clock, and only then does the answer go out - with the chunk that was captured.
+		long base = System.nanoTime();
+		long[] offset = {0};
+		hashes.tick(3, replies::add, Long.MAX_VALUE, () -> base + offset[0]);
+		offset[0] = ChildChunkHashes.HOLD_TIMEOUT_NANOS + 1;
+		hashes.tick(4, replies::add, Long.MAX_VALUE, () -> base + offset[0]);
+
+		assertEquals(1, replies.size(), "the answer went out once the ones that cannot be captured expired");
+		assertEquals(1, replies.getFirst().chunks().size(),
+			"the chunk behind the two that cannot be captured is answered");
+		assertEquals(good.x(), replies.getFirst().chunks().getFirst().x());
+	}
+
+	@Test
 	void aHoldThatNeverProducesIsReleasedAtTheTimeout() {
 		var position = new ChunkPos(5, 6);
 		onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
 		hashes.accept(request(position), 0);
+		// The hold is stamped on the wall clock, so the test moves that clock past the timeout rather than the tick.
+		long base = System.nanoTime();
+		long[] offset = {0};
 
-		assertEquals(0, hashes.tick(ChildChunkHashes.HOLD_TIMEOUT_TICKS, replies::add));
+		assertEquals(0, hashes.tick(1, replies::add, Long.MAX_VALUE, () -> base + offset[0]));
+		offset[0] = ChildChunkHashes.HOLD_TIMEOUT_NANOS + 1;
+		assertEquals(0, hashes.tick(2, replies::add, Long.MAX_VALUE, () -> base + offset[0]));
 		assertEquals(0, hashes.held());
 		assertTrue(released.contains(position));
 		assertEquals(1, replies.size(), "the answer goes out without the chunk that never arrived");
@@ -203,8 +251,10 @@ class ChildChunkHashesTest {
 		var position = new ChunkPos(13, 14);
 		onDisk.put(position, ChildChunkHashes.Presence.UNKNOWN);
 		hashes.accept(request(position), 0);
+		long base = System.nanoTime();
 
-		assertEquals(0, hashes.tick(ChildChunkHashes.HOLD_TIMEOUT_TICKS, replies::add));
+		assertEquals(0, hashes.tick(1, replies::add, Long.MAX_VALUE,
+			() -> base + ChildChunkHashes.UNPROBED_TIMEOUT_NANOS + 1));
 
 		assertEquals(1, replies.size(), "the answer goes out without the chunk nobody could place");
 		assertEquals(0, replies.getFirst().chunks().size());

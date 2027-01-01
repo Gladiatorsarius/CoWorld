@@ -237,6 +237,19 @@ public final class ResidentChunkGeneralInstall {
 			if (!expectedEntities.equals(capturedEntities)) {
 				CoWorldLog.info("[install] entities refused chunk={} detail={}", position.x() + "," + position.z(),
 					differingEntity(expectedEntities, capturedEntities));
+				// A captured set larger than the snapshot's is one of two things, and the refusal cannot say which: the
+				// entities the restore's scan never saw (so they were never in its leaving set), or entities it discarded
+				// whose discard has not reached the chunk's own set. Each live entity says which, by whether this install
+				// created it, whether it is marked removed, and whether the level's own lookup still finds it. Run
+				// 53036013314 refused twelve against two and left the reader guessing.
+				var installedIds = new HashSet<java.util.UUID>();
+				for (var entity : created) installedIds.add(entity.getUUID());
+				for (var entity : live) {
+					CoWorldLog.info("[install] entity at the refusal chunk={} uuid={} type={} from_install={}"
+						+ " removed={} findable={}", position.x() + "," + position.z(), entity.getUUID(),
+						String.valueOf(entity.getType()), installedIds.contains(entity.getUUID()), entity.isRemoved(),
+						level.getEntity(entity.getUUID()) != null);
+				}
 				return Outcome.REFUSED_ENTITIES;
 			}
 		} catch (RuntimeException failure) {

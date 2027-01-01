@@ -227,7 +227,8 @@ public final class SubServerAgent {
 	static final long DIRTY_SAVE_NANOS = 2_000_000_000L;
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
-		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY);
+		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY,
+			this::reportIntakeRoomNow);
 	/** A snapshot the client relayed in link-sized parts, reassembled before the intake sees it as one snapshot. */
 	private final SnapshotRelay.Assembler snapshotParts =
 		new SnapshotRelay.Assembler(SNAPSHOT_PARTS_IDLE_NANOS, System::nanoTime);
@@ -954,6 +955,20 @@ public final class SubServerAgent {
 	}
 
 	/**
+	 * Reports the intake room from the link's reader thread, when an arrival is refused because the queue is full.
+	 *
+	 * <p>The tail reports the same number on its own beat, and that is enough while the child is keeping up. It is not
+	 * enough when it is not: a tail installing a full queue is busy for as long as those installs take, which is exactly
+	 * the window in which the client keeps relaying into a queue that has no room. Run 53055053711 lost a prepare to it -
+	 * 184 refusals across the view square, the unit's own chunk refused 19 times behind them - with the child's last
+	 * report saying 63 of 64 free. This is the same fact, said at the moment it becomes false.
+	 */
+	private void reportIntakeRoomNow(int waiting) {
+		if (linkOut == null) return;
+		send(HandoverRelay.frame(new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY, waiting)));
+	}
+
+	/**
 	 * Writes this child's world at the tail, once per {@link #SAVE_INTERVAL_TICKS}. The chunks it installed are on disk
 	 * from this moment on, which is what a rejoin reads: a session that ends before its first save leaves the next one
 	 * nothing to reuse, and the partitions go with the chunks, in the same write.
@@ -1586,20 +1601,47 @@ public final class SubServerAgent {
 	 */
 	private SubServerHandBackStates.State captureHandBack(Identifier dimension, ChunkPos chunk, long completedTick) {
 		ServerLevel level = levelFor(dimension);
-		if (level == null || level.isHandlingTick() || level.getGameTime() != completedTick) return null;
-		var boundary = completedBoundary(dimension, chunk).filter(at -> at.completedTick() == completedTick);
-		if (boundary.isEmpty()) return null;
+		if (level == null) return refuseHandBack(chunk, completedTick, "no level for the dimension");
+		if (level.isHandlingTick()) return refuseHandBack(chunk, completedTick, "the level is handling a tick");
+		if (level.getGameTime() != completedTick) {
+			return refuseHandBack(chunk, completedTick, "the level's clock is not at the tick game_time=" + level.getGameTime());
+		}
+		var boundary = completedBoundary(dimension, chunk).orElse(null);
+		if (boundary == null) {
+			// A chunk whose producer never completed a tick has no version to hand back, and the receiving side has
+			// nothing to compare: it is the one case that cannot be captured at all (run 53068139252: 6124 of 11209
+			// refusals). The other half, a boundary at an earlier tick, is not a refusal - see below.
+			return refuseHandBack(chunk, completedTick, "the chunk has no completed boundary to hand back");
+		}
 		LevelChunk loaded = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
-		if (loaded == null) return null;
+		if (loaded == null) return refuseHandBack(chunk, completedTick, "the chunk is not resident");
 		try {
 			byte[] canonical = ChunkSnapshotCapture.captureAtTickTail(level, loaded, completedTick,
 				entitiesOf(level, chunk), randoms.partitions(dimension));
-			return new SubServerHandBackStates.State(canonical, boundary.get().version());
+			// The state carries the boundary's own version, which may belong to an earlier tick than this capture. That is
+			// deliberate: the receiving side reads the version as a monotonic number, takes its clock offset from the
+			// capture tick, and records the pair as the member's frontier - it never reads the version's own tick. A chunk
+			// that stopped producing before this tail is exactly the chunk a leaving unit still has to hand back, and the
+			// stop path already carries each member's own tick for the same reason rather than one tick for all of them.
+			return new SubServerHandBackStates.State(canonical, boundary.version());
 		} catch (PublishedLightGate.Busy busy) {
-			return null;
+			return refuseHandBack(chunk, completedTick, "the engine holds the light publication gate");
 		} catch (RuntimeException refused) {
-			return null;
+			return refuseHandBack(chunk, completedTick, "the capture threw " + refused.getMessage());
 		}
+	}
+
+	/**
+	 * Says why one member's state could not be captured, and answers the null the hand-back reads as "not this tail".
+	 *
+	 * <p>Without it the caller only ever logs {@code the chunk cannot be captured at that tick}, which is true of five
+	 * different faults and hides which one is in play: run 53058503324 logged it 5157 times over ~60 chunks and could
+	 * not say whether the clock, a boundary, residency or the light gate was the reason.
+	 */
+	private static SubServerHandBackStates.State refuseHandBack(ChunkPos chunk, long completedTick, String reason) {
+		CoWorldLog.debug("[subserver] hand-back capture refused chunk={} tick={} reason={}",
+			chunk.x() + "," + chunk.z(), completedTick, reason);
+		return null;
 	}
 
 	/** The reply path for one frozen stop: the rules live there, so a test can drive them. */
