@@ -894,4 +894,35 @@ class EntityTransferCoordinatorTest {
 			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
 		}
 	}
+
+	@Test
+	void theLastAttemptOfAGroupSaysItWasAbandoned() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 39, horseAndRider(), committed, states(true));
+		var offloaded = committed.owns(new ChunkPos(0, 0), OFFLOADED);
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			long tick = 40;
+			for (int attempt = 1; attempt <= 4; attempt++) {
+				assertEquals(1, coordinator.tick(OVERWORLD, tick, horseAndRider(), offloaded, states(true)));
+				assertTrue(coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, tick, tick,
+					new SubServer(SESSION)));
+				tick += EntityTransferCoordinator.RETRY_TICKS;
+			}
+			assertEquals(0, coordinator.tick(OVERWORLD, tick - 10, new Roster(), offloaded, states(true)));
+			assertEquals(1, coordinator.tick(OVERWORLD, tick, horseAndRider(), offloaded, states(true)));
+			assertTrue(coordinator.failed(delivery.sent.getLast().attemptId(), OVERWORLD, LEAD, 7, tick, tick,
+				new SubServer(SESSION)));
+
+			assertEquals(List.of("INFO [entity] group abandoned dimension=minecraft:overworld lead=" + LEAD
+				+ " reason=refused"),
+				capture.lines().stream().map(Object::toString).filter(line -> line.contains("abandoned")).toList(),
+				"the last attempt of a group was not reported as abandoned: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
 }
