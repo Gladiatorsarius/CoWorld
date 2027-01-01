@@ -14,9 +14,11 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityFluidInteraction;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.raid.Raid;
 import net.minecraft.world.entity.LivingEntity;
@@ -60,7 +62,8 @@ public final class EntityCapture {
 
 	private static FieldAccessor firstTick;
 	private static FieldAccessor speedModifier;
-	private static AdapterAccessor.MethodAccessor updateFluidInteraction;
+	private static FieldAccessor fluidInteraction;
+	private static FieldAccessor wasTouchingWater;
 	private static FieldAccessor navigationPath;
 	private static FieldAccessor mobTarget;
 	private static FieldAccessor creeperSwell;
@@ -86,8 +89,9 @@ public final class EntityCapture {
 		creeperOldSwell = AdapterAccessor.field(SITE, Creeper.class, "oldSwell", int.class);
 		speedModifier = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "speedModifier", double.class);
 		navigationPath = AdapterAccessor.field(NAVIGATION_SITE, PathNavigation.class, "path", Path.class);
-		updateFluidInteraction = AdapterAccessor.method(FLUID_SITE, Entity.class, "updateFluidInteraction",
-			boolean.class);
+		fluidInteraction = AdapterAccessor.field(FLUID_SITE, Entity.class, "fluidInteraction",
+			EntityFluidInteraction.class);
+		wasTouchingWater = AdapterAccessor.field(FLUID_SITE, Entity.class, "wasTouchingWater", boolean.class);
 		verified = true;
 	}
 
@@ -270,20 +274,29 @@ public final class EntityCapture {
 	}
 
 	/**
-	 * Give a created entity the fluid state its own first tick would compute, so state derived from its surroundings is
-	 * what the world says rather than the entity's default.
+	 * Give a created entity the fluid state its own first tick would compute - the state, and nothing else a tick would
+	 * do with it.
 	 *
 	 * <p>A zombie's drowning tracker is the case this exists for: it counts the ticks a zombie's eye has spent in water,
 	 * saves that count, and writes its not-afflicted value whenever the eye is not in water - so an entity that has not
 	 * computed its fluid state saves the count as absent. An entity created into water has not computed it, because that
 	 * is work its own first tick does, and the count the snapshot carried is lost - the install then refuses a correct
 	 * chunk for {@code InWaterTime expected=0 captured=-1} (run 53158621130).
-	 * The update is the one {@code Entity.baseTick} makes, called here before the entity is added and before anything
-	 * compares it, and it fixes every field derived from the entity's surroundings the same way.
+	 *
+	 * <p>Only the state. {@code Entity.updateFluidInteraction} computes it and then does three things a tick does with
+	 * it, all of which a created entity must not do: it plays a splash effect and spawns its particle burst, which draws
+	 * from the entity's own {@code RandomSource}; it pushes the entity along the fluid's current when
+	 * {@code isPushedByFluid()}; and it resets the fall distance. Creation is not a tick, so a copy that performed them
+	 * arrived at the comparison with a moved random stream and a moved velocity - a glow squid refused for
+	 * {@code random.seed} after exactly the 112 draws of its splash burst, and a falling block for {@code Motion} pushed
+	 * one step by the water it fell through. The state itself is the interaction's own update plus the flag
+	 * {@code isInWater} answers from, which is what this sets.
 	 */
 	public static void refreshFluidState(Entity entity) {
 		ensureVerified();
-		updateFluidInteraction.invoke(entity);
+		var interaction = (EntityFluidInteraction) fluidInteraction.get(entity);
+		interaction.update(entity, !entity.isPushedByFluid());
+		wasTouchingWater.set(entity, interaction.isInFluid(FluidTags.WATER));
 		entity.updateSwimming();
 	}
 
