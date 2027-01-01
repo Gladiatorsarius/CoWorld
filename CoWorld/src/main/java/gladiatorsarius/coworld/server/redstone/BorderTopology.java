@@ -163,7 +163,8 @@ public final class BorderTopology {
         private final Map<Boundary, Boolean> connected = new HashMap<>();
         /**
          * The chunks whose ownership answer was behind the stamp they carry and was reported, so one line is written
-         * per chunk and episode instead of on every ask. Cleared when the stamp moves forward, which starts a new one.
+         * per chunk and episode instead of on every ask. Any re-stamp of the chunk clears it, whether the generation
+         * moved forward or a block change revised the chunk, because that starts a new episode.
          */
         private final Set<Chunk> behind = new HashSet<>();
         /** The last revision number handed out in this dimension; a block change moves it, the tracked set does not. */
@@ -272,8 +273,8 @@ public final class BorderTopology {
                 // The oracle answered a generation the graph already moved past. The stamp is kept, because a revision
                 // below it would leave the store and the graph disagreeing about the same chunk, and the answer is said
                 // once so a wrong oracle can be found instead of being silently ignored.
-                CoWorldLog.debug("[redstone] ownership answer behind the stamp dimension={} chunk={} stamp={} answer={}",
-                    dimension, chunk, current.generation(), generation);
+                CoWorldLog.debug("[redstone] ownership answer behind the stamp dimension={} chunk={},{} stamp={} answer={}",
+                    dimension, chunk.x(), chunk.z(), current.generation(), generation);
             }
             return current;
         }
