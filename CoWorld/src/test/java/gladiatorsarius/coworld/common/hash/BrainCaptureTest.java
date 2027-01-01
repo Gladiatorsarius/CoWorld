@@ -43,6 +43,18 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void aMemoryTheCaptureDoesNotCarryIsErasedOnRestore() {
+		TestBrain source = new TestBrain(MemoryMap.EMPTY);
+		TestBrain restored = new TestBrain(MemoryMap.EMPTY);
+		restored.setMemory(MemoryModuleType.ATTACK_COOLING_DOWN, true);
+
+		restoreOverlay(source, restored);
+
+		assertTrue(restored.getMemory(MemoryModuleType.ATTACK_COOLING_DOWN).isEmpty(),
+			"a memory the capture does not carry has to be erased on restore, not left behind");
+	}
+
+	@Test
 	void vanillaBrainRoundTripLosesActiveActivities() {
 		TestBrain source = new TestBrain(MemoryMap.EMPTY);
 		source.getActiveActivities().add(Activity.WORK);
