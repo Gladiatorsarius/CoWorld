@@ -292,9 +292,9 @@ pitest {
 	mutationThreshold = 100
 	// No class is excluded. Four comparisons are excluded by method, and each one's argument is written beside it in
 	// BandTokens: a comma that can never sit at the start of a pair or on the closing bracket, a name-value pair whose
-	// '=' can never be its last character, a loop whose start always overshoots its end, and a token bound no canonical
-	// token comes near. Every boundary mutant of those comparisons is equivalent to the original, so naming the helper
-	// keeps the threshold honest instead of lowering it for a package.
+	// '=' can never be its last character, a loop whose trailing-comma exit refuses the token one step later either
+	// way, and a token bound no canonical token comes near. Every boundary mutant of those comparisons is equivalent
+	// to the original, so naming the helper keeps the threshold honest instead of lowering it for a package.
 	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound']
 	failWhenNoMutations = true
 }
