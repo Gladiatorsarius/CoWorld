@@ -47,6 +47,20 @@ public final class EntityRestoreCore {
 	 * result is not the entity the data names.
 	 */
 	public static Optional<Entity> create(ServerLevel level, UUID member, Identifier typeId, CompoundTag data) {
+		return create(level, member, typeId, data, uuid -> null);
+	}
+
+	/**
+	 * The same restore, with the identities a member's saved state names resolved through {@code targets}.
+	 *
+	 * <p>A mob's target, its attack memory, its look target and the entities in its visibility memory are pointers to
+	 * other entities, and the adapter's rule is that they are resolved against the members staged in this attempt and
+	 * the destination entities that are staying - never a copy this install is about to remove - and that a missing
+	 * one declines the install (docs/adapter.md). The caller is the only place that knows which entities those are.
+	 */
+	public static Optional<Entity> create(ServerLevel level, UUID member, Identifier typeId, CompoundTag data,
+			java.util.function.Function<UUID, ? extends Entity> targets) {
+		Objects.requireNonNull(targets, "targets");
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(member, "member");
 		Objects.requireNonNull(typeId, "typeId");
@@ -59,7 +73,7 @@ public final class EntityRestoreCore {
 		if (!problems.isEmpty() || created.isEmpty()) return Optional.empty();
 		var entity = created.get();
 		if (!entity.getUUID().equals(member) || entity.level() != level || entity.isRemoved()) return Optional.empty();
-		EntityCapture.restoreOverlay(data, entity, uuid -> null);
+		EntityCapture.restoreOverlay(data, entity, targets);
 		// The entity's fluid state is what its surroundings say, not what a freshly constructed entity assumes: a mob
 		// created into water has not computed it, so state saved from that computation reads as absent (a zombie's
 		// drowning count is saved as -1 whenever its eye is not in water), and the install refuses the chunk for a field
