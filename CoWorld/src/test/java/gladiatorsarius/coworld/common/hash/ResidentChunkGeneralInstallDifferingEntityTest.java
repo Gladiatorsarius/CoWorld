@@ -1,5 +1,6 @@
 package gladiatorsarius.coworld.common.hash;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -33,6 +34,31 @@ class ResidentChunkGeneralInstallDifferingEntityTest {
 		data.put("attributes", attributes);
 		var row = new CompoundTag();
 		row.putString("uuid", uuid);
+		row.put("data", data);
+		return row;
+	}
+
+	@Test
+	void theRefusalNamesNoMorePathsThanTheBudgetAllows() {
+		// One refusal names at most DIFFERING_PATHS paths, and what the first key spends is what the next key no
+		// longer has. Here the first key names four, so the second may name two.
+		String detail = ResidentChunkGeneralInstall.differingEntity(rows(budgeted(1)), rows(budgeted(2)));
+
+		assertEquals(6, detail.split("expected=", -1).length - 1,
+			"the refusal did not stop at the path budget: " + detail);
+	}
+
+	private static CompoundTag budgeted(int value) {
+		var first = new CompoundTag();
+		for (int key = 0; key < 4; key++) first.putInt("a" + key, value);
+		var second = new CompoundTag();
+		for (int key = 0; key < 5; key++) second.putInt("b" + key, value);
+		var data = new CompoundTag();
+		data.putString("id", "minecraft:zombie");
+		data.put("first", first);
+		data.put("second", second);
+		var row = new CompoundTag();
+		row.putString("uuid", "a");
 		row.put("data", data);
 		return row;
 	}
