@@ -11,7 +11,9 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -166,6 +168,55 @@ class PlayerStateInstallTest {
 		assertEquals(PlayerStateInstall.Result.REFUSED_UNREADABLE, result);
 		assertEquals(0, player.writes, "an unreadable transfer is refused before anything is written");
 		assertEquals(before, player.state);
+	}
+
+	@Test
+	void anAppliedTransferNamesItsSessionAndClearingForgetsEveryone() {
+		var player = new FakePlayer(current());
+		install.install(transfer(1L, playerState(), cursor()), player);
+
+		assertEquals(java.util.Optional.of(SESSION), install.sessionOf(PLAYER));
+		assertEquals(java.util.Optional.empty(), install.sessionOf(new UUID(0, 99)));
+
+		install.clear();
+
+		assertEquals(0, install.remembered(), "a cleared install still holds a player");
+		assertEquals(java.util.Optional.empty(), install.sessionOf(PLAYER));
+	}
+
+	@Test
+	void aRollbackThatAlsoFailsKeepsTheFirstFailureAsSuppressed() {
+		var first = new IllegalStateException("the player could not be written");
+		var second = new IllegalStateException("the player could not be put back");
+		var target = new PlayerStateInstall.Target() {
+			private int writes;
+
+			@Override
+			public PlayerStateRead.State state() {
+				return current();
+			}
+
+			@Override
+			public void restore(PlayerStateRead.State next) {
+				throw writes++ == 0 ? first : second;
+			}
+		};
+
+		var thrown = assertThrows(IllegalStateException.class,
+			() -> install.install(transfer(1L, playerState(), cursor()), target));
+
+		assertSame(second, thrown.getCause(), "the failure that could not be rolled back is not the cause");
+		assertArrayEquals(new Throwable[] {first}, thrown.getCause().getSuppressed(),
+			"the failure being rolled back was not kept as suppressed");
+	}
+
+	@Test
+	void thePlainStateConvenienceCarriesItsFields() {
+		var state = PlayerStateInstall.state(tag("mark"), cursor(), 1.5, 2.5, 3.5);
+
+		assertEquals("mark", state.savedData().getString("mark").orElseThrow());
+		assertEquals(1.5, state.velocityX());
+		assertEquals(3.5, state.velocityZ());
 	}
 
 	private static PlayerStateRead.State current() {
