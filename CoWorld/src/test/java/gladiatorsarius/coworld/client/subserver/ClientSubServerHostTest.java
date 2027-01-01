@@ -27,6 +27,15 @@ class ClientSubServerHostTest {
 	@TempDir
 	Path temp;
 
+	/**
+	 * How long the harness lets a launch take. The fake child announces its port and answers the handshake the moment it
+	 * is asked, so nothing here is waiting on a real child: the budget only has to outlast a stalled scheduler. It did
+	 * not, at 2,000 ms for the announcement and 1,000 ms for the connect, and the same test failed intermittently under
+	 * PIT's loaded minion - once killing the main push build's mutation job and once the staged build's - while passing
+	 * everywhere else. No test proves anything through these numbers, so they are generous rather than tuned.
+	 */
+	private static final long LAUNCH_BUDGET_MILLIS = 20_000;
+
 	private final List<String> log = new java.util.concurrent.CopyOnWriteArrayList<>();
 	private final ByteArrayOutputStream outbound = new ByteArrayOutputStream();
 
@@ -328,7 +337,7 @@ class ClientSubServerHostTest {
 		AtomicReference<FakeChild> process = new AtomicReference<>(child);
 		ClientSubServerHost host = new ClientSubServerHost(
 			plan -> new SubServerProcess(plan, (command, directory) -> process.get(), log::add,
-				new SubServerProcess.Limits(2_000, 20), (condition, timeoutMillis) -> {
+				new SubServerProcess.Limits(LAUNCH_BUDGET_MILLIS, 20), (condition, timeoutMillis) -> {
 					long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
 					while (System.nanoTime() < deadline) {
 						if (condition.getAsBoolean()) {
@@ -339,7 +348,7 @@ class ClientSubServerHostTest {
 					return condition.getAsBoolean();
 				}),
 			(port, token, timeout) -> SubServerTransport.over(openLink(), outbound, token),
-			log::add, 1_000);
+			log::add, LAUNCH_BUDGET_MILLIS);
 		if (withSession) {
 			host.session(new java.util.UUID(0L, 0xAA));
 		}
@@ -350,7 +359,7 @@ class ClientSubServerHostTest {
 		AtomicReference<FakeChild> process = new AtomicReference<>(child);
 		return new ClientSubServerHost(
 			plan -> new SubServerProcess(plan, (command, directory) -> process.get(), log::add,
-				new SubServerProcess.Limits(2_000, 20), (condition, timeoutMillis) -> {
+				new SubServerProcess.Limits(LAUNCH_BUDGET_MILLIS, 20), (condition, timeoutMillis) -> {
 					long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
 					while (System.nanoTime() < deadline) {
 						if (condition.getAsBoolean()) {
@@ -361,7 +370,7 @@ class ClientSubServerHostTest {
 					return condition.getAsBoolean();
 				}),
 			(port, token, timeout) -> SubServerTransport.over(openLink(), outbound, token),
-			log::add, 1_000);
+			log::add, LAUNCH_BUDGET_MILLIS);
 	}
 
 	private SubServerRuntime.Plan planWithPin(java.util.concurrent.atomic.AtomicBoolean pin) {
@@ -502,7 +511,7 @@ class ClientSubServerHostTest {
 		AtomicReference<FakeChild> process = new AtomicReference<>(child);
 		ClientSubServerHost host = new ClientSubServerHost(
 			plan -> new SubServerProcess(plan, (command, directory) -> process.get(), log::add,
-				new SubServerProcess.Limits(2_000, 20), (condition, timeoutMillis) -> {
+				new SubServerProcess.Limits(LAUNCH_BUDGET_MILLIS, 20), (condition, timeoutMillis) -> {
 					long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
 					while (System.nanoTime() < deadline) {
 						if (condition.getAsBoolean()) {
@@ -513,7 +522,7 @@ class ClientSubServerHostTest {
 					return condition.getAsBoolean();
 				}),
 			(port, token, timeout) -> SubServerTransport.over(in, out, token),
-			log::add, 1_000);
+			log::add, LAUNCH_BUDGET_MILLIS);
 		if (withSession) {
 			host.session(new java.util.UUID(0L, 0xAA));
 		}
