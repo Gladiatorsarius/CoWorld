@@ -247,10 +247,12 @@ class ClientSubServerHostTest {
 		// itself never passes through the hand-back, so the lane has to hear the link close here or it keeps writing
 		// into a child that is gone: run 53124710495 asked a dead child for cached chunks nineteen seconds after it died.
 		var closed = new java.util.concurrent.atomic.AtomicInteger();
-		ClientSubServerHost host = host(FakeChild.announcing(1), true, linkWith(SubServerLink.failureFrame(5)));
+		HeldFrames link = new HeldFrames(SubServerLink.failureFrame(5));
+		ClientSubServerHost host = host(FakeChild.announcing(1), true, link.in());
 		host.onLinkClosed(closed::incrementAndGet);
 
 		assertTrue(host.start(plan()));
+		link.release();
 		await(() -> closed.get() > 0, "the installed link is dropped when the child ends by itself", 5_000_000_000L);
 
 		host.close();
