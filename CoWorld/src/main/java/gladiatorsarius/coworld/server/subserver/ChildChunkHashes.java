@@ -263,14 +263,16 @@ public final class ChildChunkHashes {
 					}
 				}
 			}
-			var still = new ArrayList<ChunkPos>(answer.waiting.size());
+			var still = new java.util.ArrayDeque<ChunkPos>(answer.waiting.size());
+			var unexamined = new ArrayList<ChunkPos>();
 			for (ChunkPos position : answer.waiting) {
-				if (budget == 0 || clock.getAsLong() - start >= budgetNanos) {
-					still.add(position);
-					continue;
-				}
 				Held state = holding.get(position);
 				if (state == null) continue;
+				// Expiry is decided for every waiting chunk on every tail and before the budget: it costs nothing, and a
+				// queue that only ever examined the head would never reach the rest. Run 53084050739 answered six chunks of
+				// about fifty and released none, because the first two in the queue could not be captured, took the whole
+				// per-tail allowance between them, and stayed at the head - the forty-odd behind them were never looked at,
+				// so none of them ever expired and the answer never completed.
 				if (clock.getAsLong() - state.sinceNanos >= HOLD_TIMEOUT_NANOS) {
 					// Nothing was produced in the whole hold window: give the chunk up rather than keep it loaded.
 					source.release(dimension, position);
@@ -279,10 +281,16 @@ public final class ChildChunkHashes {
 						position.z());
 					continue;
 				}
+				if (budget == 0 || clock.getAsLong() - start >= budgetNanos) {
+					unexamined.add(position);
+					continue;
+				}
 				budget--;
 				Optional<byte[]> digest = source.digest(dimension, position);
 				if (digest.isEmpty()) {
-					still.add(position);
+					// To the back, not back where it was: a chunk that cannot be captured yet must not keep the tail's
+					// whole allowance to itself while the chunks behind it are never tried.
+					still.addLast(position);
 					continue;
 				}
 				answer.chunks.add(new HashRelay.Held(position.x(), position.z(), digest.get()));
@@ -291,7 +299,10 @@ public final class ChildChunkHashes {
 				captured++;
 			}
 			answer.waiting.clear();
-			answer.waiting.addAll(still);
+			// What this tail examined and could not capture goes behind what it never reached, so the next tail spends its
+			// allowance on chunks that have not been tried instead of on the same head again.
+			unexamined.addAll(still);
+			answer.waiting.addAll(unexamined);
 			if (answer.waiting.isEmpty() && answer.unprobed.isEmpty()) {
 				// Everything asked for is answered: one reply, and this dimension is done.
 				sends.send(new HashRelay.Reply(dimension, answer.chunks));
