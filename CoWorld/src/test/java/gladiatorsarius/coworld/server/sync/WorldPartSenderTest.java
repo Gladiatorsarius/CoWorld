@@ -348,4 +348,87 @@ class WorldPartSenderTest {
 			() -> WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, noEntries(),
 				WorldPartSender.ofBytes(Map.of()), part -> { }, 32, Long.MAX_VALUE));
 	}
+
+	@Test
+	void aBudgetBelowOneIsRefused() throws Exception {
+		byte[] data = content(10);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+
+		assertThrows(IllegalArgumentException.class, () -> WorldPartSender.send(manifest(List.of(entry)), REVISION,
+			SESSION, noEntries(), WorldPartSender.ofBytes(Map.of(entry, data)), part -> { }, 32, 0L));
+	}
+
+	@Test
+	void aBudgetSmallerThanOnePartStillSendsThatPart() throws Exception {
+		byte[] data = content(70);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		var result = WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION, noEntries(),
+			WorldPartSender.ofBytes(Map.of(entry, data)), sent::add, 32, 10L);
+
+		assertEquals(1, result.parts(), "a budget smaller than a part must still move the transfer on");
+	}
+
+	@Test
+	void aHaveListNamingTheEntryJustPastTheEndIsRefused() throws Exception {
+		byte[] data = content(10);
+		WorldManifestEntry entry = entry(WorldRoot.WORLD, "level.dat", data);
+
+		assertThrows(SyncFailure.class, () -> WorldPartSender.send(manifest(List.of(entry)), REVISION, SESSION,
+			new WorldHave(new int[] {1}, new long[] {0}), WorldPartSender.ofBytes(Map.of(entry, data)),
+			part -> { }, 32, Long.MAX_VALUE));
+	}
+
+	@Test
+	void aSecondEntryThatExactlyFitsTheRoomIsSent() throws Exception {
+		byte[] first = content(32);
+		byte[] second = content(38);
+		WorldManifestEntry one = entry(WorldRoot.WORLD, "level.dat", first);
+		WorldManifestEntry two = entry(WorldRoot.DATAPACKS, "pack.zip", second);
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		var result = WorldPartSender.send(manifest(List.of(one, two)), REVISION, SESSION, noEntries(),
+			WorldPartSender.ofBytes(Map.of(one, first, two, second)), sent::add, 32, 70L);
+
+		assertEquals(List.of(0, 1, 1), sent.stream().map(SyncPackets.SyncWorldPart::entryIndex).toList(),
+			"parts sent: " + sent.size() + " result: " + result);
+		assertEquals(3, result.parts(), "an entry whose stored length is exactly the room left was not sent");
+	}
+
+	@Test
+	void aResumedEntryIsMeasuredFromWhereItResumes() throws Exception {
+		byte[] first = content(32);
+		byte[] second = content(40);
+		WorldManifestEntry one = entry(WorldRoot.WORLD, "level.dat", first);
+		WorldManifestEntry two = entry(WorldRoot.DATAPACKS, "pack.zip", second);
+		var have = new WorldHave(new int[] {1}, new long[] {10L});
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		WorldPartSender.send(manifest(List.of(one, two)), REVISION, SESSION, have,
+			WorldPartSender.ofBytes(Map.of(one, first, two, second)), sent::add, 32, 70L);
+
+		assertTrue(sent.stream().anyMatch(part -> part.entryIndex() == 1 && part.offset() == 10L),
+			"an entry resumed at ten bytes was not measured from there: " + sent.size() + " parts");
+	}
+
+
+	@Test
+	void anEntryAsLongAsTheWholeAnswerIsLeftForTheNextOne() throws Exception {
+		byte[] first = content(32);
+		byte[] second = content(100);
+		WorldManifestEntry one = entry(WorldRoot.WORLD, "level.dat", first);
+		WorldManifestEntry two = entry(WorldRoot.DATAPACKS, "pack.zip", second);
+		// The second entry resumes at ten bytes, so it has ninety left: more than the fifty-eight this answer has room
+		// for, and exactly the answer's whole budget, which is the boundary the sender has to treat as "not now".
+		var have = new WorldHave(new int[] {1}, new long[] {10L});
+		List<SyncPackets.SyncWorldPart> sent = new ArrayList<>();
+
+		var result = WorldPartSender.send(manifest(List.of(one, two)), REVISION, SESSION, have,
+			WorldPartSender.ofBytes(Map.of(one, first, two, second)), sent::add, 32, 90L);
+
+		assertEquals(List.of(0), sent.stream().map(SyncPackets.SyncWorldPart::entryIndex).toList(),
+			"an entry with ninety bytes left was started in an answer that could never carry it: " + result);
+	}
+
 }
