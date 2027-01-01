@@ -409,6 +409,17 @@ jobs:
             echo 'the client game tests failed; a run outside a pull request is not retried'
           fi
           exit 1
+      - name: show the server's handover lines when the client game tests fail
+        # The stop is decided on the server, and the one line that says why it has not gone out yet is written there:
+        # `[handover] stop still not requested attempt=... reason=...`. The assertion that fails quotes the child's log
+        # and the client's captured lines, so without this the clause that refused the stop never reaches the failure
+        # output - which is why ClaimHandoverClientGameTest's "final marker" step has read as an unnamed family for
+        # weeks while the answer sat in a file the job never printed.
+        if: failure()
+        run: |
+          grep -hE '\[handover\]' server.log 2>/dev/null | tail -20 \
+            | sed -e 's/%/%25/g' -e 's/\r//g' \
+            | while IFS= read -r line; do echo "::error::${line}"; done
       - name: capture the client run directory and its child logs
         # The client's own log is printed above, but the child it launches writes its own log under the run directory's
         # cache, and that file is where a link that never reached the child is visible: the client's log pump stops with
