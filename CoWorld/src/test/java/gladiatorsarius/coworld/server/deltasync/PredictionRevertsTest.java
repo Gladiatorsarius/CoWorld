@@ -31,6 +31,16 @@ class PredictionRevertsTest {
 	}
 
 	@Test
+	void aNonPositiveCapTakesNothingAndKeepsTheQueue() {
+		var reverts = new PredictionReverts();
+		reverts.revert(PLAYER, WORLD, new BlockPos(0, 70, 0));
+
+		assertEquals(0, reverts.drain(PLAYER, 0).size(), "a cap of zero takes nothing");
+		assertEquals(0, reverts.drain(PLAYER, -1).size(), "a nonsensical cap is refused rather than throwing");
+		assertEquals(1, reverts.queued(PLAYER), "nothing was dropped");
+	}
+
+	@Test
 	void refusesToQueueBeyondItsBound() {
 		var reverts = new PredictionReverts();
 		for (int x = 0; x < PredictionReverts.MAX_QUEUED; x++) {

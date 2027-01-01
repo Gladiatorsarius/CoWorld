@@ -65,10 +65,12 @@ public final class PredictionReverts {
 	 */
 	public List<Revert> drain(UUID player, int cap) {
 		var queue = queued.get(player);
-		if (queue == null || queue.isEmpty() || cap <= 0) {
+		if (queue == null || queue.isEmpty()) {
 			return List.of();
 		}
-		var taken = new ArrayList<Revert>(Math.min(cap, queue.size()));
+		// A cap of zero or less takes nothing, which the loop below already does, so there is no second guard for it:
+		// the capacity hint is clamped instead of the cap being refused.
+		var taken = new ArrayList<Revert>(Math.min(Math.max(cap, 0), queue.size()));
 		for (int i = 0; i < cap && !queue.isEmpty(); i++) {
 			taken.add(queue.removeFirst());
 		}
