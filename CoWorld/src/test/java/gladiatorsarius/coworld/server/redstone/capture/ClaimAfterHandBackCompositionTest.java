@@ -1,4 +1,4 @@
-package gladiatorsarius.coworld.server.arbitration;
+package gladiatorsarius.coworld.server.redstone.capture;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.arbitration.ClaimArbiter.Claimant;
@@ -18,7 +18,6 @@ import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
 import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import gladiatorsarius.coworld.server.redstone.VanillaRuleRegistry;
-import gladiatorsarius.coworld.server.redstone.capture.BorderBandCaptureDriver;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;

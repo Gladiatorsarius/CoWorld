@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 
 import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -86,9 +87,10 @@ class ConsolidationAfterOffloadCompositionTest {
         driver.markDirty(DIMENSION, BORDER);
         driver.tick(null);
 
-        var held = consolidation.holds();
-        assertEquals(1, held.size(), "the border joined a sub-server chunk to a real-server one, so the set is held");
-        assertEquals(unit(WEST, EAST), held.getFirst().unit());
+        assertEquals(1, consolidation.holds().size(),
+            "the border joined a sub-server chunk to a real-server one, so the set is held");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()),
+            "the hold is on exactly the whole set the border joined");
     }
 
     private void wire() {
