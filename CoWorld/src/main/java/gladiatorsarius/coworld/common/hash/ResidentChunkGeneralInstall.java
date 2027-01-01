@@ -190,10 +190,14 @@ public final class ResidentChunkGeneralInstall {
 			return Outcome.REFUSED_LIGHT;
 		}
 		var created = List.<Entity>of();
+		// The identities the entity replace took out of the level, for the refusal's own line: the comparison below runs
+		// after the replace and cannot ask it what it removed.
+		var leaving = new HashSet<java.util.UUID>();
 		try {
 			// The entities go last before verification: the destination's leave the level, the snapshot's arrive
 			// vehicle first, and an entity the snapshot does not carry is gone rather than merged.
-			var entityResult = SnapshotEntityRestore.replaceAtPausedTickTail(level, position, batch, entities, anchors);
+			var entityResult = SnapshotEntityRestore.replaceAtPausedTickTail(level, position, batch, entities, anchors,
+				leaving);
 			created = entityResult.installed();
 			if (!entityResult.replaced()) {
 				CoWorldLog.info("[install] entities refused chunk={} reason={} detail={}",
@@ -253,10 +257,16 @@ public final class ResidentChunkGeneralInstall {
 					// `age` is the entity's own tick count: a member this install created and that has ticked since is
 					// the state a lazily materialized attribute shows up in, and the refusal cannot say how long the
 					// difference had to appear.
+					// `at` and `leaving` are what tell the two supersets apart: a copy the restore took out and the level
+					// still reports is a removal that has not reached the chunk's own set, while one the removal step
+					// never had was never part of what this install replaced - and `at` says whether it is standing
+					// where the comparison looked for it.
 					CoWorldLog.info("[install] entity at the refusal chunk={} uuid={} type={} from_install={}"
-						+ " removed={} findable={} age={}", position.x() + "," + position.z(), entity.getUUID(),
-						String.valueOf(entity.getType()), installedIds.contains(entity.getUUID()), entity.isRemoved(),
-						level.getEntity(entity.getUUID()) != null, entity.tickCount);
+						+ " removed={} findable={} age={} at={} leaving={}", position.x() + "," + position.z(),
+						entity.getUUID(), String.valueOf(entity.getType()), installedIds.contains(entity.getUUID()),
+						entity.isRemoved(), level.getEntity(entity.getUUID()) != null, entity.tickCount,
+						entity.chunkPosition().x() + "," + entity.chunkPosition().z(),
+						leaving.contains(entity.getUUID()));
 				}
 				return Outcome.REFUSED_ENTITIES;
 			}
