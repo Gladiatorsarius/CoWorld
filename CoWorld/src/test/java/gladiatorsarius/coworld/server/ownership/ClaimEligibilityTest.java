@@ -515,6 +515,29 @@ class ClaimEligibilityTest {
             "the members a caller may report are the won unit's own, not an empty list");
     }
 
+    @Test
+    void aMemberTheTopologyCannotCorroborateRefusesTheHandoverAndIsNamedInTheRefusal() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var won = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var plain = won.sample();
+        var ahead = new HashMap<>(plain.members());
+        var member = ahead.keySet().iterator().next();
+        ahead.put(member, new MemberSample(new Revision(0, 99), false));
+        var uncorroborated = new Sample(plain.tick(), plain.unit(), ahead, plain.ownerPositions(),
+            plain.candidates(), plain.caughtUpSessions(), plain.awaySessions());
+        var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12),
+            ClaimEligibilityTest::claiming);
+        eligibility.remember(List.of(new Won(won.offer(), uncorroborated)));
+
+        assertEquals("member " + member.x() + "," + member.z() + " no longer rechecks", eligibility.refusal(won.offer()),
+            "a member whose sampled state the topology cannot corroborate refuses the handover, and the refusal "
+                + "names the member rather than reporting a destination or an occupied pin");
+    }
+
     private static Sample sample() {
         var revision = new Revision(0, 1);
         return new Sample(100, UNIT, Map.of(A, new MemberSample(revision, false), B, new MemberSample(revision, false)),
