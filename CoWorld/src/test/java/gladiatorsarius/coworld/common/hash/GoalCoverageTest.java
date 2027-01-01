@@ -125,6 +125,20 @@ class GoalCoverageTest {
 	}
 
 	@Test
+	void aRestoreDropsADisabledFlagTheSnapshotDoesNotCarry() throws AdapterAccessor.Mismatch {
+		GoalCoverage.verifySelectors();
+		GoalSelector source = selector(2);
+		var state = GoalCoverage.captureSelector(source);
+		GoalSelector destination = selector(2);
+		destination.disableControlFlag(Goal.Flag.JUMP);
+
+		GoalCoverage.restoreSelector(destination, state);
+
+		assertEquals(state, GoalCoverage.captureSelector(destination),
+			"a flag the selector had disabled before the restore and the snapshot does not carry has to be gone");
+	}
+
+	@Test
 	void restoresSelectorLocksAndDisabledFlags() throws AdapterAccessor.Mismatch {
 		GoalCoverage.verifySelectors();
 		GoalSelector source = selector(2);
