@@ -82,6 +82,37 @@ class ClaimRoundsTest {
     }
 
     @Test
+    void aSeamTowardAChunkThisServerOwnsButDoesNotTrackIsReportedAsUnreadable() {
+        // A neighbour this server retired but still owns is not the region edge: no capture on this server can ever
+        // produce its band, so the seam refuses and the round says which kind of refusal it is.
+        var left = new Chunk(20, 20);
+        var right = new Chunk(21, 20);
+        topology.observe(DIMENSION, -64, 384, left);
+        topology.observe(DIMENSION, -64, 384, right);
+        topology.ownedElsewhere((dimension, chunk) -> chunk.equals(left));
+        topology.retire(DIMENSION, left);
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            var offers = rounds.round(100, true, List.of(new Seed(WORLD, new ChunkPos(right.x(), right.z()))),
+                facts(Set.of(SESSION), Map.of()));
+
+            assertTrue(offers.isEmpty(), "an unreadable seam ranks nothing");
+            var measure = rounds.measure();
+            assertTrue(measure.unresolved() > 0, "the component is unresolved, got " + measure);
+            assertTrue(measure.unresolvedOwned() > 0,
+                "the refusal is one this server can never read, not a capture that has not happened yet: " + measure);
+            var line = capture.lines().stream().map(Object::toString).toList().getFirst();
+            assertTrue(line.contains("first_tracked=false") && line.contains("first_owned=true")
+                    && line.contains("second_tracked=true"),
+                "the line says the untracked side is the one this server owns: " + line);
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
     void oneRoundClosesTheTickUntilTheReservationsAreRebuiltForANewDimension() {
         resolveBothSides();
         var seeds = List.of(new Seed(WORLD, A_POS));
