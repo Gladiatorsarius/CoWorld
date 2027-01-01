@@ -17,6 +17,16 @@ on:
         description: 'Comma-separated client game test classes to run (empty = all)'
         required: false
         default: ''
+      measure_only:
+        # A measurement run: build and mutation only. The mutation gate is measured by the mutation job alone, and the
+        # four game-behaviour jobs prove nothing about a number read out of mutations.xml, yet they set the length of
+        # these runs: measured 2026-01-01, on five PIT slice dispatches the mutation job took 333-426s while
+        # client-gametest alone took 274-574s and was the longest job on four of the five, so the run waited up to
+        # 3m36s longer than the measurement it was dispatched for. A pull request still runs every job: this input
+        # cannot satisfy a required check, and a run with it set proves no client or server behaviour at all.
+        description: 'Skip every job except build and mutation (a measurement run; proves no game behaviour)'
+        required: false
+        default: 'false'
 
 # A new push to a pull request cancels the run it supersedes. Every other event gets a group of its
 # own, so a push to main or to a release stage branch is never cancelled by another one.
@@ -109,7 +119,7 @@ jobs:
           esac
 
   gametest:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -170,7 +180,7 @@ jobs:
           if-no-files-found: ignore
 
   client-gametest:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -628,7 +638,7 @@ jobs:
           if-no-files-found: ignore
 
   server-smoke:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -690,7 +700,7 @@ jobs:
           if-no-files-found: ignore
 
   client-start:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
     runs-on: ubuntu-24.04
     defaults:
       run:
