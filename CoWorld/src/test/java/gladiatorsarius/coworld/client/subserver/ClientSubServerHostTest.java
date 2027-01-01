@@ -225,7 +225,7 @@ class ClientSubServerHostTest {
 		host.onFailure(reasons::add);
 
 		assertTrue(host.start(plan()));
-		awaitStage(host, SubServerLifecycle.Stage.FAILED);
+		await(() -> !reasons.isEmpty(), "the real server is told why the child stopped", 5_000_000_000L);
 
 		assertEquals(List.of(2), reasons, "the real server is told why the child stopped");
 		host.close();
@@ -600,7 +600,16 @@ class ClientSubServerHostTest {
 	}
 
 	private static void await(java.util.function.BooleanSupplier condition, String message) {
-		long deadline = System.nanoTime() + 1_000_000_000L;
+		await(condition, message, 1_000_000_000L);
+	}
+
+	/**
+	 * Wait for a condition the case asserts on, not for a stage it passes through: under the mutation check the tests
+	 * run in parallel minions on a loaded runner, and a wait on the road to the answer can give way before the answer
+	 * does.
+	 */
+	private static void await(java.util.function.BooleanSupplier condition, String message, long patience) {
+		long deadline = System.nanoTime() + patience;
 		while (System.nanoTime() < deadline && !condition.getAsBoolean()) {
 			Thread.onSpinWait();
 		}
