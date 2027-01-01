@@ -26,6 +26,20 @@ class VanillaRuleRegistryTest {
     }
 
     @Test
+    void namesItsRulesAndTheFamiliesItNeeds() {
+        var ruleSet = VanillaRuleRegistry.vanilla();
+
+        assertTrue(ruleSet.rules().size() > 1, "the set carries the band-summary rules: " + ruleSet.rules());
+        assertTrue(ruleSet.required().contains(Family.UPDATES_OBSERVERS),
+            "the observer family is one this set needs: " + ruleSet.required());
+    }
+
+    @Test
+    void bindsThePistonFamilyToItsOwnRule() {
+        assertEquals(Family.PISTONS_MOVING_BLOCKS, VanillaRuleRegistry.vanilla().pistonMoves().family());
+    }
+
+    @Test
     void derivesCompleteCoverageForAVanillaModSet() {
         var registry = VanillaRuleRegistry.vanilla().registry(GAME, MODS);
 
