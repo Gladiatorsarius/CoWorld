@@ -79,6 +79,15 @@ class ServerInputLanesTest {
 	}
 
 	@Test
+	void sessionsNamesTheRoutesItHolds() {
+		var lanes = new ServerInputLanes();
+
+		assertTrue(lanes.sessions().isEmpty(), "a lane nothing joined has no session");
+		lanes.joined(SESSION);
+		assertEquals(java.util.Set.of(SESSION), lanes.sessions());
+	}
+
+	@Test
 	void aDisconnectDropsTheRoutes() {
 		var lanes = new ServerInputLanes();
 		lanes.joined(SESSION);

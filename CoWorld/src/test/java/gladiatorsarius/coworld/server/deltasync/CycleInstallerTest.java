@@ -53,6 +53,24 @@ class CycleInstallerTest {
 	}
 
 	@Test
+	void installsTheSameCycleWhenTheTransactionTakesTheCandidate() {
+		var cycles = completeCycle();
+		var installer = new CycleInstaller(cycles);
+
+		assertEquals(CycleInstaller.Outcome.INSTALLED,
+			installer.installNext(change -> true, Map.of(A, 0L), candidate -> { }));
+	}
+
+	@Test
+	void aCycleTheTransactionAlreadyAcknowledgedIsRefusedRatherThanInstalledTwice() {
+		var cycles = completeCycle();
+		var installer = new CycleInstaller(cycles);
+
+		assertEquals(CycleInstaller.Outcome.FAILED, installer.installNext(change -> true, Map.of(A, 0L),
+			candidate -> cycles.noteInstalled(candidate)));
+	}
+
+	@Test
 	void installsTheCompleteCycle() {
 		var cycles = completeCycle();
 		var installer = new CycleInstaller(cycles);
