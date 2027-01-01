@@ -53,6 +53,9 @@ public final class BorderBandCaptureDriver {
     /** Band captures one tick may spend. A starting budget, measured in game against a real contraption. */
     public static final int CAPTURES_PER_TICK = 4;
 
+    /** Tracked chunks one tick may ask about after a committed ownership move, beside the band capture budget. */
+    public static final int SWEEP_CHUNKS_PER_TICK = 16;
+
     /** One band capture for one side of one boundary, with the identity and codec the registry uses. */
     @FunctionalInterface
     public interface BandCapture {
@@ -427,6 +430,12 @@ public final class BorderBandCaptureDriver {
     private java.util.function.LongSupplier commits = () -> 0L;
     /** The count the last pass saw, so a commit since then is noticed once. */
     private long commitsSeen;
+    /** The dimensions one sweep still has to walk, and the one whose chunks it is walking now. */
+    private final List<String> sweepDimensions = new ArrayList<>();
+    private String sweepDimensionKey;
+    private int sweepDimension;
+    private List<Chunk> sweepChunks = List.of();
+    private int sweepChunk;
 
     /**
      * Installs the commit counter the pass watches: ownership can move with no block changing, so this is the one signal
@@ -438,27 +447,49 @@ public final class BorderBandCaptureDriver {
     }
 
     /**
-     * Re-stamps every tracked chunk whose committed generation moved since the last pass, and marks the boundaries that
-     * re-stamp dropped.
+     * Re-stamps the tracked chunks whose committed generation may have moved, {@link #SWEEP_CHUNKS_PER_TICK} of them a
+     * tick.
      *
      * <p>Ownership moves without a block changing - a handover of a chunk nothing is building in, a session's chunks
      * coming home when it disconnects - and nothing in the level marks a boundary for that. Without this pass the
      * topology keeps the band the previous owner left and every decision about that chunk is refused as a stale sample,
      * and a chunk whose boundaries nothing else marks keeps that stale revision for the life of the server.
      *
-     * <p>Bounded by the commits themselves: a pass over the tracked set runs once per committed ownership move, not once
-     * per tick, and a chunk whose generation did not move pays two map lookups.
+     * <p>The pass is charged to the tick like the band capture budget: one tick of a tracked world is work no other
+     * tick asked for, so a pass walks a bounded slice and resumes on the next tick, and each dimension's chunks are
+     * listed only when the pass reaches that dimension. The commit count is recorded when the pass starts, so a commit
+     * that lands while it runs is swept by the next pass rather than lost.
      */
     private void sweepOwnership() {
         long commits = this.commits.getAsLong();
-        if (commits == commitsSeen) {
-            return;
+        if (commits != commitsSeen && sweepDimensionKey == null) {
+            commitsSeen = commits;
+            sweepDimensions.clear();
+            sweepDimensions.addAll(topology.dimensions());
+            sweepDimension = 0;
+            sweepChunks = List.of();
+            sweepChunk = 0;
+            sweepDimensionKey = null;
         }
-        commitsSeen = commits;
-        for (var dimension : topology.dimensions()) {
-            for (var chunk : topology.trackedChunks(dimension)) {
-                restamped(dimension, chunk);
+        int budget = SWEEP_CHUNKS_PER_TICK;
+        while (budget > 0) {
+            if (sweepChunk >= sweepChunks.size()) {
+                sweepChunks = List.of();
+                if (sweepDimension >= sweepDimensions.size()) {
+                    // The pass is done, and the next commit starts another one.
+                    sweepDimensionKey = null;
+                    sweepDimensions.clear();
+                    return;
+                }
+                sweepDimensionKey = sweepDimensions.get(sweepDimension++);
+                sweepChunks = List.copyOf(topology.trackedChunks(sweepDimensionKey));
+                sweepChunk = 0;
+                if (sweepChunks.isEmpty()) {
+                    continue;
+                }
             }
+            restamped(sweepDimensionKey, sweepChunks.get(sweepChunk++));
+            budget--;
         }
     }
 

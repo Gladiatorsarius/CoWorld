@@ -100,6 +100,45 @@ class OwnershipCommitSweepCompositionTest {
         driver.commits(ledger::commits);
     }
 
+    @Test
+    void oneTickReStampsAtMostTheSweepBudget() {
+        wire();
+        var chunks = new java.util.ArrayList<Chunk>();
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 4; z++) {
+                var chunk = new Chunk(x, z);
+                chunks.add(chunk);
+                driver.observe(DIMENSION, MIN_Y, HEIGHT, chunk);
+            }
+        }
+        driver.tick(null);
+        offload(chunks);
+
+        driver.tick(null);
+        long restamped = restamped(chunks);
+        assertTrue(restamped > 0, "the commit the sweep noticed re-stamps chunks in the tick that noticed it");
+        assertTrue(restamped <= BorderBandCaptureDriver.SWEEP_CHUNKS_PER_TICK,
+            "one tick spends the sweep budget, not the whole tracked world");
+
+        driver.tick(null);
+        assertEquals(chunks.size(), restamped(chunks), "the pass resumes on the next tick and finishes the set");
+    }
+
+    private long restamped(java.util.List<Chunk> chunks) {
+        return chunks.stream().filter(chunk -> topology.revision(DIMENSION, chunk).generation() == 1L).count();
+    }
+
+    private void offload(java.util.List<Chunk> chunks) {
+        var unit = unit(chunks.toArray(new Chunk[0]));
+        var offer = ledger.offer(unit, INSTANCE, ALICE, TICK).orElseThrow();
+        assertTrue(ledger.ready(offer, ALICE, boundary(unit, 0), TICK + 1));
+        assertTrue(ledger.requestStop(offer, true, TICK + 2));
+        var stopped = new FinalState(unit.chunks().stream().collect(Collectors.toMap(position -> position,
+            position -> 0L)), boundary(unit, 1), new UUID(0, offer.id()));
+        assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, TICK + 3));
+        ledger.destinationInstalled(offer, ALICE, stopped, TICK + 3).orElseThrow();
+    }
+
     private void offloadEastToAlice() {
         var unit = unit(EAST);
         var offer = ledger.offer(unit, INSTANCE, ALICE, TICK).orElseThrow();
