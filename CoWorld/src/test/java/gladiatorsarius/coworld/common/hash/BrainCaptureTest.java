@@ -769,6 +769,20 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void aTriggerGateAndAPlainGateAreNamedDifferently() {
+		// The two composites carry their state under different keys, and the key is what restore reads to find it.
+		var trigger = new OneShotFixture(null, null);
+		trigger.coworld$bindTriggerGate(
+			new net.minecraft.world.entity.ai.behavior.ShufflingList<OneShotFixture>()
+				.add(new OneShotFixture(null, null), 1));
+		var plain = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(new DoNothing(1, 1), 1)));
+
+		assertEquals("trigger_gate", CompositeBehaviorCapture.key(trigger));
+		assertEquals("gate", CompositeBehaviorCapture.key(plain));
+	}
+
+	@Test
 	void aMappedChildThatCarriesNoStateIsRefusedRatherThanSkipped() {
 		// Only a child this build has no mapping for may be skipped when its entry carries no state. A child that is
 		// mapped - here a trigger gate - whose state went missing is a snapshot this build could not have written.
