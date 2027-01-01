@@ -92,6 +92,21 @@ class ClientSubServerLaneTest {
 	}
 
 	@Test
+	void aChildThatEndsByItselfDropsTheInstalledLink() throws IOException {
+		ClientSubServerLane lane = lane();
+		lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE);
+		awaitStage(lane.host(), SubServerLifecycle.Stage.STARTUP_WITHOUT_OWNERSHIP);
+		assertNotNull(installed.get());
+
+		// A child that ends on its own never passes through handBack or close, which used to be the only two places the
+		// link was cleared: run 53124710495 asked a child that had died nineteen seconds earlier.
+		lane.host().fail("the child ended by itself");
+
+		assertNull(installed.get(), "a child that ends by itself must leave no link behind");
+		lane.close();
+	}
+
+	@Test
 	void closingDropsTheLinkAndStopsTheChild() throws IOException {
 		ClientSubServerLane lane = lane();
 		lane.start(manifest(), CoWorldPackets.ModStateVerdict.COMPATIBLE);

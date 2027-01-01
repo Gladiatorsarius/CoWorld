@@ -52,6 +52,8 @@ public final class ClientSubServerLane {
 		// A link that ends by itself never passes through handBack or close, so the bridge would keep writing into it.
 		// Clearing it here is what makes a question asked after the child died refuse instead of reporting five frames
 		// that reached nothing (run 53124710495: the child failed nineteen seconds before the disconnect asked).
+		// A hand-back clears the same link twice, here and in handBack/close, which is harmless: the bridge's install
+		// is a plain assignment and the second clear sets it to what it already is.
 		host.onLinkClosed(() -> installLink.accept(null));
 	}
 
@@ -80,6 +82,13 @@ public final class ClientSubServerLane {
 			return false;
 		}
 		installLink.accept(host::send);
+		if (!host.running()) {
+			// A child can end between the start returning and this install, and its close is reported before this line
+			// runs: installing then would put a link to a child that is gone back into the relay, which is the very state
+			// the link-closed handler exists to prevent.
+			installLink.accept(null);
+			return false;
+		}
 		return true;
 	}
 

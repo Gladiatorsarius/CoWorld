@@ -107,10 +107,10 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			// thing that still holds the chunks, and the answer it gives here is what the rejoin declares before the real
 			// server sends anything. A question asked during the rejoin is answered tens of seconds after the sends it was
 			// meant to spare, which is why every declared chunk used to come back a replacement.
-			ClientChain.awaitCount(context, capture, ClientChain.REJOIN_ASKED, askedBefore + 1,
-				ClientChain.CHILD_TIMEOUT_TICKS,
-				"rejoin: the first connection left without asking its child which cached chunks it can still produce, so"
-					+ " the rejoin has nothing to declare and the real server sends every chunk again");
+			// A child that is already gone when the connection ends has nothing to ask: the link-closed handler drops it,
+			// the way-out ask refuses before writing a frame, and the handback says so. That is a decided outcome, not a
+			// silent leave, so the step accepts either the ask or the line naming that there was nobody to ask.
+			awaitAskOrNothingToAsk(context, capture, askedBefore, noRouteBefore);
 			// The answer needs a child that is still running to give it. A child that handed back and died before the
 			// leave leaves the question unanswerable, and that is a different failure from a question that was asked and
 			// ignored: it is named here rather than waited out, because the wait would report the ask as the fault.
@@ -153,9 +153,15 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 				"rejoin: the client was told which cached chunks its child still holds and declared none of them");
 			String declared = capture.lastContaining(ClientChain.REJOIN_DECLARED);
 			int declaredChunks = count(declared, "count");
-			if (declaredChunks <= 0) {
+			if (declaredChunks <= 0 && !noRoute) {
 				throw new AssertionError("rejoin: the client declared no cached chunk (" + declared + "), so the rejoin"
 					+ " asked the server to skip nothing");
+			}
+			// A child that died before the leave answered nothing, so this round proves the handback was honest, not that
+			// reuse works: what the rejoin declares is what the previous session answered, and that may be nothing at all.
+			// The round is reported as such rather than read as a reuse failure.
+			if (noRoute && declaredChunks <= 0) {
+				return;
 			}
 			// The real server answers a declared chunk when its own capture of that chunk comes up in this session's
 			// plan, one chunk per message, so a whole declaration settles over a pass of the plan instead of in one
@@ -232,6 +238,25 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 		throw new AssertionError("rejoin: " + which + " neither asked its child for cached chunks, nor refused to, nor"
 			+ " declared what the session before it answered, so the question was never decided for it. CoWorld lines"
 			+ " seen: " + capture.summary());
+	}
+
+	/**
+	 * The question put on the way out, or the line saying there was nobody to put it to.
+	 *
+	 * <p>A child that is already gone when the connection ends leaves the way-out ask with no link: it refuses before it
+	 * writes a frame, so no ask line appears at all, and the handback names the no-route outcome instead. Waiting only
+	 * for the ask line would call that a leave that never asked, which is exactly what it is not.
+	 */
+	private static void awaitAskOrNothingToAsk(ClientGameTestContext context, ClientChain.Capture capture,
+			int askedBefore, int noRouteBefore) {
+		for (int waited = 0; waited <= ClientChain.CHILD_TIMEOUT_TICKS; waited += 10) {
+			if (capture.count(ClientChain.REJOIN_ASKED) > askedBefore) return;
+			if (capture.count(ClientChain.REJOIN_HAND_BACK_NO_ROUTE) > noRouteBefore) return;
+			context.waitTicks(10);
+		}
+		throw new AssertionError("rejoin: the first connection left without asking its child which cached chunks it can"
+			+ " still produce, and without saying that there was no child left to ask, so the rejoin has nothing to"
+			+ " declare and the real server sends every chunk again. CoWorld lines seen: " + capture.summary());
 	}
 
 	/**
