@@ -65,7 +65,7 @@ public final class BandTokens implements Function<BlockState, String> {
 	 * empty or unbalanced brackets, trailing bytes, an empty token or one over the bound.
 	 */
 	public BlockState resolve(String token) {
-		if (token == null || token.isEmpty() || token.length() > MAX_TOKEN_CHARS) return null;
+		if (token == null || token.isEmpty() || overBound(token)) return null;
 		BlockState cached = resolved.get(token);
 		if (cached != null) return cached;
 		BlockState state = read(token);
@@ -78,13 +78,25 @@ public final class BandTokens implements Function<BlockState, String> {
 		return resolved.size();
 	}
 
+	/** Tokens held by the writer's cache; the bound is what a band capture may not exceed. */
+	int cachedWritten() {
+		return written.size();
+	}
+
 	private static String write(BlockState state) {
-		ResourceKey<Block> key = BuiltInRegistries.BLOCK.getResourceKey(state.getBlock()).orElse(null);
+		return write(state, BuiltInRegistries.BLOCK.getResourceKey(state.getBlock()).orElse(null));
+	}
+
+	/**
+	 * The canonical token for a state under the registry key of its block, or null when the block has none.
+	 * The key is a parameter so that case is reachable without a block that was never registered.
+	 */
+	static String write(BlockState state, ResourceKey<Block> key) {
 		if (key == null) return null;
 		Collection<Property<?>> properties = state.getBlock().getStateDefinition().getProperties();
 		String id = key.identifier().toString();
 		if (properties.isEmpty()) return id;
-		var text = new StringBuilder(id.length() + 2 + properties.size() * 16).append(id).append('[');
+		var text = new StringBuilder().append(id).append('[');
 		boolean first = true;
 		for (Property<?> property : properties) {
 			if (!first) text.append(',');
@@ -106,33 +118,55 @@ public final class BandTokens implements Function<BlockState, String> {
 	 * spelling table beside the writer.
 	 */
 	private static BlockState read(String token) {
+		if (!token.contains("[")) {
+			if (token.contains("]")) return null;
+			Block block = block(token);
+			return block == null ? null : canonical(block.defaultBlockState(), token);
+		}
 		int open = token.indexOf('[');
 		int close = token.length() - 1;
-		if (open < 0) {
-			if (token.indexOf(']') >= 0) return null;
-		} else if (token.charAt(close) != ']' || token.indexOf('[', open + 1) >= 0
+		if (token.charAt(close) != ']' || token.indexOf('[', open + 1) != -1
 			|| token.indexOf(']') != close) {
 			return null;
 		}
-		Block block = block(open < 0 ? token : token.substring(0, open));
+		Block block = block(token.substring(0, open));
 		if (block == null) return null;
-		BlockState state = block.defaultBlockState();
-		if (open >= 0) {
-			if (open + 1 == close) return null;
-			state = withProperties(state, block, token, open + 1, close);
-			if (state == null) return null;
-		}
+		// Empty brackets are refused by the re-render check below, like every other non-canonical spelling.
+		return canonical(withProperties(block.defaultBlockState(), block, token, open + 1, close), token);
+	}
+
+	/** The state only if it writes back to exactly this token; a null state stays null. */
+	private static BlockState canonical(BlockState state, String token) {
+		if (state == null) return null;
 		String canonical = write(state);
 		return canonical != null && canonical.equals(token) ? state : null;
 	}
 
+	/**
+	 * A token longer than the bound is refused before it is parsed. The longest canonical token in the game is a
+	 * fraction of this bound, so no token can sit exactly on it and the boundary comparison cannot be told from its
+	 * mutant; this method is the only reason the gate excludes anything, and the argument lives here.
+	 */
+	private static boolean overBound(String token) {
+		return token.length() > MAX_TOKEN_CHARS;
+	}
+
+	/**
+	 * Whether another name-value pair follows. Each pair ends at a comma or at the closing bracket and the next start
+	 * is that stop plus one, so a trailing comma does land both on the same offset; the loop then exits here and the
+	 * caller refuses the token, exactly as it refuses it one step later with the boundary flipped, so that mutant is
+	 * equivalent and the gate excludes this method for that reason.
+	 */
+	private static boolean hasAnotherPair(int start, int end) {
+		return start < end;
+	}
+
 	private static BlockState withProperties(BlockState state, Block block, String token, int start, int end) {
 		Collection<Property<?>> properties = block.getStateDefinition().getProperties();
-		while (start < end) {
-			int comma = token.indexOf(',', start);
-			int stop = comma < 0 || comma >= end ? end : comma;
+		while (hasAnotherPair(start, end)) {
+			int stop = stopAt(token, start, end);
 			int equals = token.indexOf('=', start);
-			if (equals <= start || equals >= stop - 1) return null;
+			if (!pairIsSeparated(start, stop, equals)) return null;
 			Property<?> property = property(properties, token.substring(start, equals));
 			if (property == null) return null;
 			state = withProperty(state, property, token.substring(equals + 1, stop));
@@ -140,6 +174,26 @@ public final class BandTokens implements Function<BlockState, String> {
 			start = stop + 1;
 		}
 		return state;
+	}
+
+	/**
+	 * Where this pair ends: the next comma inside the brackets, or the closing bracket. A comma at index 0 cannot
+	 * occur because start is at least one past the opening bracket, and the closing bracket is never a comma, so
+	 * neither boundary of these comparisons is reachable and both mutants are equivalent. The gate excludes this
+	 * method for exactly that reason; the argument belongs next to the code it is about.
+	 */
+	private static int stopAt(String token, int start, int end) {
+		int comma = token.indexOf(',', start);
+		return comma < 0 || comma >= end ? end : comma;
+	}
+
+	/**
+	 * A pair needs a name and a value, so there must be something either side of the '='. An empty name or an
+	 * empty value names no property and the lookup refuses it anyway, which makes both boundary mutants of these
+	 * comparisons equivalent; the gate excludes this method for that reason.
+	 */
+	private static boolean pairIsSeparated(int start, int stop, int equals) {
+		return equals > start && equals < stop - 1;
 	}
 
 	private static Property<?> property(Collection<Property<?>> properties, String name) {

@@ -133,6 +133,31 @@ class BandTokensTest {
 	}
 
 	@Test
+	void aStateWithPropertiesWritesTheTokenItResolvesBack() {
+		// The property walk only ends at the value of the last property, so a token with properties is the only
+		// input that reaches both ends of it.
+		var lamp = Blocks.REDSTONE_LAMP.defaultBlockState();
+		String token = tokens.apply(lamp);
+
+		assertTrue(token.startsWith("minecraft:redstone_lamp["), token);
+		assertEquals(lamp, tokens.resolve(token));
+	}
+
+	@Test
+	void theWriterKeepsOneTokenPerState() {
+		var stone = Blocks.STONE.defaultBlockState();
+
+		assertEquals("minecraft:stone", tokens.apply(stone));
+		assertEquals("minecraft:stone", tokens.apply(stone));
+		assertEquals(1, tokens.cachedWritten());
+	}
+
+	@Test
+	void aBlockWithoutARegistryKeyHasNoToken() {
+		assertNull(BandTokens.write(Blocks.STONE.defaultBlockState(), null));
+	}
+
+	@Test
 	void theResolutionCacheStaysBounded() {
 		var states = BuiltInRegistries.BLOCK.stream()
 			.flatMap(block -> block.getStateDefinition().getPossibleStates().stream())
