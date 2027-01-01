@@ -81,6 +81,37 @@ class ClaimRoundsTest {
     }
 
     @Test
+    void anUnprovenSeamIsReportedWithEveryFieldThatSaysWhereToLook() {
+        // A seam no other test in this JVM reports: the "one line per boundary" memory is process-wide, so a test
+        // that reuses another test's boundary sees nothing and would prove nothing.
+        var left = new Chunk(10, 10);
+        var right = new Chunk(11, 10);
+        var seam = new Boundary(left, right);
+        topology.observe(DIMENSION, -64, 384, left);
+        topology.observe(DIMENSION, -64, 384, right);
+        topology.accept(new Summary(DIMENSION, seam, left, new Revision(0, 1), ID, -64, 320, Map.of()));
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            var seed = new Seed(WORLD, new ChunkPos(left.x(), left.z()));
+            var first = rounds.round(100, true, List.of(seed), facts(Set.of(SESSION), Map.of()));
+            var second = rounds.round(101, true, List.of(seed), facts(Set.of(SESSION), Map.of()));
+
+            assertTrue(first.isEmpty() && second.isEmpty(), "an unproven seam ranks nothing in either round");
+            assertEquals(List.of("INFO [redstone] claim component unresolved dimension=minecraft:overworld"
+                    + " status=MISSING boundary=Boundary[first=Chunk[x=10, z=10], second=Chunk[x=11, z=10]] chunks=1"
+                    + " first_tracked=true first_summary=true first_owned=false"
+                    + " second_tracked=true second_summary=false second_owned=false queued=0 visits=0"),
+                capture.lines().stream().map(Object::toString).toList(),
+                "an unproven seam is named with the side whose summary is missing, and a second round on the same "
+                    + "seam adds nothing: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
     void ranksNothingForASessionThatIsNotCaughtUp() {
         resolveBothSides();
 
