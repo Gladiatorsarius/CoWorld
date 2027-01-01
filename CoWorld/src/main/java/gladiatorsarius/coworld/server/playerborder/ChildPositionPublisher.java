@@ -1,7 +1,6 @@
 package gladiatorsarius.coworld.server.playerborder;
 
 import gladiatorsarius.coworld.common.protocol.PlayerPosition;
-import net.minecraft.server.level.ServerPlayer;
 
 import java.util.Objects;
 import java.util.UUID;
@@ -17,8 +16,8 @@ import java.util.UUID;
  * client cannot use two positions for one tick and the link is not a queue. A tick that does not advance is refused the
  * same way, so a stalled child cannot flood the real server by repeating itself.
  *
- * <p>Server thread only. It reads the player and hands the message to {@link Sends}; it does not frame, send or decide
- * who receives it.
+ * <p>Server thread only. The caller reads the player and hands the position here; it does not frame, send or decide
+ * who receives it, and it never touches the game, so its whole rule is unit-testable.
  */
 public final class ChildPositionPublisher {
 	/** Where one tick's position goes. */
@@ -40,15 +39,14 @@ public final class ChildPositionPublisher {
 	 *
 	 * @return whether a position was published; false for a tick that did not advance past the last one published
 	 */
-	public boolean publish(ServerPlayer player, long tick, Sends sends) {
-		Objects.requireNonNull(player, "player");
+	public boolean publish(PlayerPosition position, Sends sends) {
+		Objects.requireNonNull(position, "position");
 		Objects.requireNonNull(sends, "sends");
-		if (!player.getUUID().equals(playerId)) {
+		if (!position.playerId().equals(playerId)) {
 			throw new IllegalArgumentException("a child publishes only the player it simulates");
 		}
-		if (!nextTick(tick)) return false;
-		sends.position(new PlayerPosition(sessionId, playerId, tick, player.getX(), player.getY(), player.getZ(),
-			player.getYRot(), player.getXRot()));
+		if (!nextTick(position.tick())) return false;
+		sends.position(position);
 		return true;
 	}
 

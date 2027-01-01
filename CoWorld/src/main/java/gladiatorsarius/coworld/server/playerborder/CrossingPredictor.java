@@ -95,7 +95,7 @@ public final class CrossingPredictor {
     }
 
     private static double time(double coordinate, double velocity, int chunk, int direction) {
-        long edge = 16L * (direction > 0 ? chunk + 1L : chunk);
+        long edge = 16L * (direction == 1 ? chunk + 1L : chunk);
         return (edge - coordinate) / velocity;
     }
 

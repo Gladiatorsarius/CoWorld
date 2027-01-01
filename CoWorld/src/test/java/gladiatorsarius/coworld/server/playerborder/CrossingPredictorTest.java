@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CrossingPredictorTest {
     @Test
@@ -48,6 +49,68 @@ class CrossingPredictorTest {
                 (dimension, x, z) -> new Assignment<>(x < -1 ? "destination" : "source", 1));
 
         assertEquals("destination", destination);
+    }
+
+    @Test
+    void aZeroHorizonPredictsNothing() {
+        var position = new Position("world", 6, 0);
+
+        assertNull(CrossingPredictor.destination(position, 0.25, 0, 0, "source",
+                (dimension, x, z) -> new Assignment<>(x >= 1 ? "destination" : "source", 1)));
+    }
+
+    @Test
+    void aPositionOutsideTheChunkRangeIsRefusedOnEitherAxis() {
+        double lowest = 16.0 * Integer.MIN_VALUE;
+        double highest = 16.0 * (Integer.MAX_VALUE + 1L);
+
+        var atTheEnds = new Position("world", lowest, highest - 1);
+        assertEquals(Integer.MIN_VALUE, atTheEnds.chunkX());
+        assertEquals(Integer.MAX_VALUE, atTheEnds.chunkZ());
+        assertThrows(IllegalArgumentException.class, () -> new Position("world", lowest - 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> new Position("world", 0, lowest - 1));
+        assertThrows(IllegalArgumentException.class, () -> new Position("world", highest, 0));
+        assertThrows(IllegalArgumentException.class, () -> new Position("world", 0, highest));
+    }
+
+    @Test
+    void aDiagonalCornerIsJudgedAtTheIncreasingAxesStep() {
+        var position = new Position("world", 15, 17);
+
+        String destination = CrossingPredictor.destination(position, 0.5, -0.5, 4, "source",
+                (dimension, x, z) -> new Assignment<>(x == 1 && z == 1 ? "corner" : "source", 1));
+
+        assertEquals("corner", destination);
+    }
+
+    @Test
+    void headingAlongTheOtherAxisPredictsItsCrossing() {
+        var position = new Position("world", 0, 6);
+
+        String destination = CrossingPredictor.destination(position, 0, 0.25, 40, "source",
+                (dimension, x, z) -> new Assignment<>(z >= 1 ? "destination" : "source", 1));
+
+        assertEquals("destination", destination);
+    }
+
+    @Test
+    void aFastNegativeCrossingIsOrderedByItsRealTime() {
+        var position = new Position("world", 15.5, 12);
+
+        String destination = CrossingPredictor.destination(position, -2, 0.25, 16, "source",
+                (dimension, x, z) -> new Assignment<>(x == -1 ? "xFirst" : z == 1 ? "zFirst" : "source", 1));
+
+        assertEquals("xFirst", destination);
+    }
+
+    @Test
+    void aDiagonalCornerIsJudgedAtTheIncreasingAxesStepOnEitherAxis() {
+        var position = new Position("world", 17, 15);
+
+        String destination = CrossingPredictor.destination(position, -0.5, 0.5, 4, "source",
+                (dimension, x, z) -> new Assignment<>(x == 1 && z == 1 ? "corner" : "source", 1));
+
+        assertEquals("corner", destination);
     }
 
     @Test
