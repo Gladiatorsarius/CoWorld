@@ -352,12 +352,13 @@ class SubServerProcessTest {
 		SubServerProcess process = process(new FakeChild("coworld-link port=1\nhello\n", "", true, true));
 		start(process);
 		awaitLog("[subserver] hello");
-		// One idle poll of the writer is enough for a report that fires on zero losses to show up.
-		Thread.sleep(400);
 
 		process.stop();
 
 		assertTrue(log.stream().noneMatch(line -> line.contains(" dropped ")), log.toString());
+		// The writer reports losses before it takes its first line, so a report that fires on zero losses would be
+		// the first thing in the log rather than the child's own line.
+		assertFalse(log.getFirst().contains(" dropped "), log.toString());
 	}
 
 	@Test

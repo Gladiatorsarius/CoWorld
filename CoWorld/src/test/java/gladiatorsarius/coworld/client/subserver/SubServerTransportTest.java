@@ -135,12 +135,15 @@ class SubServerTransportTest {
 	@Test
 	void theHandshakeTimeoutIsNotTheLinksReadTimeout() throws Exception {
 		try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+			// The child holds its frame on a latch that the test only opens at the end, so the frame cannot arrive
+			// before the client's handshake budget has run out.
+			var release = new java.util.concurrent.CountDownLatch(1);
 			var child = Thread.ofVirtual().start(() -> {
 				try (var accepted = server.accept()) {
 					SubServerLink.writeAccept(accepted.getOutputStream());
-					Thread.sleep(400);
+					release.await(400, java.util.concurrent.TimeUnit.MILLISECONDS);
 					SubServerLink.writeFrame(accepted.getOutputStream(), new byte[]{4, 5, 6});
-					Thread.sleep(1_000);
+					release.await(2, java.util.concurrent.TimeUnit.SECONDS);
 				} catch (Exception ignored) {
 					// The test is over either way.
 				}
@@ -150,6 +153,7 @@ class SubServerTransportTest {
 
 			assertArrayEquals(new byte[]{4, 5, 6}, transport.receive(),
 				"the handshake's timeout does not outlive the handshake");
+			release.countDown();
 			transport.close();
 			child.join();
 		}
@@ -158,10 +162,13 @@ class SubServerTransportTest {
 	@Test
 	void aConnectedLinkHasNoReadTimeoutAndClosesItsSocket() throws Exception {
 		try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+			// The child keeps its end open until the test lets it go, so the link stays readable for as long as the
+			// test needs it rather than for a fixed time.
+			var release = new java.util.concurrent.CountDownLatch(1);
 			var child = Thread.ofVirtual().start(() -> {
 				try (var accepted = server.accept()) {
 					SubServerLink.writeAccept(accepted.getOutputStream());
-					Thread.sleep(1_500);
+					release.await(2, java.util.concurrent.TimeUnit.SECONDS);
 				} catch (Exception ignored) {
 					// The test is over either way.
 				}
@@ -173,6 +180,7 @@ class SubServerTransportTest {
 			transport.close();
 
 			assertEquals(-1, transport.socketTimeoutMillis(), "a closed link has no socket left to report on");
+			release.countDown();
 			child.join();
 		}
 	}
