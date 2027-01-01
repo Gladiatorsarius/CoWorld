@@ -40,6 +40,20 @@ class ResidentChunkGeneralInstallDifferingFieldsTest {
 	}
 
 	@Test
+	void aValueThatRendersToTheBriefBoundIsNamedInFull() {
+		// A refusal names a differing value as a bounded fragment: whole up to 160 characters of its own rendering,
+		// cut after that. A StringTag renders with its quotes, so 158 characters render to exactly 160 - the case
+		// that sits on the bound, and it has to come through whole.
+		var payload = "x".repeat(158);
+		var named = ResidentChunkGeneralInstall.differingPaths("extra.note",
+			new net.minecraft.nbt.StringTag(payload), new net.minecraft.nbt.StringTag("y".repeat(158)), 8);
+
+		assertEquals(1, named.size());
+		assertTrue(named.getFirst().contains(payload),
+			"the refusal cut a value that renders to the brief bound: " + named);
+	}
+
+	@Test
 	void aRootKeyTheSnapshotLacksIsNamed() {
 		var wanted = snapshot(new byte[] {1}, true, false);
 		var after = snapshot(new byte[] {1}, true, true);
