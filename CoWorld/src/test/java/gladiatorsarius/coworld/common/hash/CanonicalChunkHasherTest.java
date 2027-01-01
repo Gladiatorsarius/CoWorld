@@ -145,6 +145,35 @@ class CanonicalChunkHasherTest {
 		return writer.toByteArray();
 	}
 
+	/**
+	 * A list element that is a compound is stepped over member by member, and its members are not shaped like the
+	 * root's: a byte and a string here. Stopping the skip at the element's member count leaves the walk inside that
+	 * compound, so the counter behind the list is never reached and the digest would keep the level counter in.
+	 */
+	@Test
+	void aListOfCompoundsIsSteppedOverWholeOnTheWayToTheCounter() {
+		assertArrayEquals(CanonicalChunkHasher.hash(deepListCanonical(0L)),
+			CanonicalChunkHasher.comparison(deepListCanonical(11L)),
+			"the counter behind a list of compounds has to be left out of the comparison digest");
+	}
+
+	private static byte[] deepListCanonical(long subTickCount) {
+		CanonicalWriter writer = new CanonicalWriter().rootCompound();
+		writer.beginList("aad");
+		writer.addCompound();
+		writer.putByte("inner", (byte) 2);
+		writer.putString("name", "x");
+		writer.end();
+		writer.end();
+		writer.beginCompound("extra");
+		writer.putLong("inhabited_time", 7L);
+		writer.putLong("sub_tick_count", subTickCount);
+		writer.end();
+		writer.putInt("hash_format", 3);
+		writer.end();
+		return writer.toByteArray();
+	}
+
 	private static byte[] withoutCounter() {
 		CanonicalWriter writer = new CanonicalWriter().rootCompound();
 		writer.beginCompound("extra");
