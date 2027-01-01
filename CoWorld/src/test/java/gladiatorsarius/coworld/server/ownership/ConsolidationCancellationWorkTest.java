@@ -44,7 +44,6 @@ class ConsolidationCancellationWorkTest {
             REMOTE, new Ownership(SOURCE, 1));
     private static final long GRANTED = 20;
     private static final long DEADLINE = 30;
-    private static final long EPOCH = 42;
 
     @Test
     void expiryBeforeAnyExposureReleasesWithoutCancellationWork() {
@@ -88,7 +87,6 @@ class ConsolidationCancellationWorkTest {
 
         assertSame(firstDispatch, retry);
         assertSame(endpoint, retry.endpoint());
-        assertSame(endpoint.binding(), retry.endpoint().binding());
         assertEquals(2, fixture.reservedMembers(DEADLINE + 20));
     }
 
@@ -98,7 +96,7 @@ class ConsolidationCancellationWorkTest {
         var group = fixture.begin();
         var remote = fixture.expose(group, SOURCE);
         var local = fixture.expose(group, INSTANCE);
-        var copied = new Endpoint(group, remote.source(), remote.binding());
+        var copied = new Endpoint(group, remote.source());
         var suppressed = new CancelEvidence.Suppressed();
         assertTrue(fixture.work.expire(DEADLINE));
         var localWork = fixture.work.pending().stream().filter(work -> work.endpoint() == local)
@@ -179,7 +177,7 @@ class ConsolidationCancellationWorkTest {
         }
 
         private Endpoint expose(Group group, Owner source) {
-            return ledger.exposeConsolidationAttempt(group, source, EPOCH, GRANTED + 2).orElseThrow();
+            return ledger.exposeConsolidationAttempt(group, source, GRANTED + 2).orElseThrow();
         }
 
         private long reservedMembers(long now) {
@@ -233,7 +231,7 @@ class ConsolidationCancellationWorkTest {
         var otherGroup = ledger.beginConsolidation(otherHold,
                 Map.of(INSTANCE, scope(otherHistory, otherLocal, 0), otherOwner, scope(otherHistory, otherRemote, 1)),
                 GRANTED + 1).orElseThrow(() -> new IllegalStateException("begin"));
-        var otherEndpoint = ledger.exposeConsolidationAttempt(otherGroup, INSTANCE, EPOCH, GRANTED + 2)
+        var otherEndpoint = ledger.exposeConsolidationAttempt(otherGroup, INSTANCE, GRANTED + 2)
                 .orElseThrow(() -> new IllegalStateException("expose"));
         var otherWork = new ConsolidationCancellationWork(ledger, otherHold);
         assertTrue(otherWork.expire(DEADLINE), "the second work did not reach its deadline");

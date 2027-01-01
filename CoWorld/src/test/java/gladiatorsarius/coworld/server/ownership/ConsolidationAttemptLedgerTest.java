@@ -386,7 +386,7 @@ class ConsolidationAttemptLedgerTest {
         assertNotEquals(group.id().incarnation(), foreign.id().incarnation());
         assertEquals(group.id().sequence(), foreign.id().sequence());
         assertFalse(ledger.recordConsolidationRegistration(foreignAlice, ALICE, 23));
-        var copiedEndpoint = new Endpoint(group, alice.source(), alice.binding());
+        var copiedEndpoint = new Endpoint(group, alice.source());
         assertEquals(alice, copiedEndpoint);
         assertFalse(ledger.recordConsolidationRegistration(copiedEndpoint, ALICE, 23));
         assertFalse(ledger.recordConsolidationRegistration(alice, new SubServer(new UUID(0, 98)), 23));
@@ -431,14 +431,16 @@ class ConsolidationAttemptLedgerTest {
     }
 
     private static Endpoint expose(OwnershipLedger ledger, Group group, Owner owner, long now) {
-        return ledger.exposeConsolidationAttempt(group, owner, 9, now).orElseThrow();
+        return ledger.exposeConsolidationAttempt(group, owner, now).orElseThrow();
     }
 
     private static Endpoint registered(OwnershipLedger ledger, Group group, Owner owner) {
         var endpoint = expose(ledger, group, owner, 22);
         var fence = new SourceHandoverFence(1);
         assertTrue(fence.openEpoch(9));
-        assertTrue(fence.register(endpoint.binding().attempt()));
+        var offer = endpoint.source().offer();
+        assertTrue(fence.register(new SourceHandoverFence.Attempt(9, offer.id(), offer.unit(),
+            offer.sourceGenerations())));
         assertTrue(ledger.recordConsolidationRegistration(endpoint, owner, 23));
         return endpoint;
     }

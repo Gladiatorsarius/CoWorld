@@ -294,7 +294,7 @@ public final class ConsolidationCoordinator {
             hold -> new Attempt(group, new ConsolidationCancellationWork(ledger, hold)));
         for (var owner : group.sources().keySet()) {
             if (!(owner instanceof SubServer source) || attempt.exposed.containsKey(source)) continue;
-            var endpoint = ledger.exposeConsolidationAttempt(group, source, epoch(group), now).orElse(null);
+            var endpoint = ledger.exposeConsolidationAttempt(group, source, now).orElse(null);
             if (endpoint == null) continue;
             attempt.exposed.put(source, endpoint);
             attempt.everExposed = true;
@@ -330,15 +330,6 @@ public final class ConsolidationCoordinator {
             abort.stopped().map(ConsolidationCoordinator::wireFinalState).orElse(null)));
         CoWorldLog.debug("[redstone] consolidation abort attempt={} session={} cancel_stop={}",
             abort.offer().id(), source.sessionId(), abort.cancelStop());
-    }
-
-    /**
-     * The epoch a stop binding carries for one group: the ledger's own sequence for that group, which it issues and
-     * never reuses. No message carries a source's epoch, and a peer's claim about it is not something this server can
-     * verify, so the epoch here is this server's own identity for the attempt rather than a peer's.
-     */
-    private static long epoch(Group group) {
-        return group.id().sequence();
     }
 
     private static FinalState ledgerFinalState(HandoverPackets.FinalState state) {

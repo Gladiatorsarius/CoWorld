@@ -493,19 +493,17 @@ public final class OwnershipLedger {
 	}
 
 	/**
-	 * Record possible exposure before the coordinator sends or calls registration. Use its independently
-	 * verified epoch and retain this exact endpoint. This does not open an epoch or register at the source.
+	 * Record possible exposure before the coordinator sends or calls registration, and retain this exact endpoint.
+	 * This does not open an epoch or register at the source.
 	 */
-	Optional<Endpoint> exposeConsolidationAttempt(Group group, Owner source, long verifiedEpoch, long now) {
+	Optional<Endpoint> exposeConsolidationAttempt(Group group, Owner source, long now) {
 		var attempts = activeConsolidation(group, now);
 		if (attempts == null) return Optional.empty();
 		var progress = attempts.progress.get(source);
 		if (progress == null || progress.endpoint != null) return Optional.empty();
 		var bound = group.sources().get(source);
-		return StopAttemptBinding.bind(bound.offer(), verifiedEpoch).map(binding -> {
-			progress.endpoint = new Endpoint(group, bound, binding);
-			return progress.endpoint;
-		});
+		progress.endpoint = new Endpoint(group, bound);
+		return Optional.of(progress.endpoint);
 	}
 
 	/** Record a verified registration report for this exact endpoint and authenticated source role. */
