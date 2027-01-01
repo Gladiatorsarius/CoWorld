@@ -268,6 +268,20 @@ class ExecutionSourceTest {
 		}
 	}
 
+	/** A part index past the last part is refused, not looked up. */
+	@Test
+	void refusesAPartIndexPastTheLastPartOnTheFrozenSource() throws Exception {
+		Setup setup = setup();
+		SyncManifest manifest = setup.manifest();
+		int pastTheLast = manifest.manifest().size() + 1;
+
+		try (FrozenExecutionSource frozen = FrozenExecutionSource.capture(setup.roots(), manifest)) {
+			SyncFailure failure = assertThrows(SyncFailure.class,
+				() -> frozen.read(manifest, pastTheLast, 0, 1));
+			assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
+		}
+	}
+
 	/** A read that starts at a part's end is outside it, even when only one byte would be read. */
 	@Test
 	void refusesAReadThatStartsAtAPartsEnd() throws Exception {
