@@ -271,7 +271,7 @@ pitest {
 	// room for it; four of those at once still fit the runner.
 	jvmArgs = ['-Xmx512m']
 	threads = 4
-	// A package joins once its unit tests reach every mutant in it. Eighteen are in: the shared wire
+	// A package joins once its unit tests reach every mutant in it. Nineteen are in: the shared wire
 	// language, the post-Accept simulation-distance payload, the transfer unit, the shared log
 	// switch, the outside-input bookkeeping, the handover link with its source fence, the server
 	// config with its property readers, the disconnect lane with its grace boundaries, the shared
@@ -279,8 +279,9 @@ pitest {
 	// sender, logger, delta producer with its heartbeat, resend history and relayed-cycle applier, its
 	// rejoin declaration and own config, the server's rejoin hash exchange with the background sync order,
 	// and the band state token format, which joins as the single class
-	// gladiatorsarius.coworld.common.redstone.BandTokens rather than as its whole package, and the client's cache
-	// directory with its manifest validator.
+	// gladiatorsarius.coworld.common.redstone.BandTokens rather than as its whole package, the client's cache
+	// directory with its manifest validator, and the client's sub-server: its tps meter, clean shutdown, launcher,
+	// hand-backs, snapshot hold, handover relay, lane, shutdown gate, transport, runtime, host, process and lifecycle.
 	// Mixins and the server and client classes that only exist inside a
 	// running game cannot be reached by a unit test. The rest of common carries unit tests but is not
 	// measured yet: a run that targets cyclesync as well leaves mutants no test kills.
@@ -296,6 +297,13 @@ pitest {
 	// '=' can never be its last character, a loop whose trailing-comma exit refuses the token one step later either
 	// way, and a token bound no canonical token comes near. Every boundary mutant of those comparisons is equivalent
 	// to the original, so naming the helper keeps the threshold honest instead of lowering it for a package.
-	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound']
+	// Two more of the sub-server's, each named in the class it belongs to.
+	// loopbackLink connects the link socket and sets its no-delay and handshake read timeout. Neither is observable
+	// from the other side: no-delay is a local write behaviour, and the handshake clears the read timeout before the
+	// link is handed out. Excluding it costs the removal of the connect call, which a test does kill.
+	// writeOwnerOnly writes the launch token and restricts the file to its owner. createTempFile already creates that
+	// file owner-only and the restrict helper is a no-op where POSIX permissions do not exist, so the restriction is
+	// unobservable. Excluding it costs the removal of the write, which a test does kill.
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly']
 	failWhenNoMutations = true
 }
