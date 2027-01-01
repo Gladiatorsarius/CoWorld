@@ -68,6 +68,29 @@ class SessionTpsWindowsTest {
 	}
 
 	@Test
+	void aSessionWhoseNewestCompletedTickIsZeroIsMeasured() {
+		windows.tick(100, 0, Set.of(ALICE), session -> 0);
+
+		assertTrue(windows.measuring(ALICE),
+			"a completed tick of zero is a lane that has completed nothing yet, not a session without one");
+	}
+
+	@Test
+	void aWindowThatMeasuredNothingIsStillAWindow() {
+		var window = new SessionTpsWindows.Window(ALICE, 0, false, 0, 0);
+
+		assertFalse(window.reduced(), "a window that added no reduction says so");
+		assertEquals(0, window.reduction());
+	}
+
+	@Test
+	void aFailedWindowReportsThatItReduced() {
+		var window = new SessionTpsWindows.Window(ALICE, 1, true, 10, 1);
+
+		assertTrue(window.reduced(), "a window that added a chunk of reduction says so");
+	}
+
+	@Test
 	void aSessionWithoutALaneIsNotMeasuredAndLosesItsWindow() {
 		windows.tick(100, 0, Set.of(ALICE), session -> 500);
 
