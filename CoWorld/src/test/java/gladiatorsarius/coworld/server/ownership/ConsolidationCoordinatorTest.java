@@ -213,6 +213,46 @@ class ConsolidationCoordinatorTest {
     }
 
     @Test
+    void aStopIsRefusedUntilTheSourceWasAskedAndTheLinesSayWhichItWas() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+        var marker = stopMarker(attemptId, group);
+
+        assertFalse(coordinator.received(null, marker, 7), "no reporter, not this server's to act on");
+        assertFalse(coordinator.received(ALICE, (HandoverPackets.FinalMarker) null, 7),
+            "no marker, not this server's to act on");
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            // Nobody asked this source to stop yet, so the ledger refuses the state it reports.
+            assertTrue(coordinator.received(ALICE, marker, 7),
+                "a stop this server exposed is still this server's to answer, even when refused");
+            assertEquals(List.of("INFO [redstone] consolidation stop refused attempt=" + attemptId
+                    + " session=" + ALICE.sessionId()),
+                capture.lines().stream().map(Object::toString).toList(),
+                "the refusal says which attempt and which session: " + capture.lines());
+
+            coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, true), 6);
+            coordinator.requestStops(group, true, 6);
+            assertTrue(coordinator.received(ALICE, marker, 7), "the stop that was asked for is recorded");
+
+            var lines = capture.lines().stream().map(Object::toString).toList();
+            assertEquals("INFO [redstone] consolidation stopped attempt=" + attemptId + " session="
+                    + ALICE.sessionId() + " chunks=" + marker.state().boundary().chunks().size(),
+                lines.getLast(), "the recorded stop says which attempt, session and how many chunks: " + lines);
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+    }
+
+    @Test
     void aSourceThatNeverHeldItsAttemptCannotReleaseIt() {
         var hold = holdOfBoth();
         prepared(hold);
