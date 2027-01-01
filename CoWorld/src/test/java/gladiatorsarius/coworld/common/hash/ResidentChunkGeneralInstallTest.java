@@ -101,6 +101,40 @@ class ResidentChunkGeneralInstallTest {
 	}
 
 	@Test
+	void aLightSectionThatDiffersIsLeftToTheDeferredVerification() {
+		// The install tail's capture carries light the engine has not published yet, so the light is not part of this
+		// comparison. A capture whose light differs from the snapshot's must still be accepted here.
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertTrue(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot,
+			installRoot(4L, "minecraft:stone", "layer-1", "minecraft:pig"), 4L, LIMITS),
+			"the light that differs at the install tail is the deferred verification's, not this comparison's");
+	}
+
+	@Test
+	void aLightCorrectFlagThatDiffersIsLeftToTheDeferredVerification() {
+		// The same for the flag that says the light section is correct: it belongs to the deferred read as well.
+		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
+
+		assertTrue(ResidentChunkGeneralInstall.matchesAsInstalled(snapshot,
+			installRootWithLightCorrect(4L, "minecraft:stone", "minecraft:pig", 0), 4L, LIMITS),
+			"the light flag that differs at the install tail is the deferred verification's");
+	}
+
+	private static byte[] installRootWithLightCorrect(long subTickCount, String block, String entity, int lightCorrect) {
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginList("blocks");
+		writer.addCompound().putString("block", block).putInt("x", 0).putInt("y", 64).putInt("z", 0).end();
+		writer.end();
+		writer.beginList("entities");
+		writer.addCompound().putString("id", entity).end();
+		writer.end();
+		writer.beginCompound("extra").putLong("sub_tick_count", subTickCount).putByte("light_correct", (byte) lightCorrect);
+		writer.end();
+		return writer.end().toByteArray();
+	}
+
+	@Test
 	void aRecaptureOfTheSnapshotAsTheInstallLeavesItIsAccepted() {
 		byte[] snapshot = installRoot(4L, "minecraft:stone", "layer-0", "minecraft:pig");
 

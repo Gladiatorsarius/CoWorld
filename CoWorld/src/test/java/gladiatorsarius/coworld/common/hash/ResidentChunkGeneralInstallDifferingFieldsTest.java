@@ -55,6 +55,24 @@ class ResidentChunkGeneralInstallDifferingFieldsTest {
 		assertEquals(List.of(), named, "a reordered set of self-naming rows was named as a difference: " + named);
 	}
 
+	@Test
+	void rowsThatDoNotNameThemselvesAreComparedByPosition() {
+		// The id-matched comparison is only for lists whose every row names itself. A row without an id falls back
+		// to comparing the list position by position, where the difference is named.
+		var wanted = new net.minecraft.nbt.ListTag();
+		var after = new net.minecraft.nbt.ListTag();
+		var wantRow = new net.minecraft.nbt.CompoundTag();
+		wantRow.putInt("value", 1);
+		var haveRow = new net.minecraft.nbt.CompoundTag();
+		haveRow.putInt("value", 2);
+		wanted.add(wantRow);
+		after.add(haveRow);
+
+		var named = ResidentChunkGeneralInstall.differingPaths("attributes", wanted, after, 8);
+
+		assertEquals(1, named.size(), "a list whose rows do not name themselves was not compared by position: " + named);
+	}
+
 	private static net.minecraft.nbt.CompoundTag namedRow(String id, int value) {
 		var row = new net.minecraft.nbt.CompoundTag();
 		row.putString("id", id);
