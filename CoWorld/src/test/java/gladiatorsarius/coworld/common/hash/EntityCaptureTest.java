@@ -1,9 +1,11 @@
 package gladiatorsarius.coworld.common.hash;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +16,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -366,4 +369,58 @@ class EntityCaptureTest {
 		assertEquals(state, EntityCapture.readCreeperSwelling(data));
 	}
 
+	@Test
+	void refusesACreeperSwellingTagWithoutItsCompound() {
+		CompoundTag data = data();
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readCreeperSwelling(data));
+	}
+
+	@Test
+	void refusesANavigationSpeedTagWithoutItsCompound() {
+		CompoundTag data = data();
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readNavigationSpeed(data));
+	}
+
+	@Test
+	void refusesToWriteANavigationPathIntoATagWithoutItsCompound() {
+		CompoundTag data = data();
+		var path = new Path(List.of(), BlockPos.ZERO, true);
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.writeNavigationPath(data, path, null));
+	}
+
+	@Test
+	void refusesToReadANavigationPathFromATagWithoutItsCompound() {
+		CompoundTag data = data();
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readNavigationPath(data, null));
+	}
+
+	@Test
+	void readsTheSavedNavigationPathWhenNoBrainPathIsShared() {
+		CompoundTag data = data();
+		var path = new Path(List.of(), BlockPos.ZERO, true);
+		EntityCapture.writeNavigationSpeed(data, 1.0);
+		EntityCapture.writeNavigationPath(data, path, null);
+
+		assertNotNull(EntityCapture.readNavigationPath(data, null));
+	}
+
+	@Test
+	void refusesAnOverlayTagWithoutItsRandomState() {
+		CompoundTag data = new CompoundTag();
+		data.putInt("tick_count", 3);
+		data.putFloat("x_rot_o", 0.0F);
+		data.putFloat("y_rot_o", 0.0F);
+		data.putFloat("move_dist", 0.0F);
+		data.putBoolean("horizontal_collision", false);
+		data.putBoolean("vertical_collision", false);
+		data.putBoolean("vertical_collision_below", false);
+		data.putBoolean("minor_horizontal_collision", false);
+		data.putBoolean("first_tick", false);
+
+		assertThrows(IllegalStateException.class, () -> EntityCapture.readOverlay(data));
+	}
 }
