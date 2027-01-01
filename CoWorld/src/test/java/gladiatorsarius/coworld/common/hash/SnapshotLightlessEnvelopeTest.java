@@ -10,6 +10,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -37,7 +38,8 @@ class SnapshotLightlessEnvelopeTest {
 
 		byte[] bytes = encode(root);
 		assertThrows(IllegalArgumentException.class, () -> SnapshotAdapter.decodeRoot(bytes, LIMITS, DIMENSION, CHUNK));
-		assertDoesNotThrow(() -> SnapshotAdapter.decodeRootWithoutPublishedLight(bytes, LIMITS, DIMENSION, CHUNK));
+		CompoundTag decoded = SnapshotAdapter.decodeRootWithoutPublishedLight(bytes, LIMITS, DIMENSION, CHUNK);
+		assertNotNull(decoded, "the light-less decode has to answer the root it read, not nothing");
 	}
 
 	@Test
