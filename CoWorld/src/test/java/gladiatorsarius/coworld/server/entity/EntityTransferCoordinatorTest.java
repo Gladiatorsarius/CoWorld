@@ -1020,4 +1020,21 @@ class EntityTransferCoordinatorTest {
 		assertEquals(1, begun, "a group of exactly the protocol maximum was refused");
 		assertEquals(hugeLead, delivery.sent.getFirst().lead());
 	}
+
+	@Test
+	void aGroupGoneExactlyTheAuthorityWindowIsStillRemembered() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+
+		long edge = 41 + EntityTransferCoordinator.AUTHORITY_WINDOW_TICKS;
+		assertEquals(0, coordinator.tick(OVERWORLD, edge, new Roster(), committed, states(true)));
+		assertEquals(1, coordinator.tick(OVERWORLD, edge + 1, horseAndRider(), committed, states(true)));
+
+		assertEquals(2, delivery.sent.size(),
+			"a member gone exactly the window is still remembered, so its return is a crossing");
+	}
 }
