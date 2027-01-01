@@ -106,6 +106,8 @@ Every log message that exists, and what it is for. The logger names the module; 
 
 ## Debug
 
+| `CoWorldCommon` | `[install]` | `uncarried entities chunk={} removal_read=0 sweep=0 after_adds=0 status={} status_after={}` | The same read as the row above, at debug when no point saw an entity the snapshot does not carry: the chunk's own status before and after the adds, so a run can tell a replace that never had a surplus set from one that did. |
+
 | `CoWorldServer` | `[handover]` | `offer skipped unit={} destination={} reason={}` | A round did not offer this unit to this destination because that destination already said it cannot install it, and this is the reason it gave. |
 | `CoWorldServer` | `[handover]` | `install refusal for an attempt this coordinator does not hold attempt={}` | A refusal arrived for an attempt that already ended or never began here, so nothing was aborted. |
 | `CoWorldClient` | `[handshake]` | `hello not sent reason={}` | The same refusal on a join with no server address, so singleplayer stays quiet. |
