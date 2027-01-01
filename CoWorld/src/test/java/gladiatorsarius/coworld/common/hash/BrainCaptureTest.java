@@ -769,6 +769,29 @@ class BrainCaptureTest {
 	}
 
 	@Test
+	void aMappedChildCarryingItsStateIsRestoredRatherThanRefused() {
+		// A child this build maps, captured with its state, is restored. Refusing it is the failure the state
+		// branches exist to prevent.
+		var sourceChild = new OneShotFixture("interact_with", null);
+		sourceChild.coworld$bindTriggerGate(
+			new net.minecraft.world.entity.ai.behavior.ShufflingList<OneShotFixture>()
+				.add(new OneShotFixture("interact_with", null), 1));
+		var destinationChild = new OneShotFixture("interact_with", null);
+		destinationChild.coworld$bindTriggerGate(
+			new net.minecraft.world.entity.ai.behavior.ShufflingList<OneShotFixture>()
+				.add(new OneShotFixture("interact_with", null), 1));
+		var gate = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(List.of(Pair.of(sourceChild, 1)));
+		var destination = new net.minecraft.world.entity.ai.behavior.RunOne<LivingEntity>(
+			List.of(Pair.of(destinationChild, 1)));
+		CompoundTag snapshot = CompositeBehaviorCapture.capture(gate, List.of(sourceChild));
+
+		CompositeBehaviorCapture.prepare(destination, List.of(destinationChild), snapshot).run();
+
+		assertEquals(snapshot.get("random"),
+			CompositeBehaviorCapture.capture(destination, List.of(destinationChild)).get("random"));
+	}
+
+	@Test
 	void aTriggerGateAndAPlainGateAreNamedDifferently() {
 		// The two composites carry their state under different keys, and the key is what restore reads to find it.
 		var trigger = new OneShotFixture(null, null);
