@@ -100,6 +100,7 @@ Every log message that exists, and what it is for. The logger names the module; 
 | `CoWorldClient` | `[sync]` | `admission answered client-side accepted={} reason={}` | The client's own answer to the server's admission offer, with the reason when it refused. |
 | `CoWorldServer` | `[disconnect]` | `timed-out session closed session={} player={} reclaimed={} kept={}` | A session's completed-cycle liveness timer expired and the session is closed, not only its chunks: the session, the player that was bound to it (none when the connection had already ended), how many chunks went back to the real server and how many a live attempt still fenced. Normal level on purpose: an owner that stopped publishing is the event a server operator needs to see. |
 | `CoWorldServer` | `[handover]` | `shadow recovery installed attempt={} members={} reclaimed={} kept={}` | A detected shadow mismatch was repaired: how many members of the unit were installed back, how many chunks the ownership reclaim moved and how many a live attempt still fenced. |
+| `CoWorldServer` | `[handover]` | `hand-back member waits for the chunk's entities chunk={},{} tick={}` | The hand-back member was not written because the destination chunk's own saved members are not in the level yet and the state carries members: the entity replace reads the level to decide what leaves, so the write would add this state's members beside copies of the destination's own. Nothing was written; the member is offered again at the next paused tail, for a bounded number of them. |
 
 ## Debug
 

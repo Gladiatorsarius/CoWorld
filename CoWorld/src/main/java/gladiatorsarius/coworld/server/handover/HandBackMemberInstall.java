@@ -10,6 +10,7 @@ import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.ScheduledTickClock;
 import gladiatorsarius.coworld.common.hash.SnapshotAdapter;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
+import gladiatorsarius.coworld.server.sync.ChunkEntityLoad;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
@@ -31,7 +32,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
  *
  * <p>It refuses rather than guesses: a chunk that is not resident (the lookup never loads one), a level in the middle
  * of its tick, another dimension and a state the adapter cannot decode are each a refusal with its reason, and a
- * refusal installs nothing that the caller may attest. {@link Outcome#PENDING_VERIFICATION} is not success either: the
+ * refusal installs nothing that the caller may attest. A chunk whose own saved entities are not in the level yet is
+ * {@link Outcome#DEFERRED} instead: nothing is written, and the caller offers the member again at a later tail. {@link Outcome#PENDING_VERIFICATION} is not success either: the
  * engine publishes the queued light on its own thread, so the caller verifies at a later paused tail with {@link
  * #verify}.
  *
@@ -45,6 +47,12 @@ public final class HandBackMemberInstall {
 		PENDING_VERIFICATION,
 		/** The level is in the middle of its tick, so the chunk is not at a paused boundary. */
 		NOT_PAUSED,
+		/**
+		 * Nothing was written: the chunk's own saved members are not in the level yet and the state carries members, so
+		 * replacing the set now would read the chunk as holding nothing. The caller offers the same member again at a
+		 * later paused tail; the question is {@link ChunkEntityLoad}'s, which the child's install asks too.
+		 */
+		DEFERRED,
 		/** The chunk is not resident, so there is nothing to write into; nothing was loaded. */
 		NOT_RESIDENT,
 		/** The state names another dimension, or its payload does not decode. */
@@ -65,6 +73,11 @@ public final class HandBackMemberInstall {
 
 		public boolean pending() {
 			return outcome == Outcome.PENDING_VERIFICATION;
+		}
+
+		/** Whether nothing was written and the same member may be offered again at a later tail. */
+		public boolean deferred() {
+			return outcome == Outcome.DEFERRED;
 		}
 	}
 
@@ -97,6 +110,17 @@ public final class HandBackMemberInstall {
 			long offset = Math.subtractExact(state.completedTick(), level.getGameTime());
 			byte[] wanted = ScheduledTickClock.shifted(state.canonical(), -offset, limits);
 			var root = SnapshotAdapter.decodeRoot(wanted, limits, state.dimension(), position);
+			// The entity replace reads the level to decide which members leave, so a chunk whose own saved members are
+			// still on their way into it looks like a chunk that holds nothing: the install would add this state's
+			// members beside copies of the destination's own, and the verification would refuse the chunk for a count
+			// it created itself. The child's install takes the same wait (`SubServerSnapshotInstall`), and both ask it
+			// in `ChunkEntityLoad` so the ordering rule has one home. Nothing is written here, so the caller may offer
+			// the member again at a later tail.
+			if (ChunkEntityLoad.pending(level, position, root)) {
+				CoWorldLog.info("[handover] hand-back member waits for the chunk's entities chunk={},{} tick={}",
+					position.x(), position.z(), level.getGameTime());
+				return refuse(Outcome.DEFERRED, "the chunk's own entities are not loaded");
+			}
 			var partition = RngCapture.PartitionState.read(root.getCompound("random")
 				.orElseThrow(() -> new IllegalArgumentException("the state carries no random root")));
 			var partitions = new RngCapture.Partitions();

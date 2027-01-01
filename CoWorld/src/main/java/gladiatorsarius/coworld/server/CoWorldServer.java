@@ -501,7 +501,7 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			handBackInstalls = localDestination == null ? null
 				: new HandBackInstalls(localDestination, HandBackInstalls.Member.production(
 						dimension -> server.getLevel(ResourceKey.create(Registries.DIMENSION, dimension)),
-						new ServerChunkEntities()::entities));
+						new ServerChunkEntities()::entities), ownership.ledger().offerTimeoutTicks());
 			var eligibility = claimEligibility;
 			// The peer table routes a handover to the role it is addressed to, and the only role it looks up is a
 			// sub-server session, so it is built with the spine that holds them. A server without one has no session

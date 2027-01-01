@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.hash.CanonicalReader;
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
 import gladiatorsarius.coworld.common.types.TransferUnit;
@@ -96,9 +97,11 @@ public final class HandBackInstallSeamGameTest {
 					// The production wiring, built the way the server builds it: the destination the coordinator
 					// reads, and the seam on the server's own levels and entity lookup.
 					destination.set(new LocalDestination(sent::add));
+					// The wait a state may take for its chunk's entities is the ledger's own offer timeout; a server with
+					// no override passes the default, which is what this wiring names.
 					seam.set(new HandBackInstalls(destination.get(), HandBackInstalls.Member.production(
 						key -> server.getLevel(ResourceKey.create(Registries.DIMENSION, key)),
-						new ServerChunkEntities()::entities)));
+						new ServerChunkEntities()::entities), CoWorldDefaults.HANDOVER_OFFER_TIMEOUT_TICKS));
 				}
 				var position = ready.chunk().getPos();
 				var dimension = level.dimension().identifier();
