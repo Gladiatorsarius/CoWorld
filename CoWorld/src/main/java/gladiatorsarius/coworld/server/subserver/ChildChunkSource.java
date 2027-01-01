@@ -174,6 +174,9 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 	public void forget(Identifier dimension, ChunkPos position) {
 		Key key = Key.of(dimension, position);
 		asking.remove(key);
+		// The scan's clock goes with it, or a chunk asked about again after it was forgotten would be aged against the
+		// first question's stamp and answered absent without a probe.
+		askingSince.remove(key);
 		answers.put(key, ChildChunkHashes.Presence.ABSENT);
 	}
 
@@ -182,14 +185,14 @@ public final class ChildChunkSource implements ChildChunkHashes.Source {
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(position, "position");
 		Key key = Key.of(dimension, position);
-		ChildChunkHashes.Presence answered = answers.get(key);
-		if (answered != null) return answerable(dimension, position, answered);
-		// A chunk this child installed and verified is one it can still produce, whether or not it has been written to
-		// the files yet: the question is what the child holds, not what it has saved. The files are asked only for the
-		// chunks this child did not install, which is what a chunk from its own generated world is.
+		// The child's own record comes first, and it outranks a cached file answer: a chunk forgotten while it was
+		// unprobed is recorded absent, and a chunk that is installed and verified after that would otherwise keep
+		// answering from that stale record - a false negative that costs the reuse the answer exists to find.
 		if (installed.verified(dimension, position)) {
 			return answerable(dimension, position, ChildChunkHashes.Presence.PRESENT);
 		}
+		ChildChunkHashes.Presence answered = answers.get(key);
+		if (answered != null) return answerable(dimension, position, answered);
 		if (answers.size() >= MAX_ANSWERS) answers.clear();
 		if (!asking.add(key)) {
 			Long since = askingSince.get(key);

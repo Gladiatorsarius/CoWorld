@@ -83,6 +83,29 @@ class ChildChunkSourceProbeTest {
 	}
 
 	@Test
+	void aChunkForgottenAndThenVerifiedIsNotAnsweredFromTheStaleRecord() {
+		// forget() records a chunk absent so the question does not wait on it for ever. A chunk installed and verified
+		// afterwards must not keep answering from that record: the anchor is the newer fact, and a stale absent is a
+		// false negative that costs the reuse the whole answer exists to find.
+		var randoms = new SubServerChunkRandoms();
+		var verified = new java.util.concurrent.atomic.AtomicBoolean();
+		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(), randoms,
+			(dimension, position) -> verified.get(), LIMITS,
+			(dimension, position, visitor) -> new CompletableFuture<>());
+
+		assertEquals(ChildChunkHashes.Presence.UNKNOWN, source.exists(OVERWORLD, POSITION));
+		source.forget(OVERWORLD, POSITION);
+		assertEquals(ChildChunkHashes.Presence.ABSENT, source.exists(OVERWORLD, POSITION),
+			"a forgotten chunk answers absent while nothing has verified it");
+
+		verified.set(true);
+		randoms.adopt(OVERWORLD, POSITION, state());
+
+		assertEquals(ChildChunkHashes.Presence.PRESENT, source.exists(OVERWORLD, POSITION),
+			"a chunk verified after it was forgotten still answered from the stale absent record");
+	}
+
+	@Test
 	void aQuestionIsHeldUntilItsScanFinishes() {
 		var scan = new CompletableFuture<Void>();
 		var source = new ChildChunkSource(dimension -> null, (level, position) -> List.of(),
