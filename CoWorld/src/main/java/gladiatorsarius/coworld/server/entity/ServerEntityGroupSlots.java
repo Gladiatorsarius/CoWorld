@@ -222,6 +222,11 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	/**
 	 * All or nothing: every member is created and added before any link is attached, and a restore that fails part way
 	 * takes back out whatever it had already put in, so the destination is left exactly as it was.
+	 *
+	 * <p>Every member is staged before any overlay is applied, the order the install and the chunk restore use: a saved
+	 * reference resolves against the whole rollback, so a member that targets one created after it - or two mobs that
+	 * target each other - are ordinary cases here too. A staged member the rollback never adds is in no level, so
+	 * nothing sees it and the undo below has nothing to take back out.
 	 */
 	@Override
 	public void restoreAll(Map<UUID, byte[]> states) {
@@ -232,21 +237,30 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			for (UUID passenger : EntityRestoreCore.passengersOf(data)) vehicles.put(passenger, entry.getKey());
 			EntityRestoreCore.vehicleOf(data).ifPresent(vehicle -> vehicles.put(entry.getKey(), vehicle));
 		}
-		// The state is decoded once to find the links and once to create the member: this is the rollback path, not the
-		// one a transfer takes, so the second decode buys the order guarantee below a simpler shape.
+		// The staging pass decodes each member's state once and keeps it for that member's overlay: the create and the
+		// overlay are two passes over the same data, so a second decode would buy nothing.
 		var staged = new ArrayList<Entity>();
+		var stagedStates = new java.util.LinkedHashMap<UUID, CompoundTag>();
+		var stagedById = new java.util.LinkedHashMap<UUID, Entity>();
+		for (var entry : states.entrySet()) {
+			var data = EntityStateBytes.decode(entry.getValue(), limits);
+			var type = Identifier.tryParse(data.getStringOr("id", ""));
+			if (type == null) throw new IllegalStateException("member has no entity type: " + entry.getKey());
+			var entity = EntityRestoreCore.stage(level, entry.getKey(), type,
+				EntityRestoreCore.withoutPassengers(data))
+				.orElseThrow(() -> new IllegalStateException("member could not be restored: " + entry.getKey()));
+			staged.add(entity);
+			stagedById.put(entry.getKey(), entity);
+			stagedStates.put(entry.getKey(), data);
+		}
 		restoreEvery(states, vehicles, new RestoreSteps() {
 			@Override
 			public boolean restore(UUID member, byte[] state) {
-				var data = EntityStateBytes.decode(state, limits);
-				var type = Identifier.tryParse(data.getStringOr("id", ""));
-				if (type == null) throw new IllegalStateException("member has no entity type: " + member);
-				var entity = EntityRestoreCore.create(level, member, type,
-					EntityRestoreCore.withoutPassengers(data), id -> stagedOrPresent(staged, id))
-					.orElseThrow(() -> new IllegalStateException("member could not be restored: " + member));
-				if (!level.addFreshEntity(entity)) return false;
-				staged.add(entity);
-				return true;
+				var data = stagedStates.get(member);
+				var entity = stagedById.get(member);
+				if (data == null || entity == null) throw new IllegalStateException("member was not staged: " + member);
+				EntityRestoreCore.applyOverlay(data, entity, id -> stagedOrPresent(staged, id));
+				return level.addFreshEntity(entity);
 			}
 
 			@Override
