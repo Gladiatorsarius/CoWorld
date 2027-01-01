@@ -125,7 +125,7 @@ public final class ClientNetworkBridge {
 	 * handbacks went without an answer and two got one. Fifteen seconds is that arithmetic with room to spare, and it is
 	 * still short enough that a child which is never going to answer costs one stopped session fifteen seconds.
 	 */
-	private static final int HAND_BACK_ANSWER_TICKS = 300;
+	private static final int HAND_BACK_ANSWER_TICKS = RejoinPackets.ANSWER_WAIT_TICKS;
 	/** Whether the handback is waiting for that answer, and how many ticks it has waited. */
 	private boolean handBackAfterAnswer;
 	private int handBackWaitTicks;

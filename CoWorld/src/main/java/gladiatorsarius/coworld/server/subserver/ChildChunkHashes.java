@@ -42,8 +42,15 @@ public final class ChildChunkHashes {
 	public static final int MAX_HELD = 256;
 	/** The most chunks started in one tick: a load and a capture are not free, and the child has a tick to finish. */
 	public static final int LOADS_PER_TICK = 2;
-	/** How long a loaded chunk may wait for its capture before it is released and left out of the answer. */
-	public static final int HOLD_TIMEOUT_TICKS = 400;
+	/**
+	 * How long a loaded chunk may wait for its capture before it is released and left out of the answer.
+	 *
+	 * <p>Inside {@link RejoinPackets#ANSWER_WAIT_TICKS}, because the child sends its answer only when every chunk it was
+	 * asked about is answered or given up: a hold that outlasts the client's wait is a chunk that keeps the whole answer
+	 * from arriving. It also drains the hold, which is what keeps `holding + unprobed` from filling {@link #MAX_HELD} and
+	 * refusing the asks the client is still waiting on.
+	 */
+	public static final int HOLD_TIMEOUT_TICKS = 200;
 	/**
 	 * How long a chunk may stay unprobed before the answer gives up on it, in wall time rather than ticks.
 	 *
@@ -51,9 +58,10 @@ public final class ChildChunkHashes {
 	 * against a tick count that starts again at zero, so it never reaches the bound and the answer it belongs to is
 	 * never sent. Run 52900845482 is that: four questions of sixty-four chunks stayed at `unknown=64` for the whole
 	 * session with no give-up line, the client was never answered, and it declared nothing. Wall time is the same
-	 * clock before and after a restart.
+	 * clock before and after a restart. It is also inside {@link RejoinPackets#ANSWER_WAIT_TICKS} for the reason the hold
+	 * is: an answer cannot arrive while one of its chunks is still waiting to be probed.
 	 */
-	public static final long UNPROBED_TIMEOUT_NANOS = 20_000_000_000L;
+	public static final long UNPROBED_TIMEOUT_NANOS = 8_000_000_000L;
 	/**
 	 * How much of one child tick a rejoin answer may spend capturing. A capture is a whole chunk written canonically,
 	 * so two of them can cost more than the tick has; this is the ceiling the answer is held to, and it is a constant

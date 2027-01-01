@@ -20,6 +20,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ChildChunkHashesTest {
 	private static final Identifier OVERWORLD = Identifier.withDefaultNamespace("overworld");
 
+	@Test
+	void everyDeadlineForAChunkFallsInsideTheClientsWaitForTheAnswer() {
+		// The child answers only when every chunk it was asked about is answered or given up, so a deadline past the
+		// client's wait is a question that can never be answered in time - run 53075665086 answered five chunks, left
+		// the client waiting 300 ticks, and the client went without an answer 16 times out of 19.
+		assertTrue(ChildChunkHashes.HOLD_TIMEOUT_TICKS < RejoinPackets.ANSWER_WAIT_TICKS,
+			"a held chunk may not outlast the client's wait: hold=" + ChildChunkHashes.HOLD_TIMEOUT_TICKS
+				+ " wait=" + RejoinPackets.ANSWER_WAIT_TICKS);
+		long unprobedTicks = ChildChunkHashes.UNPROBED_TIMEOUT_NANOS / 50_000_000L;
+		assertTrue(unprobedTicks < RejoinPackets.ANSWER_WAIT_TICKS,
+			"an unprobed chunk may not outlast the client's wait: unprobed=" + unprobedTicks
+				+ " ticks wait=" + RejoinPackets.ANSWER_WAIT_TICKS);
+	}
+
 	private final Map<ChunkPos, ChildChunkHashes.Presence> onDisk = new HashMap<>();
 	private final Map<ChunkPos, byte[]> producible = new HashMap<>();
 	private final Set<ChunkPos> released = new HashSet<>();
