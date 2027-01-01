@@ -95,6 +95,33 @@ class ConsolidationCoordinatorTest {
     }
 
     @Test
+    void anOfferIsFoundOnlyByTheSessionDimensionChunkAndGenerationItWasMadeFor() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        var generation = ledger.ownership(WORLD, A).generation();
+        var elsewhere = new ChunkPos(9, 9);
+        var otherDimension = Identifier.fromNamespaceAndPath("test", "other");
+
+        assertTrue(coordinator.offerFor(ALICE.sessionId(), WORLD, A, generation, 6).isPresent(),
+            "the offer this server exposed is found by the facts it was made for");
+        assertTrue(coordinator.offerFor(null, WORLD, A, generation, 6).isEmpty(), "no session, no offer");
+        assertTrue(coordinator.offerFor(ALICE.sessionId(), null, A, generation, 6).isEmpty(),
+            "no dimension, no offer");
+        assertTrue(coordinator.offerFor(ALICE.sessionId(), WORLD, null, generation, 6).isEmpty(), "no chunk, no offer");
+        assertTrue(coordinator.offerFor(new UUID(0, 99), WORLD, A, generation, 6).isEmpty(),
+            "another session is not the one this offer was made to");
+        assertTrue(coordinator.offerFor(ALICE.sessionId(), otherDimension, A, generation, 6).isEmpty(),
+            "another dimension is not the one this offer was made for");
+        assertTrue(coordinator.offerFor(ALICE.sessionId(), WORLD, elsewhere, generation, 6).isEmpty(),
+            "a chunk the unit does not hold is not this offer");
+        assertTrue(coordinator.offerFor(ALICE.sessionId(), WORLD, A, generation + 1, 6).isEmpty(),
+            "a generation the offer was not made at is not this offer");
+    }
+
+    @Test
     void aSourceThatHoldsItsAttemptIsRegistered() {
         var hold = holdOfBoth();
         prepared(hold);
