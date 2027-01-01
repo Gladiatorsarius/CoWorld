@@ -97,9 +97,9 @@ public final class SubServerLifecycle implements AutoCloseable {
 			}
 			link = links.connect(port.getAsInt(), token, connectTimeoutMillis);
 			if (stage.get() != Stage.STARTUP_WITHOUT_OWNERSHIP) {
-				// A failure during the blocking connect already stopped this launch.
-				closeLink();
-				process.stop();
+				// A failure or a handover during the blocking connect moved this launch on. The catch below runs the
+				// same fail() that any other launch failure runs, and that closes this link and stops this child, so
+				// the branch only has to refuse.
 				throw new IOException("sub-server stopped during launch");
 			}
 			startReader();
@@ -127,7 +127,7 @@ public final class SubServerLifecycle implements AutoCloseable {
 	/** Clean shutdown: close the link, stop the child, release the revision pin and keep the cache. */
 	public void handBack() {
 		Stage previous = stage.getAndUpdate(current ->
-			current == Stage.CLOSED || current == Stage.HAND_BACK_SHUTDOWN ? current : Stage.HAND_BACK_SHUTDOWN);
+			current == Stage.CLOSED ? current : Stage.HAND_BACK_SHUTDOWN);
 		if (previous == Stage.CLOSED) {
 			return;
 		}

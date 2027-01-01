@@ -122,7 +122,9 @@ public final class SubServerProcess implements AutoCloseable {
 			throw new IOException("sub-server did not announce its link port");
 		}
 		if (linkPort.get() == 0) {
-			int code = exitCode(started);
+			// The wait only returns ready once the port is known or the child is gone, so the child is gone here and
+			// its exit value is final: there is no live-process case to catch.
+			int code = started.exitValue();
 			stop();
 			log.line(TAG + " child exited before its link was ready code=" + code);
 			throw new IOException("sub-server exited with code " + code);
@@ -177,14 +179,6 @@ public final class SubServerProcess implements AutoCloseable {
 		stop();
 	}
 
-	private static int exitCode(Process finished) {
-		try {
-			return finished.exitValue();
-		} catch (IllegalThreadStateException exception) {
-			return -1;
-		}
-	}
-
 	private void pump(InputStream stream) {
 		Thread thread = new Thread(() -> drain(stream), "coworld-subserver-log");
 		thread.setDaemon(true);
@@ -195,10 +189,10 @@ public final class SubServerProcess implements AutoCloseable {
 		try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
 			String line;
 			while ((line = reader.readLine()) != null) {
+				// A line that is not an announcement parses to a value that is not a port, so it is clamped to the
+				// value that means "still unknown" and the compare-and-set leaves the field alone.
 				int announced = SubServerLink.parseAnnouncement(line);
-				if (announced > 0) {
-					linkPort.compareAndSet(0, announced);
-				}
+				linkPort.compareAndSet(0, Math.max(0, announced));
 				if (!pump.offer(line)) {
 					dropped.incrementAndGet();
 				}
@@ -212,21 +206,21 @@ public final class SubServerProcess implements AutoCloseable {
 
 	private void drainQueue() {
 		while (true) {
+			// Losses are reported once per turn, before the next line is taken: the pump is the only place they are
+			// counted, so one report keeps the writer's work and its accounting in the same place, and it still names
+			// them when the child has gone quiet after dropping them.
+			reportDropped();
 			String line;
 			try {
 				line = pump.poll(250, java.util.concurrent.TimeUnit.MILLISECONDS);
 			} catch (InterruptedException exception) {
-				Thread.currentThread().interrupt();
-				reportDropped();
+				// The writer is being stopped and returns here, so nothing is left to read its interrupt flag.
 				return;
 			}
 			if (line == null) {
-				// Report losses even when the child has gone quiet after them.
-				reportDropped();
 				continue;
 			}
 			log.line(TAG + " " + line);
-			reportDropped();
 		}
 	}
 

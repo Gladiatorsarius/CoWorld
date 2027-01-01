@@ -144,13 +144,21 @@ public final class ManifestValidator {
 	 */
 	public static void record(Path worldDirectory, CacheMetadata metadata, SyncAllowance allowance)
 		throws IOException, SyncFailure {
+		record(worldDirectory, metadata, allowance, ManifestValidator::openPending);
+	}
+
+	/**
+	 * The channel is a parameter so a test can supply one that records the durability request: the flush to disk has no
+	 * other observable effect, and a mutant that dropped it would otherwise be invisible.
+	 */
+	static void record(Path worldDirectory, CacheMetadata metadata, SyncAllowance allowance, ChannelSource channels)
+		throws IOException, SyncFailure {
 		byte[] bytes = metadata.encoded();
 		Path pending = worldDirectory.resolve(PENDING);
 		Path file = worldDirectory.resolve(FILE);
 		long oldBytes = Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) ? Files.size(file) : 0;
 		allowance.reserveReplacement(bytes.length, oldBytes);
-		try (var channel = FileChannel.open(pending, StandardOpenOption.CREATE,
-			StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
+		try (var channel = channels.open(pending)) {
 			var output = new DataOutputStream(new BufferedOutputStream(Channels.newOutputStream(channel)));
 			output.write(bytes);
 			output.flush();
@@ -158,6 +166,17 @@ public final class ManifestValidator {
 		}
 		Files.move(pending, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 		allowance.commitReplacement(bytes.length, oldBytes);
+	}
+
+	/** Opens the pending record file for writing. */
+	@FunctionalInterface
+	interface ChannelSource {
+		FileChannel open(Path path) throws IOException;
+	}
+
+	private static FileChannel openPending(Path path) throws IOException {
+		return FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+			StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
 	}
 
 	/** The revision directory layout: the root kind's directory name, then the manifest path. */

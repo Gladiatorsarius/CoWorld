@@ -12,7 +12,9 @@ import java.util.Optional;
 
 import gladiatorsarius.coworld.common.protocol.SubServerLink;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -145,7 +147,7 @@ class SubServerLifecycleTest {
 	}
 
 	private static void awaitCycle(List<byte[]> cycles) {
-		long deadline = System.nanoTime() + 5_000_000_000L;
+		long deadline = System.nanoTime() + 500_000_000L;
 		while (System.nanoTime() < deadline && cycles.isEmpty()) {
 			Thread.onSpinWait();
 		}
@@ -253,6 +255,300 @@ class SubServerLifecycleTest {
 	}
 
 	@Test
+	void aFailureReleasesThePinAndSaysTheChildExited() {
+		java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1), connecting());
+		lifecycle.planned();
+		try {
+			lifecycle.launch(TOKEN, () -> released.set(true));
+		} catch (IOException exception) {
+			throw new AssertionError(exception);
+		}
+
+		lifecycle.fail("boom");
+
+		assertTrue(released.get(), "a failed child gives its revision pin back");
+	}
+
+	@Test
+	void aPlainHandBackSaysItIsShuttingDown() {
+		SubServerLifecycle lifecycle = launched();
+
+		lifecycle.handBack();
+
+		awaitLog("handing back and shutting down");
+	}
+
+	@Test
+	void aPlainFrameReachesTheFrameHandler() {
+		var frames = new java.util.concurrent.CopyOnWriteArrayList<byte[]>();
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1),
+			(port, token, timeout) -> SubServerTransport.over(
+				new ByteArrayInputStream(concat(SubServerTransport.acceptBytes(), framed(new byte[]{9, 9, 9}))),
+				new ByteArrayOutputStream(), token));
+		lifecycle.onFrame(frames::add);
+		lifecycle.planned();
+		launch(lifecycle);
+
+		await(() -> !frames.isEmpty(), "a plain frame goes to the frame handler");
+	}
+
+	@Test
+	void anInstalledGroupReachesTheGroupHandler() {
+		var answers = new java.util.concurrent.CopyOnWriteArrayList<byte[]>();
+		byte[] installed = gladiatorsarius.coworld.common.protocol.GroupRelay.installedFrame(
+			new gladiatorsarius.coworld.common.protocol.GroupPackets.GroupInstalled(1L,
+				net.minecraft.resources.Identifier.fromNamespaceAndPath("minecraft", "overworld"),
+				java.util.UUID.fromString("00000000-0000-0000-0000-000000000009"), 1L, 0L, true));
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1),
+			(port, token, timeout) -> SubServerTransport.over(
+				new ByteArrayInputStream(concat(SubServerTransport.acceptBytes(), framed(installed))),
+				new ByteArrayOutputStream(), token));
+		lifecycle.onGroupInstalled(answers::add);
+		lifecycle.planned();
+		launch(lifecycle);
+
+		await(() -> !answers.isEmpty(), "a group's install answer goes to the group handler");
+	}
+
+	@Test
+	void aLinkThatEndsWithAnErrorIsReported() {
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1),
+			(port, token, timeout) -> SubServerTransport.over(new java.io.InputStream() {
+				private final byte[] accept = SubServerTransport.acceptBytes();
+				private int index;
+
+				@Override
+				public int read() throws java.io.IOException {
+					if (index < accept.length) {
+						return accept[index++] & 0xFF;
+					}
+					throw new java.io.IOException("pipe gone");
+				}
+			}, new ByteArrayOutputStream(), token));
+		lifecycle.planned();
+		launch(lifecycle);
+
+		awaitLog("link ended: pipe gone");
+	}
+
+	@Test
+	void aFailureReportOfReasonZeroIsStillAFailure() {
+		List<Integer> reported = new java.util.concurrent.CopyOnWriteArrayList<>();
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1),
+			(port, token, timeout) -> SubServerTransport.over(
+				new ByteArrayInputStream(concat(SubServerTransport.acceptBytes(), failureFrame(0))),
+				new ByteArrayOutputStream(), token));
+		lifecycle.onFailure(reported::add);
+		lifecycle.planned();
+		launch(lifecycle);
+
+		awaitStage(lifecycle, SubServerLifecycle.Stage.FAILED);
+		assertEquals(List.of(0), reported, "a report of reason zero is a failure report");
+	}
+
+	@Test
+	void theReaderIsDaemon() {
+		var before = readers();
+		SubServerLifecycle lifecycle = launched();
+
+		var started = new java.util.ArrayList<>(readers());
+		started.removeAll(before);
+		assertFalse(started.isEmpty(), "the link is read by a named thread");
+		assertTrue(started.getFirst().isDaemon(), "the reader must not keep the JVM alive");
+		lifecycle.close();
+	}
+
+	private static void await(java.util.function.BooleanSupplier condition, String message) {
+		long deadline = System.nanoTime() + 500_000_000L;
+		while (System.nanoTime() < deadline && !condition.getAsBoolean()) {
+			Thread.onSpinWait();
+		}
+		assertTrue(condition.getAsBoolean(), message);
+	}
+
+	private static java.util.List<Thread> readers() {
+		return Thread.getAllStackTraces().keySet().stream()
+			.filter(thread -> thread.getName().equals("coworld-subserver-link-reader")).toList();
+	}
+
+	@Test
+	void aHandBackClosesTheLinkTheChildIsOn() throws Exception {
+		try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+			var closed = new java.util.concurrent.CompletableFuture<Boolean>();
+			var child = Thread.ofVirtual().start(() -> {
+				try (var accepted = server.accept()) {
+					accepted.setSoTimeout(2_000);
+					SubServerLink.readHello(accepted.getInputStream());
+					SubServerLink.writeAccept(accepted.getOutputStream());
+					closed.complete(accepted.getInputStream().read() == -1);
+				} catch (Exception ignored) {
+					// The assertion below reports what happened.
+				}
+			});
+			SubServerLifecycle lifecycle = lifecycle(announcing(server.getLocalPort()),
+				(port, token, timeout) -> SubServerTransport.connect(port, token, timeout));
+			lifecycle.planned();
+			launch(lifecycle);
+
+			lifecycle.handBack();
+
+			assertTrue(closed.get(2, java.util.concurrent.TimeUnit.SECONDS),
+				"handing back closes the link the child is on");
+			child.join();
+		}
+	}
+
+	@Test
+	void aFailureClosesTheLinkTheChildIsOn() throws Exception {
+		try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+			var closed = new java.util.concurrent.CompletableFuture<Boolean>();
+			var child = Thread.ofVirtual().start(() -> {
+				try (var accepted = server.accept()) {
+					accepted.setSoTimeout(2_000);
+					SubServerLink.readHello(accepted.getInputStream());
+					SubServerLink.writeAccept(accepted.getOutputStream());
+					closed.complete(accepted.getInputStream().read() == -1);
+				} catch (Exception ignored) {
+					// The assertion below reports what happened.
+				}
+			});
+			SubServerLifecycle lifecycle = lifecycle(announcing(server.getLocalPort()),
+				(port, token, timeout) -> SubServerTransport.connect(port, token, timeout));
+			lifecycle.planned();
+			launch(lifecycle);
+
+			lifecycle.fail("boom");
+
+			assertTrue(closed.get(2, java.util.concurrent.TimeUnit.SECONDS),
+				"a failed child's link is closed");
+			child.join();
+		}
+	}
+
+	private static FakeChild announcing(int port) {
+		return new FakeChild("coworld-link port=" + port + "\n", "", true, true);
+	}
+
+	@Test
+	void sendWithNoLinkIsRefused() {
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1), connecting());
+
+		assertThrows(java.io.IOException.class, () -> lifecycle.send(new byte[]{1}));
+	}
+
+	@Test
+	void sendWritesTheFrameToTheLink() throws Exception {
+		var out = new ByteArrayOutputStream();
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1),
+			(port, token, timeout) -> SubServerTransport.over(openLink(), out, token));
+		lifecycle.planned();
+		launch(lifecycle);
+
+		lifecycle.send(new byte[]{7, 8});
+
+		byte[] written = out.toByteArray();
+		assertArrayEquals(new byte[]{7, 8},
+			java.util.Arrays.copyOfRange(written, written.length - 2, written.length));
+		lifecycle.close();
+	}
+
+	@Test
+	void aHandBackAfterAFailureSaysSo() {
+		SubServerLifecycle lifecycle = launched();
+		lifecycle.fail("boom");
+		awaitStage(lifecycle, SubServerLifecycle.Stage.FAILED);
+
+		lifecycle.handBack();
+
+		awaitLog("handing back after a failure");
+	}
+
+	@Test
+	void aPinThatCannotBeReleasedIsReported() throws Exception {
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1), connecting());
+		lifecycle.planned();
+		lifecycle.launch(TOKEN, () -> {
+			throw new java.io.IOException("pin stuck");
+		});
+
+		lifecycle.handBack();
+
+		awaitLog("revision pin not released");
+	}
+
+	@Test
+	void aPlainFrameWithoutAHandlerIsLogged() {
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1),
+			(port, token, timeout) -> SubServerTransport.over(
+				new java.io.ByteArrayInputStream(concat(SubServerTransport.acceptBytes(), framed(new byte[]{9, 9, 9}))),
+				new ByteArrayOutputStream(), token));
+		lifecycle.planned();
+		launch(lifecycle);
+
+		awaitLog("inbound frame bytes=3");
+	}
+
+	@Test
+	void aFailureReportThatCannotBeSentIsReported() {
+		SubServerLifecycle lifecycle = lifecycle(FakeChild.announcing(1),
+			(port, token, timeout) -> SubServerTransport.over(
+				new java.io.ByteArrayInputStream(concat(SubServerTransport.acceptBytes(), failureFrame(2))),
+				new ByteArrayOutputStream(), token));
+		lifecycle.onFailure(reason -> {
+			throw new IllegalStateException("no connection");
+		});
+		lifecycle.planned();
+		launch(lifecycle);
+
+		awaitLog("failure report not sent");
+	}
+
+	@Test
+	void aHandoverDuringTheConnectClosesTheLinkAndTheChild() throws Exception {
+		try (var server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+			var closed = new java.util.concurrent.CompletableFuture<Boolean>();
+			var child = Thread.ofVirtual().start(() -> {
+				try (var accepted = server.accept()) {
+					accepted.setSoTimeout(2_000);
+					SubServerLink.readHello(accepted.getInputStream());
+					SubServerLink.writeAccept(accepted.getOutputStream());
+					closed.complete(accepted.getInputStream().read() == -1);
+				} catch (Exception ignored) {
+					// The assertion below reports what happened.
+				}
+			});
+			FakeChild fake = announcing(server.getLocalPort());
+			SubServerLifecycle[] holder = new SubServerLifecycle[1];
+			SubServerLifecycle lifecycle = lifecycle(fake, (port, token, timeout) -> {
+				// The handover commits while the blocking connect is still running: the stage moves on, so this
+				// launch has to give up, close the link it just made and stop the child.
+				holder[0].handoverCommitted();
+				return SubServerTransport.connect(port, token, timeout);
+			});
+			holder[0] = lifecycle;
+			lifecycle.planned();
+
+			assertThrows(java.io.IOException.class, () -> lifecycle.launch(TOKEN, () -> { }));
+
+			assertTrue(closed.get(2, java.util.concurrent.TimeUnit.SECONDS),
+				"the link a stopped launch connected to is closed");
+			assertTrue(fake.stdinClosed(), "the child a stopped launch connected to is stopped");
+			child.join();
+		}
+	}
+
+	private static byte[] framed(byte[] frame) {
+		var out = new ByteArrayOutputStream();
+		try {
+			SubServerLink.writeFrame(out, frame);
+		} catch (java.io.IOException exception) {
+			throw new AssertionError(exception);
+		}
+		return out.toByteArray();
+	}
+
+	@Test
 	void rejectsAnInvalidLinkTimeout() {
 		assertThrows(IllegalArgumentException.class,
 			() -> new SubServerLifecycle(process(FakeChild.announcing(1)), connecting(),
@@ -316,7 +612,7 @@ class SubServerLifecycleTest {
 	}
 
 	private void awaitLog(String expected) {
-		long deadline = System.nanoTime() + 5_000_000_000L;
+		long deadline = System.nanoTime() + 500_000_000L;
 		while (System.nanoTime() < deadline && log.stream().noneMatch(line -> line.contains(expected))) {
 			Thread.onSpinWait();
 		}
@@ -324,7 +620,7 @@ class SubServerLifecycleTest {
 	}
 
 	private static void awaitChildStopped(FakeChild child) {
-		long deadline = System.nanoTime() + 5_000_000_000L;
+		long deadline = System.nanoTime() + 500_000_000L;
 		while (System.nanoTime() < deadline && !child.stdinClosed()) {
 			Thread.onSpinWait();
 		}
@@ -332,7 +628,7 @@ class SubServerLifecycleTest {
 	}
 
 	private static void awaitStage(SubServerLifecycle lifecycle, SubServerLifecycle.Stage expected) {
-		long deadline = System.nanoTime() + 5_000_000_000L;
+		long deadline = System.nanoTime() + 500_000_000L;
 		while (System.nanoTime() < deadline && lifecycle.stage() != expected) {
 			Thread.onSpinWait();
 		}

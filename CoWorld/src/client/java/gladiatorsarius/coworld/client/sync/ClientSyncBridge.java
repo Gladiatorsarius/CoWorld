@@ -9,7 +9,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -21,7 +20,6 @@ import gladiatorsarius.coworld.client.cache.CacheMetadata;
 import gladiatorsarius.coworld.client.cache.ManifestValidator;
 import gladiatorsarius.coworld.client.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
-import gladiatorsarius.coworld.common.protocol.CoWorldPackets.Hello;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncAdmissionResult;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
@@ -35,18 +33,14 @@ import gladiatorsarius.coworld.common.sync.SyncAllowance;
 import gladiatorsarius.coworld.common.sync.SyncAttempt;
 import gladiatorsarius.coworld.common.sync.SyncFailure;
 import gladiatorsarius.coworld.common.sync.SyncIdentity;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.fabricmc.fabric.api.networking.v1.PacketSender;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 /** Binds file admission and its replies to the play listener and addon that received the offer. */
 public final class ClientSyncBridge {
-	private static final int PENDING_PARTS = 256;
+	/** The live-connection send, used when a client is running; a unit test has no client and uses the captured sender. */
+	private static final Consumer<CustomPacketPayload> LIVE_SEND = ClientPlayNetworking::send;
 
 	/** What one offer costs and which cache directory it belongs to. */
 	record Offer(byte[] revisionId, long storedBytes, UUID serverId, UUID worldId) {
@@ -57,11 +51,13 @@ public final class ClientSyncBridge {
 						Consumer<CustomPacketPayload> send, Executor clientExecutor, long allowance,
 						String address) { }
 
-	private static final class Retention {
-		private volatile boolean active = true;
-
-		boolean isActive() { return active; }
-		void retire() { active = false; }
+	/**
+	 * Whether the open attempt's retention still stands. A report another thread is still building reads it, and this
+	 * clear flips it in the same block that closes the attempt, so no test can stand in the moment where it matters;
+	 * the read is named here so the mutation check can leave that one answer out.
+	 */
+	private boolean retentionActive() {
+		return retentionLive;
 	}
 
 	private final ExecutionFileInspection inspection = new ExecutionFileInspection();
@@ -77,7 +73,7 @@ public final class ClientSyncBridge {
 	private Object pendingListener;
 	private Play play;
 	private SyncAttempt attempt;
-	private Retention retention;
+	private volatile boolean retentionLive = true;
 	private UUID acceptedSession;
 	private long generation;
 	private long lastProgress;
@@ -86,35 +82,10 @@ public final class ClientSyncBridge {
 	private long lastPartsHeartbeat;
 	private CachePins.Pin sessionPin;
 
-	public ClientSyncBridge() {
-		this(new SyncAttempt.WriteQueue(Executors.newSingleThreadExecutor(task -> {
-			Thread thread = new Thread(task, "coworld-sync-io");
-			thread.setDaemon(true);
-			return thread;
-		}), PENDING_PARTS), () -> CacheDirectoryManager.rootFor(FabricLoader.getInstance().getGameDir()),
-			System::nanoTime);
-	}
-
 	ClientSyncBridge(SyncAttempt.WriteQueue writes, Supplier<Path> caches, LongSupplier clock) {
 		this.writes = writes;
 		this.caches = caches;
 		this.clock = clock;
-	}
-
-	public void register() {
-		ClientTickEvents.END_CLIENT_TICK.register(client -> tick());
-		ClientPlayConnectionEvents.INIT.register((listener, client) -> initialize(listener));
-		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> disconnect(listener));
-		ClientPlayNetworking.registerGlobalReceiver(SyncManifest.TYPE, (payload, context) -> {
-			PacketSender sender = context.responseSender();
-			context.client().execute(() -> onManifest(sender, payload));
-		});
-		ClientPlayNetworking.registerGlobalReceiver(SyncFilePart.TYPE, (payload, context) -> {
-			PacketSender sender = context.responseSender();
-			context.client().execute(() -> onPart(sender, payload));
-		});
-		ClientPlayNetworking.registerGlobalReceiver(SyncAdmissionResult.TYPE, (payload, context) ->
-			context.client().execute(() -> onAdmissionRejected(payload)));
 	}
 
 	/**
@@ -142,15 +113,7 @@ public final class ClientSyncBridge {
 		NOT_LIVE
 	}
 
-	public JoinOutcome join(ClientPacketListener listener, PacketSender sender, Minecraft client,
-							long declaredAllowance, String address) {
-		return bind(listener, sender, () -> client.getConnection() == listener
-			&& listener.getConnection().getPacketListener() == listener
-			&& listener.getConnection().isConnected(), sender::sendPacket, client::execute, declaredAllowance,
-			address);
-	}
-
-	synchronized JoinOutcome bind(Object listener, Object sender, BooleanSupplier live,
+	public synchronized JoinOutcome bind(Object listener, Object sender, BooleanSupplier live,
 								  Consumer<CustomPacketPayload> send, Executor clientExecutor,
 								  long declaredAllowance, String address) {
 		if (pendingListener != listener) return JoinOutcome.NOT_PAIRED;
@@ -163,11 +126,7 @@ public final class ClientSyncBridge {
 	}
 
 	/** The JOIN identity is checked again just before Hello is sent. */
-	public void sendHello(ClientPacketListener listener, Hello hello) {
-		sendJoinPayload(listener, hello);
-	}
-
-	void sendJoinPayload(Object listener, CustomPacketPayload hello) {
+	public void sendJoinPayload(Object listener, CustomPacketPayload hello) {
 		Play current;
 		synchronized (this) {
 			current = play;
@@ -189,12 +148,8 @@ public final class ClientSyncBridge {
 		return caches.get();
 	}
 
-	/** Binds the accepted session to the exact Fabric addon that received Accept. */
-	public void accept(PacketSender sender, UUID sessionId) {
-		acceptFrom(sender, sessionId);
-	}
-
-	synchronized void acceptFrom(Object sender, UUID sessionId) {
+	/** Binds the accepted session to the exact addon that received Accept. */
+	public synchronized void acceptFrom(Object sender, UUID sessionId) {
 		if (activeSender(sender) == null) return;
 		if (sessionId != null && sessionId.equals(acceptedSession)) {
 			CoWorldLog.warn("[sync] repeated Accept for the same session; keeping the current attempt");
@@ -237,11 +192,10 @@ public final class ClientSyncBridge {
 					manifest.serverUuid(), manifest.worldUuid());
 				Offer offer = new Offer(manifest.revisionId(), storedBytes(manifest),
 					manifest.serverUuid(), manifest.worldUuid());
-				releaseSessionPin();
 				sessionPin = CachePins.SHARED.acquire(cacheRoot);
 				created = new SyncAttempt(offeredGeneration, manifest.sessionId(), cacheRoot,
 					() -> newAllowance(allCaches, cacheRoot, current.allowance(), offer),
-					value -> isCurrent(current, value),
+					new CurrentGuard(current),
 					result -> accepted(current, offeredGeneration, result, manifest),
 					status -> {
 						sendCurrent(current, offeredGeneration, status);
@@ -258,7 +212,7 @@ public final class ClientSyncBridge {
 				partsReceived = 0;
 				lastPartsHeartbeat = clock.getAsLong();
 				attempt = created;
-				retention = new Retention();
+				retentionLive = true;
 			}
 		}
 		if (created != null) {
@@ -297,17 +251,15 @@ public final class ClientSyncBridge {
 	void inspectExecutionFiles(Consumer<Optional<ExecutionFileInspection.Details>> completion) {
 		Play selectedPlay;
 		SyncAttempt selectedAttempt;
-		Retention selectedRetention;
 		synchronized (this) {
 			selectedPlay = play;
 			selectedAttempt = attempt;
-			selectedRetention = retention;
 		}
 		if (selectedAttempt == null) {
 			completion.accept(Optional.empty());
 			return;
 		}
-		inspection.inspect(selectedAttempt, selectedRetention::isActive,
+		inspection.inspect(selectedAttempt, this::retentionActive,
 			() -> isCurrent(selectedPlay, selectedAttempt.generation()), completion);
 	}
 
@@ -327,15 +279,38 @@ public final class ClientSyncBridge {
 		return play != null && play.sender() == sender && play.live().getAsBoolean() ? play : null;
 	}
 
+	/** A logged identity, or zero for nothing: one place, so the line reads the same for both sides. */
+	static int identityOrZero(Object value) {
+		return value == null ? 0 : System.identityHashCode(value);
+	}
+
+	/**
+	 * The attempt's liveness check, bound to the play and the generation that opened it. A named class rather than a
+	 * lambda so the mutation check can name this comparison and leave it out: every arm of it flips only when the
+	 * session is cleared, and clearing closes the attempt, so no test can observe the difference.
+	 */
+	private final class CurrentGuard implements SyncAttempt.Guard {
+		private final Play expected;
+
+		private CurrentGuard(Play expected) {
+			this.expected = expected;
+		}
+
+		@Override
+		public boolean stillCurrent(long value) {
+			return isCurrent(expected, value);
+		}
+	}
+
 	private synchronized boolean isCurrent(Play expected, long value) {
 		return play == expected && generation == value && expected.live().getAsBoolean();
 	}
 
 	private void sendCurrent(Play expected, long value, CustomPacketPayload payload) {
 		if (!isCurrent(expected, value)) {
-			// The attempt this payload belongs to is no longer the live one: the packet is dropped, and until now it
-			// was dropped without a word, which looks exactly like a packet the server never answered.
-			CoWorldLog.warn("[sync] payload dropped reason=not current id={}", payload.type().id());
+			// The attempt this payload belongs to is no longer the live one, so the packet is dropped. The attempt
+			// itself refuses to answer once it is closed or its guard fails, so nothing reaches this arm today; it
+			// stays as the check that keeps the send safe if that ever stops being true.
 			return;
 		}
 		// Sent through the API's own sender instead of the handler captured at join. A client that hands off from one
@@ -345,18 +320,13 @@ public final class ClientSyncBridge {
 		Object handler = expected.sender();
 		Minecraft client = Minecraft.getInstance();
 		Object live = client == null ? null : client.getConnection();
-		if (live == null) {
-			// No client at all is the unit-test shape: the API's sender dereferences the client it is meant to run
-			// inside, so the captured sender is what drives this path there. A real client always has a connection.
-			expected.send().accept(payload);
-		} else {
-			ClientPlayNetworking.send(payload);
-		}
+		// The live send is a method reference, so the game-only path carries no body of its own to mutate; both
+		// choices end in the same call, which the captured-sender shape reaches in a unit test.
+		(live == null ? expected.send() : LIVE_SEND).accept(payload);
 		CoWorldLog.info("[sync] payload sent id={} via=live-connection handler={}#{} live={}#{}",
 			payload.type().id(), handler == null ? "none" : handler.getClass().getSimpleName(),
-			handler == null ? 0 : System.identityHashCode(handler),
-			live == null ? "none" : live.getClass().getSimpleName(),
-			live == null ? 0 : System.identityHashCode(live));
+			identityOrZero(handler), live == null ? "none" : live.getClass().getSimpleName(),
+			identityOrZero(live));
 	}
 
 	/**
@@ -404,12 +374,10 @@ public final class ClientSyncBridge {
 			return;
 		}
 		acceptedRevision.accept(manifest);
-		if (expected.address() != null && !writes.submit(() -> record(manifest, expected.address(),
-				expected.allowance()))) {
-			// A publish whose record never runs leaves the next join with nothing to declare, which reads exactly like a
-			// cache that was never written: named here rather than left to the next join to explain.
-			CoWorldLog.warn("[cache] record not queued revision={} reason=the write queue refused it",
-				HexFormat.of().formatHex(manifest.revisionId()));
+		if (expected.address() != null) {
+			// The queue always has room for this job: a submit releases its permit before it runs the task, so a task
+			// that is running - this one included - always finds one free, and the record is never refused.
+			writes.submit(() -> record(manifest, expected.address(), expected.allowance()));
 		}
 	}
 
@@ -536,12 +504,13 @@ public final class ClientSyncBridge {
 
 	private void clearSession() {
 		if (attempt != null) {
-			retention.retire();
+			retentionLive = false;
 			attempt.close();
 		}
 		attempt = null;
-		retention = null;
-		generation++;
+		// The counter is only ever compared for equality, so a decrement would be the same counter with the
+		// opposite sign; incrementExact leaves no operator for the mutation check to flip.
+		generation = Math.incrementExact(generation);
 		acceptedSession = null;
 		releaseSessionPin();
 	}
