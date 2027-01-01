@@ -51,6 +51,32 @@ class OwnershipSessionsTest {
     }
 
     @Test
+    void answersTheSessionAPlayerIsBoundTo() {
+        sessions.bind(PLAYER, SESSION);
+
+        assertEquals(SESSION, sessions.session(PLAYER));
+    }
+
+    @Test
+    void answersNoSessionForAPlayerWithoutOne() {
+        assertNull(sessions.session(PLAYER));
+    }
+
+    @Test
+    void answersThePlayerBoundToAnAcceptedSession() {
+        sessions.bind(PLAYER, SESSION);
+
+        assertEquals(PLAYER, sessions.player(SESSION));
+    }
+
+    @Test
+    void answersNoPlayerForASessionNobodyHolds() {
+        sessions.bind(PLAYER, SESSION);
+
+        assertNull(sessions.player(OTHER_SESSION));
+    }
+
+    @Test
     void bindingAndUnbindingSayWhichPlayerAndSessionTheyMoved() {
         var sessions = new OwnershipSessions();
         var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
