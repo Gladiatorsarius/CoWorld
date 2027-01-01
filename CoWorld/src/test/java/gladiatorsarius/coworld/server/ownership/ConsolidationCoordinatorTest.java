@@ -213,6 +213,35 @@ class ConsolidationCoordinatorTest {
     }
 
     @Test
+    void aSourceThatNeverHeldItsAttemptCannotReleaseIt() {
+        var hold = holdOfBoth();
+        prepared(hold);
+        var sent = new ArrayList<CustomPacketPayload>();
+        var coordinator = new ConsolidationCoordinator(ledger, driver, session -> Optional.of(cycles()));
+        coordinator.peers((source, payload) -> sent.add(payload));
+        var group = coordinator.begin(hold, 6).orElseThrow();
+        coordinator.expose(group, 6);
+        long attemptId = ((HandoverPackets.Offer) sent.getFirst()).attemptId();
+
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+            coordinator.received(ALICE, new ConsolidationPackets.Attempt(attemptId, false), 6);
+
+            assertTrue(coordinator.handles(attemptId),
+                "a source that never held the attempt cannot release it by letting it go");
+            assertEquals(List.of("INFO [redstone] consolidation release ignored attempt=" + attemptId
+                    + " session=" + ALICE.sessionId()),
+                capture.lines().stream().map(Object::toString).toList(),
+                "the ignored release says which attempt and which session: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
+
+        assertEquals(1, sent.size(), "nothing is offered again and nothing is told to abort");
+    }
+
+    @Test
     void anExpiryBeforeTheDeadlineExpiresNothingAndAHoldWithoutAnAttemptIsTheLedgers() {
         var hold = holdOfBoth();
         prepared(hold);
