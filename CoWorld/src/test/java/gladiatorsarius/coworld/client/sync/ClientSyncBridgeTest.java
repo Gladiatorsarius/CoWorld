@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.client.sync;
 
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -242,7 +244,7 @@ final class ClientSyncBridgeTest {
 	@Test
 	void storedBytesCountsTheArtifactAndEveryEntry() throws Exception {
 		SyncManifest manifest = new SyncManifest(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-			"1.0.0", "26.3", 1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			"1.0.0", "26.3", ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 			new RuntimeArtifact("server.jar", 7, MessageDigest.getInstance("SHA-256").digest(ARTIFACT)),
 			List.of(new gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry(1, "a.jar", 5,
 					MessageDigest.getInstance("SHA-256").digest(ARTIFACT)),

@@ -14,9 +14,10 @@ import java.util.function.Consumer;
 public final class ChunkSnapshotCapture {
 	/**
 	 * The canonical-bytes version this build writes and reads. It moves when the bytes or their interpretation change:
-	 * 3 carries one palette-encoded row per non-air section instead of one row per block.
+	 * 3 carries one palette-encoded row per non-air section instead of one row per block, and 4 carries a living
+	 * entity's attribute map as its type's full set instead of the instances the entity had materialized.
 	 */
-	public static final int HASH_FORMAT = 3;
+	public static final int HASH_FORMAT = 4;
 
 	private ChunkSnapshotCapture() {
 	}

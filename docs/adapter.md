@@ -320,7 +320,9 @@ Accessor category 8 therefore has a production accessor, declared and verified a
 - persisted NBT, captured through the normal save path; and
 - a declared transient overlay, captured by the adapter.
 
-Living-entity `attributes` are an ID-keyed vanilla map encoded as a list. Sort that list by the full attribute ID and reject duplicates. Keep the contents and modifier order of every entry unchanged; round-tripping a live piglin can change the map iteration order without changing its attributes.
+Living-entity `attributes` are an ID-keyed vanilla map encoded as a list. Write the set the entity type declares, not the instances the entity happens to have materialized: each declared attribute with this entity's own base, or the type's default when it has no instance, and with that attribute's own permanent modifiers in the order the map holds them. Sort that list by the full attribute ID and reject duplicates; a row for an attribute the type does not declare is not written, because the restore drops it and the recapture could never write it back. The set is canonical, the modifier order inside a row is not: round-tripping a live piglin can change the map iteration order without changing its attributes, and two copies that added the same modifiers in different orders still differ. That is the accepted risk, and it is why the rule is stated about the set rather than about the bytes of a row.
+
+Vanilla writes the attribute rows from the instances that exist, and a row appears the first time something reads that attribute, so the vanilla map describes what the entity has done rather than what it is. Two copies of one zombie then serialize apart because one of them has ticked (run 53124710495 refused a chunk for `attributes[minecraft:movement_speed] expected=absent captured={base:0.23}`, the type's own default). Reading the effective set must not create an instance either: `AttributeMap.getInstance` does, and a capture that used it would change the entity it was capturing.
 
 The restore path also reapplies the validated vanilla `Rotation` floats after vanilla load, which otherwise reduces the saved yaw modulo 360. This preserves raw yaw (for example 360 rather than 0) without storing it twice.
 
@@ -460,7 +462,7 @@ Validation rules:
 - Unsorted entries or duplicate field orders fail closed.
 - A class entry that does not exist in the pinned artifact fails closed.
 - A `goal` entry for an abstract class is allowed but never matched at runtime.
-- The manifest is not a fingerprint. It carries no digest, and cache compatibility uses `schemaId:schemaVersion` only.
+- The manifest is not a fingerprint. It carries no digest, and cache compatibility uses `schemaId:schemaVersion` together with the cache-format and hash-format versions the manifest announces: a canonical-bytes change moves those two and leaves the adapter identity alone.
 
 ## Fail-closed rules
 

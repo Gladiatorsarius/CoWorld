@@ -101,7 +101,7 @@ class SnapshotEntityGraphTest {
 
 	private static CompoundTag root(ChunkPos pos, ListTag rows) {
 		var root = new CompoundTag();
-		root.putInt("hash_format", 3);
+		root.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
 		root.putString("dimension", DIMENSION.toString());
 		root.putInt("chunk_x", pos.x());
 		root.putInt("chunk_z", pos.z());

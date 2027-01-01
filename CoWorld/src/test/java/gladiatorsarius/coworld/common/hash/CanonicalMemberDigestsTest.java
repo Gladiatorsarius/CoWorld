@@ -64,7 +64,7 @@ class CanonicalMemberDigestsTest {
 		writer.putString("chunk_status", "minecraft:full");
 		writer.putLong("inhabited_time", 7L);
 		writer.end();
-		writer.putInt("hash_format", 3);
+		writer.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
 		writer.end();
 		return writer.toByteArray();
 	}

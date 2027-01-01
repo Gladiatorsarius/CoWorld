@@ -141,7 +141,7 @@ class CanonicalChunkHasherTest {
 		writer.end();
 		writer.putLong("sub_tick_count", subTickCount);
 		writer.end();
-		writer.putInt("hash_format", 3);
+		writer.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
 		writer.end();
 		return writer.toByteArray();
 	}
@@ -151,7 +151,7 @@ class CanonicalChunkHasherTest {
 		writer.beginCompound("extra");
 		writer.putString("chunk_status", "minecraft:full");
 		writer.end();
-		writer.putInt("hash_format", 3);
+		writer.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
 		writer.end();
 		return writer.toByteArray();
 	}

@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.sync;
 
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -99,7 +101,7 @@ class ServerSyncCoordinatorTest {
 	void refusesADeclarationForAnotherWorld() throws Exception {
 		SyncManifest manifest = manifest(5);
 		CacheDeclaration other = new CacheDeclaration(IDENTITY.serverId(), UUID.randomUUID(),
-			"0.106.0-alpha", "26.3", 1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			"0.106.0-alpha", "26.3", ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 			List.of(new ManifestEntry(1, "a.jar", 5, HASH)));
 
 		assertEquals(CacheCompatibilityValidator.Reason.OTHER_WORLD,
@@ -189,14 +191,14 @@ class ServerSyncCoordinatorTest {
 	private static SyncManifest manifest(int bytes) throws Exception {
 		byte[] artifact = MessageDigest.getInstance("SHA-256").digest(new byte[] {1, 2, 3});
 		return new SyncManifest(UUID.randomUUID(), IDENTITY.serverId(), IDENTITY.worldId(), "0.106.0-alpha",
-			"26.3", 1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			"26.3", ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 			new RuntimeArtifact("server.jar", 3, artifact),
 			List.of(new ManifestEntry(1, "a.jar", bytes, HASH)));
 	}
 
 	private static CacheDeclaration declaration(int bytes) {
 		return new CacheDeclaration(IDENTITY.serverId(), IDENTITY.worldId(), "0.106.0-alpha", "26.3",
-			1, 1, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
+			ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT, ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION,
 			List.of(new ManifestEntry(1, "a.jar", bytes, HASH)));
 	}
 

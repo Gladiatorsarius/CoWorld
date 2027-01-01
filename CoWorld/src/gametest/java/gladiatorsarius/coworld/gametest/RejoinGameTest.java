@@ -407,10 +407,10 @@ public final class RejoinGameTest {
 		var release = CoWorldCommon.releaseVersion();
 		String minecraft = minecraftVersion();
 		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), identity.worldId(), release,
-			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			minecraft, ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT,
 			adapter.schemaId(), adapter.schemaVersion(), List.of());
 		var expected = new CacheCompatibilityValidator.Expectation(identity, release, minecraft,
-			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT,
 			adapter.schemaId(), adapter.schemaVersion());
 
 		helper.assertTrue(adapter.schemaId().equals(ProtocolVersion.V1_SCHEMA_ID)
@@ -437,10 +437,10 @@ public final class RejoinGameTest {
 		var declaredEntry = new CoWorldPackets.ManifestEntry(1, "mods/coworld.jar", 1024L,
 			digest(0x01));
 		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), identity.worldId(), release,
-			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			minecraft, ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT,
 			adapter.schemaId(), adapter.schemaVersion(), List.of(declaredEntry));
 		var expected = new CacheCompatibilityValidator.Expectation(identity, release, minecraft,
-			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT,
 			adapter.schemaId(), adapter.schemaVersion());
 
 		helper.assertTrue(CacheCompatibilityValidator.decide(declared, expected, List.of(serverEntry)).reason()
@@ -458,10 +458,10 @@ public final class RejoinGameTest {
 		var release = CoWorldCommon.releaseVersion();
 		String minecraft = minecraftVersion();
 		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), UUID.randomUUID(), release,
-			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			minecraft, ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT,
 			adapter.schemaId(), adapter.schemaVersion(), List.of());
 		var expected = new CacheCompatibilityValidator.Expectation(identity, release, minecraft,
-			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT,
 			adapter.schemaId(), adapter.schemaVersion());
 
 		helper.assertTrue(CacheCompatibilityValidator.decide(declared, expected, List.of()).reason()
@@ -479,10 +479,10 @@ public final class RejoinGameTest {
 		var release = CoWorldCommon.releaseVersion();
 		String minecraft = minecraftVersion();
 		var declared = new CoWorldPackets.CacheDeclaration(identity.serverId(), identity.worldId(), release,
-			minecraft, ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			minecraft, ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT,
 			adapter.schemaId(), adapter.schemaVersion() + 1, List.of());
 		var expected = new CacheCompatibilityValidator.Expectation(identity, release, minecraft,
-			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT,
 			adapter.schemaId(), adapter.schemaVersion());
 
 		helper.assertTrue(CacheCompatibilityValidator.decide(declared, expected, List.of()).reason()

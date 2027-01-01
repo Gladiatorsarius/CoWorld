@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import gladiatorsarius.coworld.common.config.CoWorldDefaults;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.CacheDeclaration;
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
+import gladiatorsarius.coworld.common.hash.ChunkSnapshotCapture;
 import gladiatorsarius.coworld.common.protocol.ProtocolVersion;
 import gladiatorsarius.coworld.common.protocol.SnapshotPackets;
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -762,8 +763,10 @@ public final class ServerSyncCoordinator implements SessionReadiness {
 	private static SyncManifest manifest(UUID sessionId, SyncIdentity identity, String release, String minecraft,
 										 SyncPackets.RuntimeArtifact artifact,
 										 List<ManifestEntry> entries) {
+		// The two format numbers are the ones the snapshot root and the cache directory carry, not the schema version:
+		// a canonical-bytes change moves them and leaves the mapping's identity alone.
 		return new SyncManifest(sessionId, identity.serverId(), identity.worldId(), release, minecraft,
-			ProtocolVersion.V1_SCHEMA_VERSION, ProtocolVersion.V1_SCHEMA_VERSION,
+			ProtocolVersion.CACHE_FORMAT_VERSION, ChunkSnapshotCapture.HASH_FORMAT,
 			ProtocolVersion.V1_SCHEMA_ID, ProtocolVersion.V1_SCHEMA_VERSION, artifact, entries);
 	}
 
