@@ -317,6 +317,10 @@ pitest {
 		'onChunkEdgeLive', 'captureHeightmapsLive', 'captureLive', 'captureTarget', 'compareLive', 'currentHeightmapsLive',
 		'differingEntityLive', 'ensureLiveVerified', 'entityIdsLive', 'fluidIdLive', 'copySlots', 'ended', 'hasRoom', 'positionOf', 'release', 'snapshotBytes', 'readCooldown', 'readFlag', 'readUnreachableSince', 'sensorKey', 'verifyCoverage', 'verifySites', 'stageTerrain', 'tokenText', 'unpackLive',
 		'withEntitiesLive', 'withProperty', 'withinLimit', 'writePublishedLayers',
+		// The light-line account: `describeQueuedLight` asks a live level's light engine what it holds, and
+		// `writeQueuedLightLine` only emits the line it chose - neither is observable from the test classpath.
+		// The writer is renamed from `write` because that bare name is used by measured classes of other kinds.
+		'describeQueuedLight', 'writeQueuedLightLine',
 		// The lambdas of methods already excluded above: PIT matches a bare method name, so a lambda is its own
 		// method and needs the same exclusion as the method that declares it.
 		'lambda$removeDeepestFirst$*', 'lambda$trackedCount$*', 'lambda$replaceAtPausedTickTail$*',

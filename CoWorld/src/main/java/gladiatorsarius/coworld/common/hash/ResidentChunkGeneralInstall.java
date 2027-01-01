@@ -726,9 +726,9 @@ public final class ResidentChunkGeneralInstall {
 			var engine = level.getChunkSource().getLightEngine();
 			account = ResidentChunkLightBoundary.describeQueuedSections(engine, position, layers);
 			if (account == null) throw new IllegalStateException("native light storage unreadable");
-			write(line, chunk, account, null);
+			writeQueuedLightLine(line, chunk, account, null);
 		} catch (RuntimeException unreadable) {
-			write(line, chunk, null, unreadable);
+			writeQueuedLightLine(line, chunk, null, unreadable);
 		}
 	}
 
@@ -736,7 +736,7 @@ public final class ResidentChunkGeneralInstall {
 	 * Writes the line the decision chose. A first description is the one a normal-level server carries, because the
 	 * destination that keeps reading QUEUED never says so on its own; a repeat is worth a line only when debug is on.
 	 */
-	private static void write(QueuedLightLine line, String chunk, String account, RuntimeException unreadable) {
+	private static void writeQueuedLightLine(QueuedLightLine line, String chunk, String account, RuntimeException unreadable) {
 		boolean first = line == QueuedLightLine.FIRST;
 		if (account != null) {
 			if (first) CoWorldLog.info("[install] light queued chunk={} {}", chunk, account);
