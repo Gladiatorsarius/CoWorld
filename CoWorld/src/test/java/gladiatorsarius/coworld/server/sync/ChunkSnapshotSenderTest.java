@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -42,6 +43,27 @@ class ChunkSnapshotSenderTest {
 		@Override
 		public long completedTick() {
 			return tick;
+		}
+	}
+
+	/** Records the digests a declaration is answered from, and sends every capture. */
+	private static final class RecordingHashes implements ChunkSnapshotSender.Hashes {
+		private final java.util.List<gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey> asked =
+			new java.util.ArrayList<>();
+		private final java.util.List<byte[]> digests = new java.util.ArrayList<>();
+
+		@Override
+		public boolean reuse(UUID session, gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk,
+				byte[] canonical) {
+			return false;
+		}
+
+		@Override
+		public boolean reuseDigest(UUID session,
+				gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey chunk, byte[] digest) {
+			asked.add(chunk);
+			digests.add(digest);
+			return false;
 		}
 	}
 
@@ -603,5 +625,89 @@ class ChunkSnapshotSenderTest {
 			List.of(chosen, sameTickSameVersion));
 		assertEquals(chosen, new ChunkPos(sent.orElseThrow().x(), sent.orElseThrow().z()),
 			"a candidate with the same tick and version took the turn");
+	}
+
+	@Test
+	void aStreamedChunksDigestAnswersADeclarationThatArrivesLater() {
+		var streamed = new ChunkPos(9, -9);
+		var hashes = new RecordingHashes();
+		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}),
+			new ServerCaptureBudget(), new Clock(), hashes);
+
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(VIEWED), Map.of(), List.of(streamed));
+		sender.settle(SESSION, DIMENSION, streamed);
+
+		assertEquals(1, hashes.asked.size(), "the declaration was not answered from the remembered digest");
+		assertEquals(streamed, hashes.asked.getFirst().position());
+		assertArrayEquals(
+			gladiatorsarius.coworld.common.hash.CanonicalChunkHasher.comparison(new byte[]{1, 2, 3}),
+			hashes.digests.getFirst(), "the remembered digest was not the comparison digest of the capture");
+	}
+
+	@Test
+	void aDeclarationForAChunkThisServerNeverStreamedAnswersNothing() {
+		var hashes = new RecordingHashes();
+		var sender = new ChunkSnapshotSender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}),
+			new ServerCaptureBudget(), new Clock(), hashes);
+
+		sender.settle(SESSION, DIMENSION, new ChunkPos(40, 40));
+
+		assertTrue(hashes.asked.isEmpty(), "a chunk that was never streamed was answered from a remembered digest");
+	}
+
+	@Test
+	void aCaptureDeclaresWhatItCarriesAndWhyItDeclined() {
+		var captured = ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2});
+		assertTrue(captured.bytes().isPresent(), "a capture reported no bytes");
+		assertArrayEquals(new byte[]{1, 2}, captured.bytes().orElseThrow());
+		assertTrue(captured.declinedBecause().isEmpty(), "a capture that did not decline named a cause");
+
+		var declined = ChunkSnapshotSender.Captures.Captured.declined(false, "not loaded");
+		assertTrue(declined.bytes().isEmpty(), "a decline reported bytes");
+		assertEquals("not loaded", declined.declinedBecause().orElseThrow());
+
+		assertTrue(ChunkSnapshotSender.Captures.Captured.declined(true).declinedBecause().isEmpty(),
+			"a decline with no recorded cause named one");
+	}
+
+	@Test
+	void aCaptureWithCarriedMembersFallsBackToThePlainCaptureAndNoDigestAnswersWithoutOne() {
+		var key = new gladiatorsarius.coworld.server.rejoin.ChunkHashComparer.ChunkKey(DIMENSION, OWNED);
+		var expected = ChunkSnapshotSender.Captures.Captured.of(new byte[]{7});
+		ChunkSnapshotSender.Captures captures = (chunk, at) -> expected;
+
+		assertEquals(expected, captures.capture(key, boundary(0L), java.util.Set.of(UUID.randomUUID())),
+			"the capture that carries member identities did not fall back to the plain capture");
+		assertFalse(ChunkSnapshotSender.Hashes.NEVER.reuseDigest(SESSION, key, new byte[]{1}),
+			"the default digest answer confirmed a declaration it never saw");
+	}
+
+	@Test
+	void aPlayerWhoMovedSinceTheLastTickReplansWhereAStillOneDoesNot() {
+		var at10 = new BackgroundSyncQueue.PlayerSample(10L, DIMENSION, 1.0, 1.0, false);
+		var at11Moved = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 15.0, 1.0, false);
+		var at11Still = new BackgroundSyncQueue.PlayerSample(11L, DIMENSION, 1.0, 1.0, false);
+		var first = new ChunkPos(2, 0);
+		var second = new ChunkPos(3, 0);
+		var view = List.of(first, second);
+
+		var moved = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+		var still = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1}));
+		for (var each : List.of(moved, still)) {
+			each.next(SESSION, null, at10, List.of(OWNED), view, Map.of());
+			each.next(SESSION, at10, at10, List.of(OWNED), view, Map.of());
+		}
+		var movedNext = moved.next(SESSION, at10, at11Moved, List.of(OWNED), view, Map.of());
+		var stillNext = still.next(SESSION, at10, at11Still, List.of(OWNED), view, Map.of());
+
+		assertTrue(movedNext.isPresent() && stillNext.isPresent(), "a plan with work left returned nothing");
+		assertEquals(OWNED, new ChunkPos(movedNext.orElseThrow().x(), movedNext.orElseThrow().z()),
+			"a player who moved did not replan from the ownership chunk");
+		assertEquals(second, new ChunkPos(stillNext.orElseThrow().x(), stillNext.orElseThrow().z()),
+			"a still player restarted the plan instead of carrying on");
 	}
 }
