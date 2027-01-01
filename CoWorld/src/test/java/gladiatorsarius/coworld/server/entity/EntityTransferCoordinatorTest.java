@@ -954,4 +954,48 @@ class EntityTransferCoordinatorTest {
 			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
 		}
 	}
+
+	@Test
+	void aHoldNobodyAnsweredIsReleasedAndSaysNoInstallCame() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.expire(41 + EntityTransferCoordinator.TRANSFER_TIMEOUT_TICKS);
+
+			assertEquals(List.of("INFO [entity] group released dimension=minecraft:overworld lead=" + LEAD
+				+ " reason=no install"),
+				capture.lines().stream().map(Object::toString).filter(line -> line.contains("released")).toList(),
+				"a hold nobody answered was not reported: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	@Test
+	void aHoldInALevelThatStoppedBeingOffloadedIsReleasedAndSaysSo() {
+		var delivery = new Delivery();
+		var committed = new Committed();
+		var coordinator = new EntityTransferCoordinator(new EntityGroupInstalls(), delivery);
+		coordinator.tick(OVERWORLD, 40, horseAndRider(), committed, states(true));
+		assertEquals(1, coordinator.tick(OVERWORLD, 41, horseAndRider(),
+			committed.owns(new ChunkPos(0, 0), OFFLOADED), states(true)));
+		var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+		gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			coordinator.releaseDimensionsNotIn(Set.of());
+
+			assertEquals(List.of("INFO [entity] group released dimension=minecraft:overworld lead=" + LEAD
+				+ " reason=no longer offloaded"),
+				capture.lines().stream().map(Object::toString).filter(line -> line.contains("released")).toList(),
+				"a hold in a level that stopped being offloaded was not reported: " + capture.lines());
+		} finally {
+			if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
 }
