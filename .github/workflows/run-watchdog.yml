@@ -1,0 +1,64 @@
+# Cancel a run whose job has stopped moving, so a stall cannot hold a head's verdict for hours.
+#
+# Run 53182560844 (release-stage/6cc2618b50) has had client-gametest in_progress since 18:44, past the
+# apt install and then through the whole gradle build, while every other job in the run finished in
+# one to two minutes. That job carries timeout-minutes: 30 and the ceiling did not fire; the same
+# happened to run 53175099615 an hour earlier. A job-level timeout is therefore not a reliable bound
+# on these runners, which is why this cancels from outside.
+#
+# It only cancels. A cancelled run is a red a lane can see and act on, which is better than a run
+# that reads as pending forever. Thresholds are two to three times the longest normal duration of
+# each job on this repository, so a healthy run is never touched.
+
+name: run-watchdog
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: run-watchdog
+  cancel-in-progress: false
+
+jobs:
+  reap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: cancel runs whose jobs have stopped moving
+        run: |
+          set -euo pipefail
+          now=$(date +%s)
+          gh api "repos/$REPO/actions/runs?status=in_progress&per_page=100" \
+            --jq '.workflow_runs[] | [.id, .head_branch, (.head_sha[0:8]), .name] | @tsv' |
+          while IFS=$'\t' read -r id branch sha workflow; do
+            [ -n "$id" ] || continue
+            stuck=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
+              --jq '.jobs[] | select(.status == "in_progress") | [.name, .started_at] | @tsv' |
+              while IFS=$'\t' read -r name started; do
+                [ -n "$started" ] || continue
+                case "$name" in
+                  mutation) limit=2400 ;;
+                  client-gametest|gametest) limit=2100 ;;
+                  # A release waits here for the staging build's five checks: nine to fourteen minutes when healthy,
+                  # so this ceiling must sit well past that or a good release would be reaped.
+                  check) limit=2400 ;;
+                  *) limit=720 ;;
+                esac
+                age=$(( now - $(date -d "$started" +%s) ))
+                if [ "$age" -gt "$limit" ]; then
+                  printf '%s age=%ss limit=%ss\n' "$name" "$age" "$limit"
+                fi
+              done)
+            if [ -n "$stuck" ]; then
+              echo "cancelling run $id ($workflow on $branch $sha): $stuck"
+              gh api -X POST "repos/$REPO/actions/runs/$id/cancel" || true
+            fi
+          done

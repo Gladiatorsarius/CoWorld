@@ -147,6 +147,8 @@ jobs:
         with:
           cache-read-only: true
       - name: run server game tests through the selector
+        # The suite takes one to three minutes. Past twenty the JVM is wedged, not slow, and the runner agent ends the step itself.
+        timeout-minutes: 20
         # Every run goes through -PgameTestFilter, so the selector path and its count check are exercised
         # here instead of only on the machine of whoever uses it.
         # 4G, not the 2G default: the redstone band capture retains enough graph state that the whole suite can fill
@@ -169,6 +171,8 @@ jobs:
           fi
           exit "$status"
       - name: run server game tests a second time after a failed attempt
+        # Same ceiling as the first attempt, so a wedged retry cannot hold the verdict.
+        timeout-minutes: 20
         # The same commit in the same job, so a flake costs one more pass instead of a red main and a re-run.
         if: ${{ steps.gametest-attempt1.outcome == 'failure' }}
         run: |
@@ -226,12 +230,18 @@ jobs:
         with:
           cache-read-only: true
       - name: install headless display libraries
+        # A slow mirror is not a red, so this ceiling is generous: the packages take about a minute when the
+        # mirror answers and ten when it crawls - 9m35 measured - so twenty is headroom rather than a bound on a
+        # healthy run. Past that the step is stuck, not slow.
+        timeout-minutes: 20
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xvfb libgl1 libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 libgles2 \
             mesa-vulkan-drivers libopenal1
       - name: build the mod jar the server runs
+        # `assemble` takes two to four minutes. Past fifteen it is stuck on a download, not building.
+        timeout-minutes: 15
         # Only the jar: `build` drags the whole server game test suite in here as well, and that suite belongs to
         # the gametest job. It also cannot run in this job as it stands, because the generated game test lists come
         # from a dependency of `test`, which this step excludes - so the run fails on its own filter check instead of
@@ -346,6 +356,8 @@ jobs:
             | sed -e 's/%/%25/g' -e 's/\r//g' \
             | while IFS= read -r line; do echo "::notice::${line}"; done
       - name: run client game tests against it
+        # The suite takes two to nine minutes. This is the step that hung for 67 minutes on 53182560844.
+        timeout-minutes: 25
         # The client's own output is the only place a client game test reports itself, and the game writes no log file
         # in a run directory this job can find, so the whole output is kept here and printed by the next step.
         # This is the one gate that goes red on a commit that is already proven. Measured over one hour after #590
@@ -376,6 +388,8 @@ jobs:
           fi
           exit "$status"
       - name: run client game tests a second time after a failed attempt
+        # Same ceiling as the first attempt, so a wedged retry cannot hold the verdict.
+        timeout-minutes: 25
         # The same commit in the same job, so a flake costs one more attempt instead of a decider round, a fix pass
         # and a new run. The dedicated server the setup steps started is still up, which is the state the suite
         # expects; only a client the failed attempt left behind has to go first, because it holds the display and
@@ -714,6 +728,7 @@ jobs:
   server-smoke:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: CoWorld
@@ -776,6 +791,7 @@ jobs:
   client-start:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: CoWorld
@@ -884,6 +900,9 @@ jobs:
   mutation:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
+    # Above the step's thirty, so a slow mutation run finishes while a wedged one is still bounded (see
+    # run-watchdog.yml for the ceiling that reaps a job the runner will not).
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: CoWorld
@@ -902,6 +921,9 @@ jobs:
         with:
           cache-read-only: true
       - name: mutation tests
+        # PIT takes six to nine minutes on a clean gate and twenty-four when a survivor and timed-out minions hold it
+        # open, so this ceiling has to sit above that or it kills the one run that has something to report.
+        timeout-minutes: 30
         run: ./gradlew pitest
       - name: name the test that failed without mutation
         # PIT reports a suite that is not green only as a count, and the names are in its own debug log, which a
