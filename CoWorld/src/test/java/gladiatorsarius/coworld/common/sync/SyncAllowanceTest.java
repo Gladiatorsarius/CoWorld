@@ -104,4 +104,55 @@ class SyncAllowanceTest {
 		assertEquals(5, granted.get());
 		assertEquals(1000, allowance.used());
 	}
+
+	@Test
+	void aZeroAmountIsAllowedEverywhereAndCapacityIsReported() throws Exception {
+		SyncAllowance allowance = new SyncAllowance(100);
+		assertEquals(100, allowance.capacity());
+
+		allowance.reserve(0);
+		allowance.commit(0);
+		allowance.release(0);
+		assertEquals(0, allowance.committed());
+		assertEquals(100, allowance.remaining());
+	}
+
+	@Test
+	void reservesExactlyTheRemainingCapacityAndRefusesOneByteMore() throws Exception {
+		SyncAllowance allowance = new SyncAllowance(100);
+		allowance.reserve(60);
+		allowance.commit(60);
+
+		allowance.reserve(40);
+		assertEquals(0, allowance.remaining());
+		assertThrows(SyncFailure.class, () -> allowance.reserve(1),
+			"a reservation of the exact remaining capacity left room for one more byte");
+	}
+
+	@Test
+	void aReplacementCreditsTheOldFileOnlyAfterItIsCommitted() throws Exception {
+		SyncAllowance allowance = new SyncAllowance(200);
+		allowance.reserve(100);
+		allowance.commit(100);
+
+		allowance.reserveReplacement(60, 100);
+		assertEquals(100, allowance.committed(), "the old file was credited before the replacement committed");
+		allowance.commitReplacement(60, 100);
+
+		assertEquals(60, allowance.committed());
+		assertEquals(140, allowance.remaining());
+	}
+
+	@Test
+	void aReplacementMustBeCoveredByTheCommittedBytes() throws Exception {
+		SyncAllowance allowance = new SyncAllowance(200);
+		allowance.reserve(100);
+		allowance.commit(100);
+
+		allowance.reserveReplacement(10, 0);
+		allowance.release(10);
+		assertThrows(IllegalArgumentException.class, () -> allowance.reserveReplacement(10, -1));
+		assertThrows(IllegalArgumentException.class, () -> allowance.reserveReplacement(10, 101));
+		assertEquals(100, allowance.committed());
+	}
 }

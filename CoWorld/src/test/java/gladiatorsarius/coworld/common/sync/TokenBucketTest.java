@@ -215,4 +215,36 @@ class TokenBucketTest {
 
 		assertEquals(1000d, bucket.credit());
 	}
+
+	@Test
+	void aZeroRequestIsGrantedWithoutRefusal() {
+		TokenBucket bucket = new TokenBucket(10, () -> clock[0]);
+
+		assertEquals(0, bucket.take(0), "a zero request was refused instead of granted as nothing");
+		assertTrue(bucket.tryTake(0), "a zero request was refused instead of granted as nothing");
+	}
+
+	@Test
+	void reportsItsLimit() {
+		assertEquals(42, new TokenBucket(42, () -> clock[0]).limit());
+	}
+
+	@Test
+	void refundRefusesANegativeAmountAndIgnoresAnEmptyOne() {
+		TokenBucket bucket = new TokenBucket(10, () -> clock[0]);
+		assertThrows(IllegalArgumentException.class, () -> bucket.refund(-1));
+		assertEquals(10, bucket.take(10));
+		bucket.refund(0);
+		assertEquals(0, bucket.take(1), "an empty refund handed out credit it did not hold");
+	}
+
+	@Test
+	void refundOnAnUnlimitedBucketChangesNothing() {
+		TokenBucket bucket = new TokenBucket(0, () -> clock[0]);
+
+		bucket.refund(100);
+
+		assertEquals(0, bucket.limit());
+		assertEquals(1, bucket.take(1));
+	}
 }
