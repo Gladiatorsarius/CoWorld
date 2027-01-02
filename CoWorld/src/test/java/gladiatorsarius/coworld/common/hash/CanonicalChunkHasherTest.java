@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -124,6 +125,85 @@ class CanonicalChunkHasherTest {
 		writer.putLong("inhabited_time", rootInhabitedTime);
 		writer.end();
 		return writer.toByteArray();
+	}
+
+	/** A value that ends the buffer is a complete value: its length is exactly what the buffer has left. */
+	@Test
+	void aValueThatEndsTheBufferIsSteppedOverNotRefused() {
+		for (byte[] canonical : List.of(
+				encode(w -> w.putString("text", "abc")),
+				encode(w -> w.putLongArray("longs", new long[] {1L, 2L})),
+				encode(w -> w.putByteArray("bytes", new byte[] {1, 2})))) {
+			assertArrayEquals(CanonicalChunkHasher.hash(canonical), CanonicalChunkHasher.comparison(canonical),
+				"a value that ends the buffer walks cleanly and has no counter to leave out");
+		}
+	}
+
+	/** An empty value, a list of one-byte tags and an empty array are all shapes the walk steps over to reach extra. */
+	@Test
+	void anEmptyStringAListOfByteTagsAndAnEmptyArrayAreSteppedOver() {
+		assertArrayEquals(CanonicalChunkHasher.comparison(withShapesBefore(1L)),
+			CanonicalChunkHasher.comparison(withShapesBefore(2L)),
+			"the walk reaches the counter behind an empty string, a list of byte tags and an empty array");
+	}
+
+	private static byte[] withShapesBefore(long subTickCount) {
+		return encode(w -> {
+			w.putString("aab", "");
+			w.beginList("aac");
+			w.addByte((byte) 1);
+			w.addByte((byte) 2);
+			w.end();
+			w.putByteArray("aad", new byte[0]);
+			w.beginCompound("extra");
+			w.putLong("sub_tick_count", subTickCount);
+			w.end();
+		});
+	}
+
+	/** The canonical bytes of a root the body writes, so a case can place the value it needs last. */
+	private static byte[] encode(java.util.function.Consumer<CanonicalWriter> body) {
+		CanonicalWriter writer = new CanonicalWriter().rootCompound();
+		body.accept(writer);
+		return writer.end().toByteArray();
+	}
+
+	/** A value inside extra that ends the buffer: its length is exactly what the buffer has left, and extra is last. */
+	@Test
+	void aValueInsideTheCounterThatEndsTheBufferIsSteppedOver() {
+		assertArrayEquals(
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(1L, w -> w.putString("text", "abc"))),
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(2L, w -> w.putString("text", "abc"))),
+			"a string that ends the buffer inside extra is stepped over and the counter is still held out");
+
+		assertArrayEquals(
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(1L, w -> {
+				w.beginList("zzz");
+				w.addByte((byte) 1);
+				w.addByte((byte) 2);
+				w.end();
+			})),
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(2L, w -> {
+				w.beginList("zzz");
+				w.addByte((byte) 1);
+				w.addByte((byte) 2);
+				w.end();
+			})),
+			"a list of byte tags whose count is the bytes left is stepped over too");
+
+		assertArrayEquals(
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(1L, w -> w.putLongArray("zzz", new long[] {1L, 2L}))),
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(2L, w -> w.putLongArray("zzz", new long[] {1L, 2L}))),
+			"and so is an array that ends the buffer");
+	}
+
+	private static byte[] withShapeInsideExtra(long subTickCount, java.util.function.Consumer<CanonicalWriter> shape) {
+		return encode(w -> {
+			w.beginCompound("extra");
+			w.putLong("sub_tick_count", subTickCount);
+			shape.accept(w);
+			w.end();
+		});
 	}
 
 	/** A canonical with no such member has nothing to leave out, and is hashed as it stands. */

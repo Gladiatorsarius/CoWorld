@@ -167,12 +167,12 @@ public final class CanonicalChunkHasher {
 			case 7 -> skipArray(buffer, Byte.BYTES);
 			case 8 -> {
 				int length = buffer.getInt();
-				if (!fits(length, buffer)) throw new IllegalArgumentException("string");
+				if (length < 0 || length > buffer.remaining()) throw new IllegalArgumentException("string");
 				buffer.position(buffer.position() + length);
 			}
 			case TAG_LIST -> {
 				int elements = buffer.getInt();
-				if (!fits(elements, buffer)) throw new IllegalArgumentException("list");
+				if (elements < 0 || elements > buffer.remaining()) throw new IllegalArgumentException("list");
 				for (int element = 0; element < elements; element++) {
 					skipValue(buffer, buffer.get() & 0xFF);
 				}
@@ -193,8 +193,10 @@ public final class CanonicalChunkHasher {
 
 	/**
 	 * Whether a count read from the buffer can fit in what is left of it: a non-negative count no longer than the
-	 * bytes remaining. A count that exactly equals the bytes left is refused, because a member needs five bytes of its
-	 * own, so such a count can only be a malformed value whose next read underflows anyway.
+	 * bytes remaining. A count that exactly equals the bytes left is accepted, which is why only the counts that cannot
+	 * end a value come here: a member count and a key length both have their tag and that tag's value behind them, so
+	 * equality there is a malformed value whose next read underflows and the walk answers the same map either way. A
+	 * string, a list or an array can end the value, so those guards stay in the walk where the boundary is a real case.
 	 */
 	private static boolean fits(long count, ByteBuffer buffer) {
 		return count >= 0 && count <= buffer.remaining();
@@ -204,7 +206,7 @@ public final class CanonicalChunkHasher {
 	private static void skipArray(ByteBuffer buffer, int elementBytes) {
 		int elements = buffer.getInt();
 		long bytes = (long) elements * elementBytes;
-		if (!fits(bytes, buffer)) throw new IllegalArgumentException("array");
+		if (elements < 0 || bytes > buffer.remaining()) throw new IllegalArgumentException("array");
 		buffer.position(buffer.position() + (int) bytes);
 	}
 
