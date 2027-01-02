@@ -247,8 +247,13 @@ public final class ConsolidationDriver {
                 local.put(position, ownership.generation());
             }
         });
-        hold(unit, new UnitSources(remote, local), serverTick);
-        return true;
+        // A refused reservation is not a decision: a member can already be reserved by another unit's hold, which
+        // covers a different set, and this set is then still split. A hold over exactly this unit is the one answer
+        // that counts as decided - whether this call placed it or found it.
+        if (live(dimension, Set.copyOf(expected.keySet())) != null) {
+            return true;
+        }
+        return hold(unit, new UnitSources(remote, local), serverTick) != null;
     }
 
     /**
@@ -423,7 +428,7 @@ public final class ConsolidationDriver {
      * the ownership every member is expected to be at, the reservation itself, and the preparation request to each
      * source.
      */
-    private void hold(TransferUnit unit, UnitSources sources, long serverTick) {
+    private ConsolidationHold hold(TransferUnit unit, UnitSources sources, long serverTick) {
         var expected = new HashMap<ChunkPos, Ownership>();
         sources.remote().forEach((owner, members) -> members.forEach((position, generation) ->
             expected.put(position, new Ownership(owner, generation))));
@@ -431,7 +436,7 @@ public final class ConsolidationDriver {
             expected.put(position, new Ownership(RealServer.INSTANCE, generation)));
         var hold = ledger.reserveConsolidation(unit, expected, serverTick).orElse(null);
         if (hold == null) {
-            return;
+            return null;
         }
         holds.add(hold);
         // A hold is only useful once its sources have said what they prepared, and a source cannot know a hold was
@@ -444,5 +449,6 @@ public final class ConsolidationDriver {
         CoWorldLog.debug("[redstone] consolidation held unit={} owners={} members={} granted_at={}",
             unit.chunks().size(), sources.remote().size() + (sources.local().isEmpty() ? 0 : 1),
             unit.chunks().size(), serverTick);
+        return hold;
     }
 }
