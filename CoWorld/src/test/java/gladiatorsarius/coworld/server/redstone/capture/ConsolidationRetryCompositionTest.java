@@ -234,7 +234,11 @@ class ConsolidationRetryCompositionTest {
             // its own composition case - so it puts the topology in the state it needs instead of waiting for the
             // commit plumbing to produce it.
             for (var chunk : List.of(boundary.first(), boundary.second())) {
+                // A revision per side, so the pass reads both bands again: a side whose revision did not move is
+                // skipped as already held, and a rule that has changed its answer since - the fixture flips one -
+                // never gets asked again. The generation the ledger holds comes with the read.
                 topology.ownershipMoved(DIMENSION, chunk);
+                topology.revise(DIMENSION, chunk);
                 driver.markDirty(DIMENSION, chunk);
             }
             driver.tick(null);
