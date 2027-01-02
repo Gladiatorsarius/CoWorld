@@ -112,4 +112,102 @@ class SnapshotReferencePruneTest {
 			reported.add(id);
 		}
 	}
+
+	@Test
+	void theInstallRuleCarriesMembersAndStayingDestinationEntitiesOnly() {
+		assertTrue(SnapshotReferencePrune.carried(MEMBER, Set.of(MEMBER), false, false, false), "a unit member");
+		assertTrue(SnapshotReferencePrune.carried(OUTSIDE, Set.of(MEMBER), true, false, false),
+			"a destination entity in another chunk stays");
+		assertFalse(SnapshotReferencePrune.carried(OUTSIDE, Set.of(MEMBER), false, false, false),
+			"an identity the level does not hold is not carried");
+		assertFalse(SnapshotReferencePrune.carried(OUTSIDE, Set.of(MEMBER), true, true, false),
+			"a removed entity is not carried");
+		assertFalse(SnapshotReferencePrune.carried(OUTSIDE, Set.of(MEMBER), true, false, true),
+			"a destination entity in the chunk being installed is a copy this install removes");
+	}
+
+	@Test
+	void aRootWithNoEntityRowsOrARowWithoutItsPartsPrunesNothing() {
+		var root = new CompoundTag();
+		assertFalse(SnapshotReferencePrune.pruneRoot(root, new ChunkPos(0, 0), context(Set.of(MEMBER))),
+			"a root with no entities list has nothing to prune");
+
+		var noData = new CompoundTag();
+		noData.put("uuid", EntityCapture.uuidTag(OUTSIDE));
+		var noIdentity = new CompoundTag();
+		noIdentity.put("data", new CompoundTag());
+		var list = new ListTag();
+		list.add(noData);
+		list.add(noIdentity);
+		root.put("entities", list);
+		assertFalse(SnapshotReferencePrune.pruneRoot(root, new ChunkPos(0, 0), context(Set.of(MEMBER))),
+			"a row missing its data or its identity is left alone rather than throwing");
+	}
+
+	@Test
+	void aTrackerWhoseValueCompoundNamesAnEntityIsTakenOutWholeAndOneThatDoesNotIsKept() {
+		var row = row(MEMBER, MEMBER);
+		var data = row.getCompound("data").orElseThrow();
+		var brain = new CompoundTag();
+		brain.put("look_target", envelope(entityValue(OUTSIDE)));
+		brain.put("walk_target", envelope(positionValue()));
+		brain.put("empty", new CompoundTag());
+		data.put("brain_overlay", brain);
+		var root = root(row);
+
+		assertTrue(SnapshotReferencePrune.pruneRoot(root, new ChunkPos(0, 0), context(Set.of(MEMBER))));
+		var after = row.getCompound("data").orElseThrow().getCompound("brain_overlay").orElseThrow();
+		assertNull(after.get("look_target"), "a tracker naming an entity the handover cannot carry goes whole");
+		assertTrue(after.contains("walk_target"), "a tracker naming a position is not a reference and stays");
+		assertTrue(after.contains("empty"), "a compound that is not an envelope is left as it is");
+	}
+
+	@Test
+	void aListOfReferencesLosesTheEntriesThatNameAnIdentityTheHandoverCannotCarry() {
+		var row = row(MEMBER, MEMBER);
+		var data = row.getCompound("data").orElseThrow();
+		var brain = new CompoundTag();
+		var nearby = new ListTag();
+		nearby.add(EntityCapture.uuidTag(OUTSIDE));
+		nearby.add(EntityCapture.uuidTag(MEMBER));
+		var cached = new CompoundTag();
+		cached.put("uuid", EntityCapture.uuidTag(OUTSIDE));
+		cached.putBoolean("visible", true);
+		var kept = new CompoundTag();
+		kept.put("uuid", EntityCapture.uuidTag(MEMBER));
+		var cache = new ListTag();
+		cache.add(cached);
+		cache.add(kept);
+		var visibility = new CompoundTag();
+		visibility.put("nearby", nearby);
+		visibility.put("cached", cache);
+		brain.put("visible_mobs", envelope(visibility));
+		data.put("brain_overlay", brain);
+		var root = root(row);
+
+		assertTrue(SnapshotReferencePrune.pruneRoot(root, new ChunkPos(0, 0), context(Set.of(MEMBER))));
+		var after = row.getCompound("data").orElseThrow().getCompound("brain_overlay").orElseThrow()
+			.getCompound("visible_mobs").orElseThrow().getCompound("value").orElseThrow();
+		assertEquals(1, after.getList("nearby").orElseThrow().size(), "the outside identity leaves the list");
+		assertEquals(1, after.getList("cached").orElseThrow().size(), "and its cache entry goes with it");
+	}
+
+	private static CompoundTag envelope(CompoundTag value) {
+		var envelope = new CompoundTag();
+		envelope.put("value", value);
+		envelope.putLong("ttl", 3L);
+		return envelope;
+	}
+
+	private static CompoundTag entityValue(UUID identity) {
+		var value = new CompoundTag();
+		value.put("entity", EntityCapture.uuidTag(identity));
+		return value;
+	}
+
+	private static CompoundTag positionValue() {
+		var value = new CompoundTag();
+		value.putDouble("x", 1.0);
+		return value;
+	}
 }

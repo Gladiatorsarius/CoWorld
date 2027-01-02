@@ -58,31 +58,6 @@ public final class SnapshotReferencePrune {
 	}
 
 	/**
-	 * The unit's snapshot with every reference to an identity the handover cannot carry taken out of its entity rows.
-	 *
-	 * <p>The rows are copied first: the caller's snapshot is left exactly as it arrived, so a refusal further on still
-	 * has the bytes the child sent.
-	 */
-	public static SnapshotEnvelopeBatch prune(SnapshotEnvelopeBatch batch, Context context) {
-		Objects.requireNonNull(batch, "batch");
-		Objects.requireNonNull(context, "context");
-		var records = new ArrayList<SnapshotEnvelopeBatch.Envelope>(batch.unit().chunks().size());
-		for (ChunkPos position : batch.unit().chunks()) {
-			var record = batch.copyRecord(position).orElseThrow(() -> new IllegalStateException(
-				"the unit names a chunk the batch does not hold: " + position));
-			var root = record.root().copy();
-			root.getList("entities").ifPresent(rows -> {
-				for (int index = 0; index < rows.size(); index++) {
-					rows.getCompound(index).ifPresent(row -> pruneRow(position, row, context));
-				}
-			});
-			records.add(new SnapshotEnvelopeBatch.Envelope(record.position(), record.completedTick(),
-				record.version(), record.generation(), root));
-		}
-		return SnapshotEnvelopeBatch.stage(batch.unit(), records);
-	}
-
-	/**
 	 * The same prune over one chunk's root, for the per-chunk install that receives a chunk at a time.
 	 *
 	 * @return whether anything was taken out, so a caller that would have to re-encode the snapshot can skip it
@@ -134,10 +109,9 @@ public final class SnapshotReferencePrune {
 		return new Context() {
 			@Override
 			public boolean carried(UUID id) {
-				if (members.contains(id)) return true;
 				var entity = level.getEntity(id);
-				if (entity == null || entity.isRemoved()) return false;
-				return !entity.chunkPosition().equals(installing);
+				return SnapshotReferencePrune.carried(id, members, entity != null, entity != null && entity.isRemoved(),
+					entity != null && entity.chunkPosition().equals(installing));
 			}
 
 			@Override
@@ -152,6 +126,17 @@ public final class SnapshotReferencePrune {
 					player == null ? "absent" : "present");
 			}
 		};
+	}
+
+	/**
+	 * The chunk install's rule, as facts a test can state: a unit member is carried; a destination entity is carried
+	 * unless it is removed or sits in the chunk being installed, where it is a copy this install removes.
+	 */
+	static boolean carried(UUID id, java.util.Set<UUID> members, boolean levelHolds, boolean removed,
+			boolean inInstallingChunk) {
+		if (members.contains(id)) return true;
+		if (!levelHolds || removed) return false;
+		return !inInstallingChunk;
 	}
 
 	/** One entity row: its identity, its type, and the references its data carries. */
