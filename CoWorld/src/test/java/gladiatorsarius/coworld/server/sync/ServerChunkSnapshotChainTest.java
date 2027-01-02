@@ -41,6 +41,20 @@ class ServerChunkSnapshotChainTest {
 	}
 
 	@Test
+	void thePlanHandsTheSenderTheUnitsAndTheReaderTheSessionsAnswer() {
+		var fixture = new Fixture();
+		var unit = java.util.Set.of(CENTER);
+		var identity = new UUID(0L, 99L);
+		fixture.units = List.of(unit);
+		fixture.identities = chunk -> CENTER.equals(chunk) ? List.of(identity) : List.of();
+
+		assertEquals(List.of(unit), fixture.chain.preparingUnits(SESSION, DIMENSION),
+			"the plan's units are the sessions' answer, not an empty list: a snapshot's member list comes from here");
+		assertEquals(List.of(identity), fixture.chain.identitiesOf(DIMENSION, CENTER),
+			"the reader asks the sessions for the chunk it was given");
+	}
+
+	@Test
 	void theChainReportsItsCompletedTick() {
 		var fixture = new Fixture();
 
@@ -157,6 +171,8 @@ class ServerChunkSnapshotChainTest {
 		private int refusalsLeft;
 		private boolean captureThrows;
 		private List<ChunkPos> preparing = List.of();
+		private List<java.util.Set<ChunkPos>> units = List.of();
+		private java.util.function.Function<ChunkPos, List<UUID>> identities = chunk -> List.of();
 		private ServerChunkSnapshotChain chain;
 
 		private Fixture() {
@@ -197,6 +213,17 @@ class ServerChunkSnapshotChainTest {
 					@Override
 					public List<ChunkPos> preparing(UUID session, Identifier dimension) {
 						return preparing;
+					}
+
+					@Override
+					public java.util.List<? extends java.util.Collection<ChunkPos>> preparingUnits(UUID session,
+							Identifier dimension) {
+						return units;
+					}
+
+					@Override
+					public List<UUID> identitiesOf(Identifier dimension, ChunkPos chunk) {
+						return identities.apply(chunk);
 					}
 
 					@Override

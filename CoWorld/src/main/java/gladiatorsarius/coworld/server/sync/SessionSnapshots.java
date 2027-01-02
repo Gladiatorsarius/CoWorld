@@ -47,6 +47,17 @@ public final class SessionSnapshots {
 		}
 	}
 
+	/**
+	 * The plan's reader of one chunk's entity identities, bound to the dimension being sent: the sender asks it for
+	 * every chunk of the unit, so a snapshot names the whole unit's members rather than only the chunk it carries.
+	 */
+	record Identities(Chunks chunks, Identifier dimension) implements java.util.function.Function<ChunkPos, List<UUID>> {
+		@Override
+		public List<UUID> apply(ChunkPos chunk) {
+			return chunks.identitiesOf(dimension, chunk);
+		}
+	}
+
 	/** Where one snapshot goes. The caller owns the connection and the failure handling. */
 	public interface Sends {
 		void send(UUID session, SnapshotPackets.Snapshot snapshot);
@@ -113,7 +124,7 @@ public final class SessionSnapshots {
 		var snapshot = sender.next(session, previous, authoritative,
 			preparing ? List.of() : sets.ownership(), preparing ? List.of() : sets.view(), Map.of(), sets.preparing(),
 			chunks.preparingUnits(session, current.dimension()),
-			chunk -> chunks.identitiesOf(current.dimension(), chunk));
+			new Identities(chunks, current.dimension()));
 		last.put(session, authoritative);
 		if (snapshot.isEmpty()) return false;
 		var sent = snapshot.get();

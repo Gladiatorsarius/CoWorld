@@ -177,14 +177,24 @@ public final class ServerChunkSnapshotChain {
 			@Override
 			public java.util.List<? extends java.util.Collection<ChunkPos>> preparingUnits(UUID session,
 					Identifier dimension) {
-				return sessions.preparingUnits(session, dimension);
+				return ServerChunkSnapshotChain.this.preparingUnits(session, dimension);
 			}
 
 			@Override
 			public List<UUID> identitiesOf(Identifier dimension, ChunkPos chunk) {
-				return sessions.identitiesOf(dimension, chunk);
+				return ServerChunkSnapshotChain.this.identitiesOf(dimension, chunk);
 			}
 		}, this::trackSent);
+	}
+
+	/** The unit chunk sets this session is preparing, which the plan hands to the sender for a snapshot's members. */
+	java.util.List<? extends java.util.Collection<ChunkPos>> preparingUnits(UUID session, Identifier dimension) {
+		return sessions.preparingUnits(session, dimension);
+	}
+
+	/** One chunk's entity identities as the level holds them now, which the plan hands to the sender as its reader. */
+	List<UUID> identitiesOf(Identifier dimension, ChunkPos chunk) {
+		return sessions.identitiesOf(dimension, chunk);
 	}
 
 	/** The sets one session was last given, and the inputs they were built from. */
