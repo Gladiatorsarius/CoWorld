@@ -612,6 +612,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 						relays.retire(destination.sessionId(), commit.offer().unit());
 					}
 				});
+				handovers.onAbort(offer -> {
+					// An attempt that ends without a new owner leaves its unit with the source, so the relay that was
+					// carrying the unit to that destination has nothing to carry it to. Left open, it kept ticking and
+					// capturing for a destination that was never going to install, which is how one stalled chunk's cost
+					// accumulated across attempts.
+					var relays = sourceRelays;
+					if (relays != null && offer.destination() instanceof OwnershipLedger.SubServer destination) {
+						relays.retire(destination.sessionId(), offer.unit());
+					}
+				});
 				cycleLanes.relay(CoWorldServer::relayInstalled);
 				inputLanes = new ServerInputLanes();
 				inputPath = new ServerInputPath(
@@ -823,10 +833,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					(dimension, member) -> nextShadowVersion(recoveryVersions, dimension, member),
 					recoverySpine.ledger());
 			}
-			var spine = ownership;
-			if (spine != null) spine.tick(server.getTickCount());
-			var coordinator = handovers;
-			if (coordinator != null) coordinator.expire(server.getTickCount());
+			// The coordinator expires before the spine does, because it is the only holder of the attempts themselves:
+			// ledger.expire retires an offer at both endpoints, and an attempt the spine expired first is one the
+			// coordinator's own loop then finds nothing for - it keeps the attempt in `active` and the source never
+			// gets its abort. Run on the old order, no offer timeout ever produced an abort at all.
+			expireAttempts(server.getTickCount(), ownership, handovers);
 			var verification = shadows;
 			if (verification != null) verification.expire(server.getTickCount());
 			var driver = borders;
@@ -1489,6 +1500,20 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				if (source != null && source.accept(handOver)) return;
 				receiveHandover(OwnershipLedger.RealServer.INSTANCE, handOver, server);
 			});
+	}
+
+	/**
+	 * Expire this tick's attempts in the order that lets the coordinator see them: it is the only holder of the attempts
+	 * themselves, so it expires first and the spine's own tick then finds nothing left to retire. The other order
+	 * retires the offers in the ledger and leaves every attempt in the coordinator's {@code active} map, where no abort
+	 * is dispatched and a stopped source is never told to resume - which is what happened to every offer timeout on
+	 * main until this order was fixed.
+	 */
+	static void expireAttempts(long now,
+			gladiatorsarius.coworld.server.ownership.OwnershipSpine spine,
+			gladiatorsarius.coworld.server.handover.HandoverCoordinator coordinator) {
+		if (coordinator != null) coordinator.expire(now);
+		if (spine != null) spine.tick(now);
 	}
 
 	/**

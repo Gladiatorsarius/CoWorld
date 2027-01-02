@@ -59,6 +59,7 @@ public final class SourceCycleRelays {
 	private final Baselines baselines;
 	private final Heights heights;
 	private final CanonicalReader.Limits limits;
+	private final SourceCycleRelay.Diffs diffs;
 	private final Resends resends;
 	/**
 	 * What one relay belongs to: a destination session and the unit it is carrying. A destination can have several
@@ -92,11 +93,22 @@ public final class SourceCycleRelays {
 
 	SourceCycleRelays(Preparing preparing, Baselines baselines, Heights heights,
 			CanonicalReader.Limits limits, Resends resends) {
+		this(preparing, baselines, heights, limits, resends, SourceCycleRelay.CANONICAL);
+	}
+
+	/**
+	 * The same, with the difference walk the caller supplies. A relay's outcome depends on what its walk reports - a
+	 * tick whose change set one record cannot carry stops the relay for a fresh snapshot - so the walk is the seam a test
+	 * needs to reach the states the relays keep for it.
+	 */
+	SourceCycleRelays(Preparing preparing, Baselines baselines, Heights heights,
+			CanonicalReader.Limits limits, Resends resends, SourceCycleRelay.Diffs diffs) {
 		this.preparing = Objects.requireNonNull(preparing, "preparing");
 		this.baselines = Objects.requireNonNull(baselines, "baselines");
 		this.heights = Objects.requireNonNull(heights, "heights");
 		this.limits = Objects.requireNonNull(limits, "limits");
 		this.resends = Objects.requireNonNull(resends, "resends");
+		this.diffs = Objects.requireNonNull(diffs, "diffs");
 	}
 
 	/**
@@ -172,7 +184,7 @@ public final class SourceCycleRelays {
 			(capturedDimension, x, z, tick) -> baselines.at(Identifier.tryParse(capturedDimension),
 				new ChunkPos(x, z), tick), cycle -> { },
 			(resendDimension, x, z, tick) -> resends.resend(session, Identifier.tryParse(resendDimension),
-				new ChunkPos(x, z), tick));
+				new ChunkPos(x, z), tick), diffs);
 		// The seeding is kept: a relay that later stops on one chunk is reopened from this session's own last-known
 		// bytes for every other chunk, and the chain re-sends only the chunk the relay asked for. Dropping it here is
 		// what left a stopped relay with one chunk seeded and no way to ever open again.
@@ -189,24 +201,56 @@ public final class SourceCycleRelays {
 			var entry = iterator.next();
 			var relay = entry.getValue();
 			var session = entry.getKey().session();
+			// A relay waiting for a chunk's fresh snapshot is paused, not ticked: its own capture still holds the
+			// baseline it stopped on, so ticking it again would ask for the same snapshot every tick.
+			if (waiting.contains(entry.getKey())) continue;
 			try {
 				var outcome = relay.tick(completedTick, cycle -> sender.accept(session, cycle));
 				if (outcome == SourceCycleRelay.Outcome.SNAPSHOT_ASKED) {
 					// The relay stopped itself on a chunk it cannot describe and has asked for that chunk's fresh
-					// snapshot; it reopens from that boundary when the snapshot goes out. Until then it sends nothing,
-					// because half a tick is worse than none of it.
+					// snapshot; it rebaselines from that boundary when the snapshot goes out. Until then it sends nothing,
+					// because half a tick is worse than none of it. It stays open: a relay that left `open` would be
+					// reopened from the seeding the moment the one snapshot landed, with its other chunks still on
+					// baselines the destination is already past.
 					CoWorldLog.info("[deltasync] source relay awaiting snapshot session={} unit={}", session,
 						entry.getKey().unit().dimension());
 					waiting.add(entry.getKey());
+				}
+				if (outcome == SourceCycleRelay.Outcome.RETIRED) {
+					// One chunk could not be captured for the whole stall window. The frontier cannot move without it, and
+					// a snapshot cannot be taken for it either, so there is no recovery to wait for: the relay ends and
+					// the line names the chunk and how long it waited. Left running, this is the loop that re-sent the
+					// same chunk every tick for five minutes while every other chunk of the unit went unrelayed.
+					CoWorldLog.info("[deltasync] source relay retired session={} unit={} chunk={} ticks={}", session,
+						entry.getKey().unit().dimension(),
+						relay.stalledChunk().map(chunk -> chunk.x() + "," + chunk.z()).orElse("none"),
+						relay.stalledTicks());
+					forget(entry.getKey());
 					iterator.remove();
 				}
 			} catch (RuntimeException failed) {
 				// A relay that cannot describe its tick must not stop the server's tick; it is dropped and named.
 				CoWorldLog.info("[deltasync] source relay retired session={} reason={}", session,
 					failed.getMessage());
+				forget(entry.getKey());
 				iterator.remove();
 			}
 		}
+	}
+
+	/**
+	 * Forget what a relay that ended without a commit was seeded from, so a later relay for the unit has to be built
+	 * from a fresh snapshot of every chunk.
+	 *
+	 * <p>The seeding is a relay's own last-known bytes, and its versions are the relay's, not the chain's. A reopen from
+	 * a seeding that outlived its relay hands the new relay baselines the destination has already moved past: it drops
+	 * the lower records and applies the first matching difference to a copy that is behind its own capture, which is a
+	 * silently wrong chunk rather than a visible refusal. This is the same removal {@link #retire(UUID, TransferUnit)}
+	 * makes when a unit commits.
+	 */
+	private void forget(Key key) {
+		seeding.remove(key);
+		waiting.remove(key);
 	}
 
 	/** Forget one unit's relay and anything it seeded: that unit committed to the destination. */

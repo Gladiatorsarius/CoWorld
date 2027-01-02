@@ -8,6 +8,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -33,6 +35,8 @@ class SourceCycleRelaysTest {
 	private static final UUID SESSION = new UUID(0L, 21L);
 	private static final TransferUnit WEST_UNIT = new TransferUnit(DIMENSION, Set.of(WEST));
 	private static final TransferUnit EAST_UNIT = new TransferUnit(DIMENSION, Set.of(EAST));
+	/** One unit holding both chunks, which is what a retirable relay has to be seeded from. */
+	private static final TransferUnit PAIR_UNIT = new TransferUnit(DIMENSION, Set.of(WEST, EAST));
 
 	@Test
 	void twoUnitsInFlightToOneSessionKeepOneRelayEach() {
@@ -64,6 +68,82 @@ class SourceCycleRelaysTest {
 		relays.retire(SESSION, WEST_UNIT);
 
 		assertEquals(1, relays.openRelays(SESSION), "the committed unit's relay ends, the one still preparing does not");
+	}
+
+	/**
+	 * A relay that retires drops what it was seeded from. Left behind, the seeding reopens a relay for the unit from
+	 * mixed baselines the moment one chunk's snapshot lands - the other chunks still on versions the destination has
+	 * already moved past - and the destination drops the lower records and applies the first matching difference to a
+	 * copy behind the relay's capture. A reopen has to start from a fresh snapshot of every chunk.
+	 */
+	@Test
+	void aRetiredRelayDropsItsSeedingSoAReopenNeedsEveryChunkAgain() {
+		var readable = new java.util.concurrent.atomic.AtomicBoolean(true);
+		SourceCycleRelays.Preparing pair = (session, dimension, chunk) -> Optional.of(new OwnershipLedger.Offer(1L,
+			PAIR_UNIT, OwnershipLedger.RealServer.INSTANCE, new OwnershipLedger.SubServer(session), Map.of(), 0L));
+		var relays = new SourceCycleRelays(pair,
+			(dimension, chunk, tick) -> readable.get() ? new byte[]{(byte) chunk.x()} : null,
+			dimension -> LEVEL, CanonicalReader.SNAPSHOT_LIMITS, (session, dimension, chunk, tick) -> { });
+		relays.seeded(SESSION, DIMENSION, WEST, 10L, 1L);
+		relays.seeded(SESSION, DIMENSION, EAST, 10L, 1L);
+		assertEquals(1, relays.openRelays(SESSION));
+		readable.set(false);
+
+		for (int waited = 0; waited < SourceCycleRelay.MAX_STALLED_TICKS; waited++) {
+			relays.tick(11L + waited, (session, cycle) -> { });
+		}
+
+		assertEquals(0, relays.openRelays(SESSION), "a chunk that never comes back retires the relay");
+		readable.set(true);
+		relays.seeded(SESSION, DIMENSION, WEST, 20L, 2L);
+		assertEquals(0, relays.openRelays(SESSION),
+			"one chunk's fresh snapshot is not enough: the seeding went with the relay, so every chunk has to be seeded again");
+	}
+
+	/**
+	 * A relay that stopped on a chunk whose change one record cannot carry stays open while it waits. It has to: a relay
+	 * that left `open` would be reopened from the seeding the moment one snapshot landed, with its other chunks still on
+	 * baselines the destination is past. And it is not ticked while it waits, because its own capture still holds the
+	 * baseline it stopped on and would ask for the same snapshot every tick.
+	 */
+	@Test
+	void aRelayWaitingForASnapshotStaysOpenAndIsNotTickedUntilItLands() {
+		var cycles = new ArrayList<String>();
+		var resends = new ArrayList<String>();
+		var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+		SourceCycleRelays.Preparing pair = (session, dimension, chunk) -> Optional.of(new OwnershipLedger.Offer(1L,
+			PAIR_UNIT, OwnershipLedger.RealServer.INSTANCE, new OwnershipLedger.SubServer(session), Map.of(), 0L));
+		SourceCycleRelay.Diffs tooMuchThenNothing = (level, position, before, after, dimension, limits) -> {
+			if (!first.compareAndSet(true, false)) return List.of();
+			var slots = new ArrayList<gladiatorsarius.coworld.common.hash.CanonicalChunkDelta.Slot>();
+			for (int slot = 0; slot <= gladiatorsarius.coworld.common.hash.ResidentChangeRecord.MAX_SLOTS; slot++) {
+				slots.add(new gladiatorsarius.coworld.common.hash.CanonicalChunkDelta.Slot(
+					new net.minecraft.core.BlockPos(slot % 14 + 1, 5, 5),
+					new gladiatorsarius.coworld.common.hash.PlainSlotState("minecraft:stone"),
+					new gladiatorsarius.coworld.common.hash.PlainSlotState("minecraft:andesite")));
+			}
+			return slots;
+		};
+		var relays = new SourceCycleRelays(pair,
+			(dimension, chunk, tick) -> new byte[]{(byte) chunk.x()},
+			dimension -> LEVEL, CanonicalReader.SNAPSHOT_LIMITS,
+			(session, dimension, chunk, tick) -> resends.add(chunk.x() + "," + chunk.z()), tooMuchThenNothing);
+		relays.seeded(SESSION, DIMENSION, WEST, 10L, 1L);
+		relays.seeded(SESSION, DIMENSION, EAST, 10L, 1L);
+		assertEquals(1, relays.openRelays(SESSION));
+
+		relays.tick(11L, (session, cycle) -> cycles.add("cycle"));
+
+		assertEquals(1, resends.size(), "the relay asked for the chunk's fresh snapshot");
+		assertEquals(1, relays.openRelays(SESSION),
+			"it stays open while it waits: a relay that left would be reopened from its seeding by that one snapshot");
+		relays.tick(12L, (session, cycle) -> cycles.add("cycle"));
+		assertEquals(1, resends.size(), "a waiting relay is not ticked, so it does not ask for the same snapshot again");
+
+		relays.seeded(SESSION, DIMENSION, WEST, 20L, 2L);
+		relays.tick(13L, (session, cycle) -> cycles.add("cycle"));
+
+		assertTrue(cycles.size() > 0, "the snapshot rebaselined the relay, so it carries the next tick again");
 	}
 
 	private static SourceCycleRelays relays(SourceCycleRelays.Preparing preparing) {

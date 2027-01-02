@@ -336,6 +336,33 @@ class HandoverCoordinatorTest {
 	}
 
 	@Test
+	void anAbortTellsTheListenerTheAttemptEndedWithoutANewOwner() {
+		connect(SERVER);
+		connect(CLIENT);
+		var aborted = new ArrayList<OwnershipLedger.Offer>();
+		coordinator.onAbort(aborted::add);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		assertTrue(coordinator.abort(offer.id(), 5L));
+
+		assertEquals(List.of(offer), aborted,
+			"work started for the attempt - the source's catch-up relay - is told to stop when the attempt is abandoned");
+	}
+
+	@Test
+	void anExpiredAttemptTellsTheListenerToo() {
+		connect(SERVER);
+		connect(CLIENT);
+		var aborted = new ArrayList<OwnershipLedger.Offer>();
+		coordinator.onAbort(aborted::add);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		coordinator.expire(TIMEOUT);
+
+		assertEquals(List.of(offer), aborted, "an attempt that expired without a new owner ends the same way");
+	}
+
+	@Test
 	void abortConfirmationFromTheDestinationIsRefused() {
 		connect(SERVER);
 		connect(CLIENT);
