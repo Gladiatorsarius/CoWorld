@@ -54,6 +54,21 @@ class HandoverRelayTest {
 		assertEquals(24, decoded.room(), "the room is what the client holds its relays against");
 	}
 
+	/**
+	 * The refusal report crosses the link with a tag of its own, so a reader routes it without decoding it as another
+	 * message: it is the only message in the set that is not about an attempt.
+	 */
+	@Test
+	void framesTheChildsSnapshotRefusalWithItsOwnTag() {
+		var refused = new HandoverPackets.SnapshotRefused(Identifier.fromNamespaceAndPath("minecraft", "overworld"),
+			new net.minecraft.world.level.ChunkPos(-4, 7), 4521L, "the intake is full");
+		assertRelays(HandoverRelay.SNAPSHOT_REFUSED, refused);
+
+		var decoded = assertInstanceOf(HandoverPackets.SnapshotRefused.class,
+			HandoverRelay.payload(HandoverRelay.frame(refused)));
+		assertEquals(refused, decoded, "the dimension, the chunk, the tick and the reason all survive the frame");
+	}
+
 	@Test
 	void framesAStopWithItsOwnTag() {
 		assertRelays(HandoverRelay.STOP, stop());

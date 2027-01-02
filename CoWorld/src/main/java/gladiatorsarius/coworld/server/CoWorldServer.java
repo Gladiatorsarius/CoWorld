@@ -641,7 +641,13 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					if (!(reporter instanceof OwnershipLedger.SubServer destination)) return;
 					var snapshots = chunkSnapshots;
 					if (snapshots == null) return;
-					snapshots.resendOnRefusal(destination.sessionId(), refused.dimension(), refused.chunk());
+					boolean reSent = snapshots.resendOnRefusal(destination.sessionId(), refused.dimension(), refused.chunk());
+					// The reason is the whole value of the report to a reader: it is the child saying why it dropped the
+					// snapshot, and whether the chunk goes again. Said at debug, once per report, because a child can
+					// report the same refusal many times and the sender spaces what it acts on.
+					CoWorldLog.debug("[sync] snapshot refused by the destination session={} chunk={},{} tick={} re_sent={}"
+						+ " reason={}", destination.sessionId(), refused.chunk().x(), refused.chunk().z(),
+						refused.completedTick(), reSent, refused.reason());
 				});
 				cycleLanes.relay(CoWorldServer::relayInstalled);
 				inputLanes = new ServerInputLanes();

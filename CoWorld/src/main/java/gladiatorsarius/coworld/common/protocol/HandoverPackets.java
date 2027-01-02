@@ -515,13 +515,17 @@ public final class HandoverPackets {
 		public static final Type<SnapshotRefused> TYPE = new Type<>(ID);
 		public static final StreamCodec<FriendlyByteBuf, SnapshotRefused> CODEC =
 			StreamCodec.of(SnapshotRefused::encode, SnapshotRefused::decode);
-		/** The longest reason a child may report. The lines it comes from are short and bounded by their own fields. */
-		public static final int MAX_REASON_CHARS = 200;
+		/**
+		 * The longest reason a child may report, in bytes and not characters: the wire bound is bytes, so a reason
+		 * that fits this many characters can still be refused when it is written.
+		 */
+		public static final int MAX_REASON_BYTES = 200;
 
 		public SnapshotRefused {
 			if (dimension == null || chunk == null) throw new IllegalArgumentException("invalid snapshot refusal");
 			if (completedTick < 0) throw new IllegalArgumentException("invalid snapshot refusal tick");
-			if (reason == null || reason.isBlank() || reason.length() > MAX_REASON_CHARS) {
+			if (reason == null || reason.isBlank()
+					|| reason.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_REASON_BYTES) {
 				throw new IllegalArgumentException("invalid snapshot refusal reason");
 			}
 		}
@@ -536,7 +540,7 @@ public final class HandoverPackets {
 			buf.writeVarInt(value.chunk.x());
 			buf.writeVarInt(value.chunk.z());
 			buf.writeVarLong(value.completedTick);
-			CoWorldPackets.writeIntLengthUtf(buf, value.reason, MAX_REASON_CHARS);
+			CoWorldPackets.writeIntLengthUtf(buf, value.reason, MAX_REASON_BYTES);
 		}
 
 		private static SnapshotRefused decode(FriendlyByteBuf buf) {
@@ -546,7 +550,7 @@ public final class HandoverPackets {
 				int z = buf.readVarInt();
 				long completedTick = buf.readVarLong();
 				return new SnapshotRefused(dimension, new ChunkPos(x, z), completedTick,
-					CoWorldPackets.readIntLengthUtf(buf, MAX_REASON_CHARS));
+					CoWorldPackets.readIntLengthUtf(buf, MAX_REASON_BYTES));
 			} catch (CharacterCodingException exception) {
 				throw new IllegalArgumentException("invalid snapshot refusal", exception);
 			}

@@ -172,7 +172,7 @@ public final class ChunkSnapshotSender {
 	 * refusal every tick must not be able to drive a capture loop on the server: one report clears one record, and the
 	 * next one for that chunk is ignored until this window has passed.
 	 */
-	static final int REFUSAL_RESEND_TICKS = 5;
+	static final int REFUSAL_RESEND_TICKS = RESEND_TICKS;
 
 	/** When each chunk was last re-sent because the destination said it dropped the snapshot. */
 	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, Long>> refusedResent = new HashMap<>();
@@ -215,15 +215,6 @@ public final class ChunkSnapshotSender {
 	}
 
 	/**
-	 * Offer one chunk to this session again on its next tick, whatever the resend window says.
-	 *
-	 * <p>A unit chunk is otherwise offered again only after {@link #RESEND_TICKS}, which is right for a plan that is
-	 * merely slow and wrong for a destination whose copy has to keep up with a tick that cannot be stated as a record:
-	 * the recovery delta-sync.md names is a fresh snapshot at the tick it could not state, so the window is cleared for
-	 * that chunk and the next call prepends it. A chunk this session was never sent has nothing to clear and is in the
-	 * plan anyway.
-	 */
-	/**
 	 * Offer one chunk again because the destination reported that it dropped the snapshot, and say whether anything was
 	 * cleared.
 	 *
@@ -249,6 +240,15 @@ public final class ChunkSnapshotSender {
 		return true;
 	}
 
+	/**
+	 * Offer one chunk to this session again on its next tick, whatever the resend window says.
+	 *
+	 * <p>A unit chunk is otherwise offered again only after {@link #RESEND_TICKS}, which is right for a plan that is
+	 * merely slow and wrong for a destination whose copy has to keep up with a tick that cannot be stated as a record:
+	 * the recovery delta-sync.md names is a fresh snapshot at the tick it could not state, so the window is cleared for
+	 * that chunk and the next call prepends it. A chunk this session was never sent has nothing to clear and is in the
+	 * plan anyway.
+	 */
 	public void resend(UUID sessionId, Identifier dimension, ChunkPos chunk) {
 		Objects.requireNonNull(sessionId, "session");
 		Objects.requireNonNull(dimension, "dimension");
@@ -558,6 +558,7 @@ public final class ChunkSnapshotSender {
 	public void retire(UUID sessionId) {
 		queues.remove(Objects.requireNonNull(sessionId, "session"));
 		delivered.remove(sessionId);
+		refusedResent.remove(sessionId);
 		planned.remove(Objects.requireNonNull(sessionId, "session"));
 		streamed.remove(Objects.requireNonNull(sessionId, "session"));
 		streamedMembers.remove(sessionId);
