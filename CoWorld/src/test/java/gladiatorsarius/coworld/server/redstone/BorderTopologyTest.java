@@ -218,6 +218,35 @@ class BorderTopologyTest {
     }
 
     @Test
+    void aBlockChangeThatStampsBelowTheGraphLeavesTheBoundaryStale() {
+        var generations = new java.util.HashMap<Chunk, Long>();
+        var owned = ownedBy(generations);
+        generations.put(A, 2L);
+        var second = owned.observe(DIMENSION, MIN_Y, HEIGHT, B);
+        owned.observe(DIMENSION, MIN_Y, HEIGHT, A);
+
+        // The ledger answers behind the stamp and a block change re-stamps at that lower generation. The store takes
+        // the lower revision while the graph keeps the newer one, so the band read after the block change can never be
+        // accepted: the boundary stays unresolved, and nothing about the chunk heals it by itself.
+        generations.put(A, 1L);
+        var revised = owned.revise(DIMENSION, A);
+        assertEquals(1L, revised.generation(), "a block change stamps the generation the ledger answers");
+
+        assertEquals(Status.MISSING, owned.accept(band(EAST, A, revised)),
+            "one side alone decides nothing, and the band is stored as the store's revision says");
+        assertEquals(Status.STALE, owned.accept(band(EAST, B, second)),
+            "the graph holds a newer stamp for A, so the band read after the block change is not evidence");
+        assertEquals(Status.STALE, owned.status(DIMENSION, EAST), "the boundary keeps refusing the same side");
+
+        // The next block change in that chunk surfaces it again and reaches the same answer, because the stamp it
+        // writes is still the one the graph already moved past.
+        var again = owned.revise(DIMENSION, A);
+        owned.accept(band(EAST, A, again));
+        assertEquals(Status.STALE, owned.status(DIMENSION, EAST),
+            "the refusal is reported again rather than the boundary silently resolving");
+    }
+
+    @Test
     void answersNoRevisionForAChunkItDoesNotTrack() {
         assertNull(topology.ownershipMoved(DIMENSION, A));
     }

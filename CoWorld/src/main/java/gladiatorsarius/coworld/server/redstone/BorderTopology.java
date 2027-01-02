@@ -302,7 +302,11 @@ public final class BorderTopology {
     private Revision restamp(DimensionStore store, Chunk chunk, Sides sides, long generation) {
         var revision = new Revision(generation, ++store.version);
         store.revisions.put(chunk, revision);
-        store.behind.remove(chunk);
+        // A block change re-stamps a chunk on every write, and the book is empty on a server whose ownership answer was
+        // never behind a stamp, so the lookup is skipped there rather than paid per changed block.
+        if (!store.behind.isEmpty()) {
+            store.behind.remove(chunk);
+        }
         store.graph.observe(chunk, revision);
         for (var band : sides.bands()) {
             store.accepted.remove(band);
