@@ -140,6 +140,94 @@ class ResidentChunkLightBoundaryTest {
 			"a layer this engine does not store light for is an account it cannot give, not a false reading");
 	}
 
+
+	@Test
+	void aResetClearsTheAccessorsAndTheNextReadResolvesThemAgain() throws Exception {
+		var engine = engine();
+		var chunk = new ChunkPos(3, -4);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var layers = List.of(new ChunkLightRestore.Layer(section.y(), LightLayer.BLOCK, new DataLayer()));
+
+		ResidentChunkLightBoundary.reset();
+		try {
+			assertEquals("stored=block:" + section.y() + "=false work=false",
+				ResidentChunkLightBoundary.describeQueuedSections(engine, chunk, layers),
+				"a read after a reset resolves the accessors again instead of reading an unset field");
+		} finally {
+			ResidentChunkLightBoundary.verify();
+		}
+	}
+
+	@Test
+	void aQueuedLayerIsNotYetTheSnapshots() {
+		var engine = engine();
+		var chunk = new ChunkPos(3, -4);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var data = new DataLayer();
+		data.set(1, 2, 3, 12);
+		engine.queueSectionData(LightLayer.BLOCK, section, data);
+
+		assertEquals(ResidentChunkLightBoundary.Publication.QUEUED,
+			ResidentChunkLightBoundary.publication(engine, chunk, rows(section, LightLayer.BLOCK, data)),
+			"the engine has the row queued and has not published it: a tail to read again");
+	}
+
+	@Test
+	void aMissingVerdictNamesWhichOfItsTwoCausesItIs() {
+		var engine = engine(true);
+		var chunk = new ChunkPos(3, -4);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var data = new DataLayer();
+		var block = List.of(new ChunkLightRestore.Layer(section.y(), LightLayer.BLOCK, data));
+		var sky = List.of(new ChunkLightRestore.Layer(section.y(), LightLayer.SKY, data));
+
+		assertEquals("light=block section=" + section.y() + " branch=no-section",
+			ResidentChunkLightBoundary.missingDetail(engine, chunk, block),
+			"the engine has the view and nothing published or queued for that section");
+		assertEquals("none", ResidentChunkLightBoundary.missingDetail(engine, chunk, List.of()));
+		engine.queueSectionData(LightLayer.BLOCK, section, data);
+		assertEquals("none", ResidentChunkLightBoundary.missingDetail(engine, chunk, block),
+			"a queued row is not a missing one");
+		assertEquals("light=sky section=" + section.y() + " branch=no-section",
+			ResidentChunkLightBoundary.missingDetail(engine, chunk, sky));
+	}
+
+	@Test
+	void aQueuedRowForASnapshotSectionIsDroppedAndCounted() {
+		var engine = engine(true);
+		var chunk = new ChunkPos(3, -4);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var data = new DataLayer();
+		var layers = List.of(new ChunkLightRestore.Layer(section.y(), LightLayer.BLOCK, data),
+			new ChunkLightRestore.Layer(section.y(), LightLayer.SKY, data));
+
+		engine.queueSectionData(LightLayer.BLOCK, section, data);
+		engine.queueSectionData(LightLayer.SKY, section, data);
+
+		assertEquals(2, ResidentChunkLightBoundary.discardQueued(engine, chunk, layers),
+			"both queued rows for the snapshot's own section are dropped");
+		assertEquals(0, ResidentChunkLightBoundary.discardQueued(engine, chunk, layers),
+			"and a second call finds nothing left to drop");
+	}
+
+	@Test
+	void aReadingCarriesTheVerdictAndTheLayersItWasReadFor() {
+		var engine = engine();
+		var chunk = new ChunkPos(3, -4);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var data = new DataLayer();
+		data.set(1, 2, 3, 12);
+		engine.updateSectionStatus(section, false);
+		engine.queueSectionData(LightLayer.BLOCK, section, data);
+		engine.runLightUpdates();
+
+		var reading = ResidentChunkLightBoundary.reading(engine, chunk, rows(section, LightLayer.BLOCK, data));
+
+		assertEquals(ResidentChunkLightBoundary.Publication.PUBLISHED, reading.publication());
+		assertEquals(1, reading.layers().size());
+		assertEquals(LightLayer.BLOCK, reading.layers().getFirst().light());
+	}
+
 	private static ListTag rows(SectionPos section, LightLayer layer, DataLayer data) {
 		var row = new CompoundTag();
 		row.putInt("y", section.y() * 16);

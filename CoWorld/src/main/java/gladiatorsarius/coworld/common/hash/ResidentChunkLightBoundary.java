@@ -27,6 +27,11 @@ public final class ResidentChunkLightBoundary {
 
 	private ResidentChunkLightBoundary() {}
 
+	/** Clears the resolved accessors so the next check resolves them again. */
+	static void reset() {
+		access = null;
+	}
+
 	static synchronized void verify() throws AdapterAccessor.Mismatch {
 		if (access != null) return;
 		int site = ExtraCapture.SITE;
