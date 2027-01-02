@@ -255,6 +255,15 @@ class CanonicalBlocksMemberTest {
 		assertFalse(CanonicalBlocksMember.identical(root, root));
 	}
 
+	/** A fixed-width value ending at the root's last byte is complete, and the member behind it is still found. */
+	@Test
+	void aFixedWidthValueEndingAtTheRootsLastByteCompares() {
+		byte[] root = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000002"
+			+ "0a00000000" + "03" + "00000001");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
 	/** A value that ends exactly at the root's last byte is a complete value, not one that runs past it. */
 	@Test
 	void aValueEndingAtTheRootsLastByteCompares() {

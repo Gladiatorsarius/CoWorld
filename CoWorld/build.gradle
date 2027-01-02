@@ -540,6 +540,14 @@ pitest {
 	// each answers by delegating to requireConsistent, which stays gated and is killed by every arm of its queue, index
 	// and container checks. Excluding them costs the removals of those two delegations, which the capture and restore
 	// game tests exercise in the game.
+	// The canonical blocks member stays out of the gate by name, and the reason is its shape rather than a missing
+	// test. It is a walker that declines every root it cannot read, and every decline answers false, so a guard that
+	// declines one check later than another is indistinguishable from outside - which is why thirty-eight of its
+	// mutants survive while the tests kill ninety-two, including the whole member-finding path, the depth limit, the
+	// fixed-width ends and the key-length bounds. Those guards cannot be excluded either: each one sits in a method
+	// that also holds a killed mutant, and a boolean predicate extracted for it would carry a negation mutant that
+	// declines every valid root, so the exclusion would hide a real kill. If the walk ever grows a decision that is
+	// not a decline, it belongs in the gate then.
 	// The canonical writer joins with its nested classes: its frames, its ordering and its buffer growth. Twelve tests
 	// were added to its own class to reach them - a compound that closes with one member is shifted behind its own
 	// header, a nested compound with two members is moved down with a member after it, a compound of eight members
