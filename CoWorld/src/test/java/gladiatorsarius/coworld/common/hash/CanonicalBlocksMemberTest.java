@@ -255,6 +255,117 @@ class CanonicalBlocksMemberTest {
 		assertFalse(CanonicalBlocksMember.identical(root, root));
 	}
 
+	/** A root that is not a compound is declined, and the member inside it is never claimed as the one compared. */
+	@Test
+	void aRootThatIsAListIsNotCompared() {
+		byte[] root = hex("09" + "00000001" + "00000006626c6f636b73" + "09" + "00000001" + "0a00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** An empty key is a key like any other: it is compared against the member's name and stepped over. */
+	@Test
+	void anEmptyKeyBeforeTheMemberStillCompares() {
+		byte[] root = hex("0a00000002" + "00000000" + "0300000001" + "00000006626c6f636b73"
+			+ "0900000001" + "0a00000000");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A value nested exactly as deep as the reader allows is still walked over. */
+	@Test
+	void aValueNestedAtTheWalkLimitIsSkipped() {
+		byte[] root = blocksRoot("0000000161" + nestedCompound(127));
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** One level past that is not walked, so the member behind it is not claimed. */
+	@Test
+	void aValueNestedPastTheWalkLimitIsRefused() {
+		byte[] root = blocksRoot("0000000161" + nestedCompound(128));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A member that ends exactly at the root's last byte has no value, so there is nothing to compare. */
+	@Test
+	void aMemberThatEndsAtTheRootIsNotCompared() {
+		byte[] root = hex("0a00000001" + "00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A value cut inside its own four-byte header, with nothing behind it, is declined rather than read. */
+	@Test
+	void aValueCutInsideItsHeaderIsNotCompared() {
+		for (String tag : new String[] {"07", "09", "0a"}) {
+			byte[] root = blocksRoot("0000000161" + tag + "0000");
+			assertFalse(CanonicalBlocksMember.identical(root, root), "cut header, tag " + tag);
+		}
+	}
+
+	/** A zero length is a value of no bytes, not a value that is missing. */
+	@Test
+	void aZeroLengthValueBeforeTheMemberIsSkipped() {
+		byte[] root = blocksRoot("0000000161" + "07" + "00000000");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A length past the end of the root is declined even when it is the largest one there is. */
+	@Test
+	void aLengthPastTheRootIsNotCompared() {
+		byte[] root = blocksRoot("0000000161" + "07" + "7fffffff");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A tag the format does not define ends the walk. */
+	@Test
+	void anUndefinedTagBeforeTheMemberIsNotCompared() {
+		for (String tag : new String[] {"00", "0d"}) {
+			byte[] root = blocksRoot("0000000161" + tag + "00000000");
+			assertFalse(CanonicalBlocksMember.identical(root, root), "undefined tag " + tag);
+		}
+	}
+
+	/** A member count the bytes cannot hold is declined however its four bytes are made up. */
+	@Test
+	void aMemberCountWithANonZeroHighByteIsNotCompared() {
+		byte[] root = hex("0a" + "00010001" + "00000006626c6f636b73" + "09" + "00000001" + "0a00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A key length the bytes cannot hold is declined, not read as the zero a truncated read would give. */
+	@Test
+	void aKeyLengthPastTheRootIsNotCompared() {
+		byte[] root = hex("0a00000002" + "01000000" + "0300000001"
+			+ "00000006626c6f636b73" + "0900000001" + "0a00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** Two roots whose blocks lists differ by one row are not the same member. */
+	@Test
+	void blocksListsOfDifferentLengthsAreNotEqual() {
+		byte[] one = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000001" + "0a00000000");
+		byte[] two = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000002" + "0a00000000" + "0a00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(one, two));
+		assertFalse(CanonicalBlocksMember.identical(two, one));
+	}
+
+	/** A value that is {@code levels} compounds deep, each holding one member called n. */
+	private static String nestedCompound(int levels) {
+		StringBuilder value = new StringBuilder("0a00000000");
+		for (int level = 0; level < levels; level++) {
+			value.insert(0, "0a00000001" + "00000001" + "6e");
+		}
+		return value.toString();
+	}
+
 	private static byte[] hex(String value) {
 		return HexFormat.of().parseHex(value);
 	}
