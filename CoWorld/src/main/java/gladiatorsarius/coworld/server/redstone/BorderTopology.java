@@ -167,6 +167,13 @@ public final class BorderTopology {
          * moved forward or a block change revised the chunk, because that starts a new episode.
          */
         private final Set<Chunk> behind = new HashSet<>();
+        /**
+         * The generation this pass has already acted on, per chunk: the one the chunk was observed or last re-stamped
+         * at. A revision alone cannot answer it, because a block change re-stamps at the generation the ledger already
+         * holds, so a chunk that moved and then changed a block carries the new generation on a stamp this pass never
+         * acted on - and the move it should report would look like a chunk that had not moved.
+         */
+        private final Map<Chunk, Long> acted = new HashMap<>();
         /** The last revision number handed out in this dimension; a block change moves it, the tracked set does not. */
         private long version;
         /** How often a chunk started or stopped being tracked, which is the only thing the boundary list depends on. */
@@ -194,8 +201,10 @@ public final class BorderTopology {
         if (tracked != null) {
             return tracked;
         }
-        var revision = new Revision(generationOf(dimension, chunk), ++store.version);
+        long generation = generationOf(dimension, chunk);
+        var revision = new Revision(generation, ++store.version);
         store.revisions.put(chunk, revision);
+        store.acted.put(chunk, generation);
         store.sides.put(chunk, Sides.of(chunk));
         store.graph.observe(chunk, revision);
         store.trackedSetVersion++;
@@ -252,11 +261,15 @@ public final class BorderTopology {
      * simulated the chunk describes that owner's state, not the one this server would read now, so the summaries and
      * statuses of every boundary it takes part in go with the generation they were read at.
      *
-     * <p>Idempotent: a chunk the ledger still holds at the generation its revision carries is answered unchanged, so a
-     * caller may ask before every capture without paying a revision for it. An answer that would move the stamp
-     * backwards is answered the same way, because the graph keeps the newer stamp and a revision below it would leave
-     * the store and the graph disagreeing about the same chunk. A revision does not change the tracked set, so the
-     * cached boundary list of the claim round survives it, exactly as {@link #revise} leaves it.
+     * <p>Idempotent against the generation this store has already acted on: a chunk whose ledger generation is the one
+     * it was observed or last re-stamped at is answered unchanged, so a caller may ask before every capture without
+     * paying a revision for it. The comparison is that remembered generation rather than the one the revision carries,
+     * because a block change re-stamps a chunk at the generation the ledger already holds: after a move and a block
+     * change in the same chunk the stamp is current and the move would look like one this pass had already answered,
+     * leaving the set it split unreported. An answer that would move the stamp backwards is answered the same way,
+     * because the graph keeps the newer stamp and a revision below it would leave the store and the graph disagreeing
+     * about the same chunk. A revision does not change the tracked set, so the cached boundary list of the claim round
+     * survives it, exactly as {@link #revise} leaves it.
      *
      * @return the revision the chunk is at now, or null when this dimension does not track it
      */
@@ -268,16 +281,20 @@ public final class BorderTopology {
         }
         var current = store.revisions.get(chunk);
         long generation = generationOf(dimension, chunk);
-        if (current != null && generation <= current.generation()) {
-            if (generation < current.generation() && store.behind.add(chunk)) {
+        long acted = store.acted.getOrDefault(chunk, 0L);
+        if (current != null && generation <= acted) {
+            if (generation < acted && store.behind.add(chunk)) {
                 // The oracle answered a generation the graph already moved past. The stamp is kept, because a revision
                 // below it would leave the store and the graph disagreeing about the same chunk, and the answer is said
                 // once so a wrong oracle can be found instead of being silently ignored.
                 CoWorldLog.debug("[redstone] ownership answer behind the stamp dimension={} chunk={},{} stamp={} answer={}",
-                    dimension, chunk.x(), chunk.z(), current.generation(), generation);
+                    dimension, chunk.x(), chunk.z(), acted, generation);
             }
             return current;
         }
+        // Only the ownership answer moves what this pass has acted on. A block change re-stamps at the generation the
+        // ledger already holds and must not answer the move for it.
+        store.acted.put(chunk, generation);
         return restamp(store, chunk, sides, generation);
     }
 
@@ -313,6 +330,7 @@ public final class BorderTopology {
         if (store == null || store.revisions.remove(chunk) == null) {
             return;
         }
+        store.acted.remove(chunk);
         store.trackedSetVersion++;
         store.behind.remove(chunk);
         store.graph.retire(chunk);

@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
@@ -140,6 +141,17 @@ public final class BorderBandCaptureDriver {
     private final Map<Tracked, Set<SideKey>> warnedThrows = new HashMap<>();
     /** Boundaries refused while the other side was not resident, waiting for that one readiness event. */
     private final Set<Tracked> waiting = new LinkedHashSet<>();
+        /**
+     * Chunks whose committed ownership moved and whose set has not been decided yet: when to ask again, and how often
+     * it already was. The topology reports a connectivity change once, and a change that appears only because a
+     * re-stamp dropped the evidence is reported by nobody, so the pass reports it here and keeps asking - from the
+     * visit that reads the chunk's boundary and from this driver's own tick - until the set is decided.
+     *
+     * <p>Bounded by count, sized for a session coming home: that files one entry per chunk in a single sweep. An entry
+     * ends when the set is decided, when the chunk stops being tracked, or when its attempts run out, and each of
+     * those says so.
+     */
+    private final Map<Moved, MovedState> moved = new LinkedHashMap<>();
     private final ChunkReadiness readiness;
     /**
      * What this driver has seen since the server started: chunks it was told to track, boundaries it queued, and
@@ -207,6 +219,7 @@ public final class BorderBandCaptureDriver {
             var tracked = new Tracked(dimension, boundary);
             queue.remove(tracked);
             logged.remove(tracked);
+            moved.remove(new Moved(dimension, chunk));
             forgetBoundaryThrows(tracked);
         }
     }
@@ -231,13 +244,17 @@ public final class BorderBandCaptureDriver {
 
     /** Queues one boundary, when both of its sides are tracked. */
     public void markDirty(String dimension, Boundary boundary) {
-        if (topology.revision(dimension, boundary.first()) != null
-                && topology.revision(dimension, boundary.second()) != null) {
-            if (queue.add(new Tracked(dimension, boundary))) {
-                queuedTotal++;
-                topology.noteQueued(dimension, boundary);
-            }
+        if (queued(dimension, boundary)) {
+            queuedTotal++;
+            topology.noteQueued(dimension, boundary);
         }
+    }
+
+    /** Whether this boundary is in the queue now, which needs both of its sides tracked. */
+    private boolean queued(String dimension, Boundary boundary) {
+        return topology.revision(dimension, boundary.first()) != null
+                && topology.revision(dimension, boundary.second()) != null
+                && queue.add(new Tracked(dimension, boundary));
     }
 
     /** Advances one tracked chunk's revision, so a capture of its bands is not skipped as already held. */
@@ -285,6 +302,7 @@ public final class BorderBandCaptureDriver {
     public void tick(MinecraftServer server) {
         ticks++;
         sweepOwnership();
+        reaskMoved();
         retryWaiting(server);
         int budget = CAPTURES_PER_TICK;
         int captured = 0;
@@ -434,6 +452,85 @@ public final class BorderBandCaptureDriver {
      * so a pass compares it instead of asking the ledger about every tracked chunk.
      */
     private java.util.function.LongSupplier commits = () -> 0L;
+    /**
+     * Where a boundary that was marked by an ownership move reports the set it belongs to, once it has been read at
+     * the new generation. Without this the set a move left spanning owners is never decided, because nothing about the
+     * boundary's connectivity changed for the topology to report.
+     */
+    private java.util.function.BiPredicate<String, Chunk> ownershipMoved = (dimension, chunk) -> true;
+
+    /** Installs where a moved set is reported: the consolidation driver's own entry, wired at server start. */
+    public void ownershipMoved(java.util.function.BiPredicate<String, Chunk> ownershipMoved) {
+        this.ownershipMoved = Objects.requireNonNull(ownershipMoved);
+    }
+
+    /** One moved chunk: the entry is keyed by it and refreshed by a later move of the same chunk. */
+    private record Moved(String dimension, Chunk chunk) {
+        private Moved {
+            Objects.requireNonNull(dimension);
+            Objects.requireNonNull(chunk);
+        }
+    }
+
+    /** When this moved chunk is reported again, and how often it already was. */
+    private static final class MovedState {
+        private long retryAt;
+        private int attempts;
+
+        private MovedState(long retryAt) {
+            this.retryAt = retryAt;
+        }
+    }
+
+    /** How many moved chunks may wait for a decision, and how long between reports, and how many reports. */
+    /** Sized for a burst: a session coming home files one entry per chunk in a single sweep. */
+    static final int MOVED_CAPACITY = 512;
+    static final int MOVED_TICKS = 5;
+    static final int MOVED_ATTEMPTS = 3;
+
+    /**
+     * Reports a moved chunk's set to whoever decides it, and answers whether it was decided. A driver that cannot
+     * decide - the component not resolved, a member's generation not the ledger's, a member untracked - leaves the
+     * entry in place, so the next visit or the next tick asks again.
+     */
+    private boolean reportMoved(String dimension, Chunk chunk) {
+        try {
+            return ownershipMoved.test(dimension, chunk);
+        } catch (RuntimeException failure) {
+            // The same answer the set-change listener gets: a throw is reported, not taken out of the tick.
+            CoWorldLog.warn("[redstone] moved set listener failed dimension={} chunk={} error={}", dimension, chunk,
+                failure.toString(), failure);
+            return false;
+        }
+    }
+
+    /** Asks again for every moved chunk that is due, and drops the ones that were decided or have run out of tries. */
+    private void reaskMoved() {
+        if (moved.isEmpty()) {
+            return;
+        }
+        for (var entry : List.copyOf(moved.entrySet())) {
+            var state = entry.getValue();
+            if (ticks < state.retryAt) {
+                continue;
+            }
+            if (reportMoved(entry.getKey().dimension(), entry.getKey().chunk())) {
+                moved.remove(entry.getKey());
+                continue;
+            }
+            // A component is usually unresolved because the pass has not read the boundary that dropped it yet, and
+            // the capture queue is what settles that: the re-ask asks for the read rather than only waiting for the
+            // queue, which is what the refusal path does on every retry.
+            markDirty(entry.getKey().dimension(), entry.getKey().chunk());
+            if (++state.attempts >= MOVED_ATTEMPTS) {
+                moved.remove(entry.getKey());
+                CoWorldLog.debug("[redstone] moved set undecided dimension={} chunk={} attempts={}",
+                    entry.getKey().dimension(), entry.getKey().chunk(), state.attempts);
+                continue;
+            }
+            state.retryAt = ticks + MOVED_TICKS;
+        }
+    }
     /** The count the last pass saw, so a commit since then is noticed once. */
     private long commitsSeen;
 
@@ -485,7 +582,22 @@ public final class BorderBandCaptureDriver {
         var before = topology.revision(dimension, chunk);
         var revision = topology.ownershipMoved(dimension, chunk);
         if (before != null && !before.equals(revision)) {
-            markDirty(dimension, chunk);
+            var sides = topology.boundaries(dimension, chunk);
+            if (sides != null) {
+                for (var boundary : sides) {
+                    markDirty(dimension, boundary);
+                }
+                // Filed per chunk, not per boundary, and whether or not a boundary was already queued: the report is
+                // about the chunk, and a queued boundary is one more visit to report it from, not a reason to skip it.
+                // A later move of the same chunk refreshes the entry rather than adding a second one.
+                moved.put(new Moved(dimension, chunk), new MovedState(ticks + MOVED_TICKS));
+                if (moved.size() > MOVED_CAPACITY) {
+                    var oldest = moved.keySet().iterator().next();
+                    moved.remove(oldest);
+                    CoWorldLog.debug("[redstone] moved set not remembered dimension={} chunk={} capacity={}",
+                        oldest.dimension(), oldest.chunk(), MOVED_CAPACITY);
+                }
+            }
         }
         return revision;
     }
@@ -562,6 +674,15 @@ public final class BorderBandCaptureDriver {
             }
         }
         var status = topology.status(dimension, boundary);
+        if (status == Status.RESOLVED) {
+            // Either side can be the chunk that moved, so both are asked: the entry is filed per chunk, and a visit
+            // that only looked at the first side reported nothing whenever the move was on the second.
+            for (var side : new Chunk[]{boundary.first(), boundary.second()}) {
+                if (moved.containsKey(new Moved(dimension, side)) && reportMoved(dimension, side)) {
+                    moved.remove(new Moved(dimension, side));
+                }
+            }
+        }
         if (status != Status.RESOLVED) {
             notResolvedTotal++;
             if (reportedStatuses.add(status)) {
@@ -587,6 +708,9 @@ public final class BorderBandCaptureDriver {
      * band that throws on every change would otherwise log on every tick.
      */
     private Optional<Summary> readCapture(MinecraftServer server, Request request, Tracked tracked) {
+        // The refusal reason is per capture, not per thread: a capture that answers nothing of its own leaves the last
+        // one behind, and a stale "resident:" would retire a chunk this refusal had nothing to do with.
+        ResidentBorderBandCapture.clearRefusal();
         try {
             return capture.capture(server, request, rules.tokens());
         } catch (RuntimeException unreadable) {

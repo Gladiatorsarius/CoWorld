@@ -424,9 +424,15 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 				var driver = consolidation;
 				borders.topology().setSetChange((dimension, boundary, first, second) -> driver.boundaryChanged(
 					borders.topology(), dimension, boundary, first, second, server.getTickCount()));
+
 				// A classification the evidence refused asks for that boundary's bands to be read again. The capture
 				// driver owns that queue, so the retry is routed through it rather than reading a band from here.
 				driver.recapture(borders::recapture);
+				// Ownership can move with nothing in the level changing, so a set can come to sit under two owners
+				// with no connectivity change for the topology to report. The capture pass reports the chunk a commit
+				// moved once its boundary has been read at the new generation, and the driver holds the set.
+				borders.ownershipMoved((dimension, chunk) -> driver.ownershipMoved(borders.topology(), dimension,
+					chunk, server.getTickCount()));
 			}
 			// A cross-owner piston move only exists while something is offloaded, so the verdict is only worth asking
 			// then; the book stays empty exactly like the consolidation driver it feeds.

@@ -103,6 +103,15 @@ public final class ResidentBorderBandCapture {
 		LAST_REFUSAL.set(reason);
 	}
 
+	/**
+	 * Forgets the reason of the previous capture on this thread. A capture that answers nothing without going through
+	 * this class, or one that throws, leaves no reason of its own, and the driver would otherwise name the last one it
+	 * saw - a stale "resident:" there retires a chunk that is loaded.
+	 */
+	public static void clearRefusal() {
+		LAST_REFUSAL.remove();
+	}
+
 	private static Optional<Summary> refuse(String reason) {
 		LAST_REFUSAL.set(reason);
 		return Optional.empty();

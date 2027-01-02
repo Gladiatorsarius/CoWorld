@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.ownership;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.ConsolidationHold;
+import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Owner;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.Ownership;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.SubServer;
@@ -13,6 +14,7 @@ import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Status;
 import gladiatorsarius.coworld.server.redstone.BorderBandIndex.Summary;
 import gladiatorsarius.coworld.server.redstone.BorderTopology;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner;
+import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner.UnitSources;
 import gladiatorsarius.coworld.server.redstone.ConsolidationSourcePlanner.Plan;
 import gladiatorsarius.coworld.server.redstone.RedstoneSetGraph;
 import gladiatorsarius.coworld.server.redstone.TopologyChangeDecision;
@@ -29,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Turns a topology change into a consolidation decision.
@@ -141,6 +144,7 @@ public final class ConsolidationDriver {
     }
 
     /**
+
      * Remembers one refused change and asks for its bands to be read again. The first refusal schedules the retry; a
      * later one for the same boundary keeps the schedule it already has, so a boundary that keeps changing cannot push
      * its own retry out for ever.
@@ -183,6 +187,73 @@ public final class ConsolidationDriver {
      */
     private long interval(Outcome outcome) {
         return outcome == Outcome.RESERVED ? ledger.offerTimeoutTicks() : RETRY_TICKS;
+    }
+
+    /**
+     * A tracked chunk's committed ownership moved, reported once the boundary it was re-stamped for has been read at
+     * the new generation.
+     *
+     * <p>The topology reports a boundary's connectivity change exactly once, and ownership moving changes no
+     * connectivity: a set whose members come to sit under two owners through handovers alone therefore never reaches
+     * the classifier, and docs/redstone.md forbids leaving it that way - "do not leave a newly connected chunk with
+     * another owner while the operation proceeds", and "one reservation for the complete resulting set". This is that
+     * report, and the answer is the one a boundary change gets: one reservation for the whole component.
+     *
+     * <p>Refused, in this order, whenever the evidence is not current: the component is not resolved, a member is not
+     * tracked, or a member's revision was read at a generation the ledger no longer holds. A hold on a set this server
+     * has not read at its current ownership is a hold on a guess, and the pass that re-stamped the chunk reports again
+     * once the boundary reads. Also refused when every member is already under one owner, which is what most moves
+     * leave behind.
+     */
+    public boolean ownershipMoved(BorderTopology topology, String dimensionKey, Chunk chunk, long serverTick) {
+        var dimension = Identifier.tryParse(dimensionKey);
+        var graph = dimension == null ? null : topology.graph(dimensionKey);
+        if (dimension == null || graph == null) {
+            return false;
+        }
+        var component = graph.component(chunk);
+        if (component.status() != Status.RESOLVED || component.chunks().isEmpty()) {
+            return false;
+        }
+        var members = new HashMap<ChunkPos, Ownership>();
+        var owners = new HashSet<Owner>();
+        for (var member : component.chunks()) {
+            var revision = topology.revision(dimensionKey, member);
+            if (revision == null) {
+                return false;
+            }
+            var position = new ChunkPos(member.x(), member.z());
+            var ownership = ledger.ownership(dimension, position);
+            if (ownership.generation() != revision.generation()) {
+                return false;
+            }
+            members.put(position, ownership);
+            owners.add(ownership.owner());
+        }
+        // The test the classifier applies to a resulting unit: more than one owner needs one reservation, and a set
+        // over the cap that any source owns needs one too, because it cannot come home otherwise.
+        boolean oversizedAway = members.size() > maxSetChunks
+                && owners.stream().anyMatch(SubServer.class::isInstance);
+        if (owners.size() < 2 && !oversizedAway) {
+            return true;
+        }
+        var unit = new TransferUnit(dimension, Set.copyOf(members.keySet()));
+        var remote = new HashMap<SubServer, Map<ChunkPos, Long>>();
+        var local = new HashMap<ChunkPos, Long>();
+        members.forEach((position, ownership) -> {
+            if (ownership.owner() instanceof SubServer source) {
+                remote.computeIfAbsent(source, ignored -> new HashMap<>()).put(position, ownership.generation());
+            } else {
+                local.put(position, ownership.generation());
+            }
+        });
+        // A refused reservation is not a decision: a member can already be reserved by another unit's hold, which
+        // covers a different set, and this set is then still split. A hold over exactly this unit is the one answer
+        // that counts as decided - whether this call placed it or found it.
+        if (live(dimension, unit.chunks()) != null) {
+            return true;
+        }
+        return hold(unit, new UnitSources(remote, local), serverTick) != null;
     }
 
     /**
@@ -349,6 +420,15 @@ public final class ConsolidationDriver {
         if (sources == null) {
             return;
         }
+        hold(unit, sources, serverTick);
+    }
+
+    /**
+     * The one reservation path both callers share. A boundary change and an ownership move hold a unit the same way:
+     * the ownership every member is expected to be at, the reservation itself, and the preparation request to each
+     * source.
+     */
+    private ConsolidationHold hold(TransferUnit unit, UnitSources sources, long serverTick) {
         var expected = new HashMap<ChunkPos, Ownership>();
         sources.remote().forEach((owner, members) -> members.forEach((position, generation) ->
             expected.put(position, new Ownership(owner, generation))));
@@ -356,7 +436,7 @@ public final class ConsolidationDriver {
             expected.put(position, new Ownership(RealServer.INSTANCE, generation)));
         var hold = ledger.reserveConsolidation(unit, expected, serverTick).orElse(null);
         if (hold == null) {
-            return;
+            return null;
         }
         holds.add(hold);
         // A hold is only useful once its sources have said what they prepared, and a source cannot know a hold was
@@ -369,5 +449,6 @@ public final class ConsolidationDriver {
         CoWorldLog.debug("[redstone] consolidation held unit={} owners={} members={} granted_at={}",
             unit.chunks().size(), sources.remote().size() + (sources.local().isEmpty() ? 0 : 1),
             unit.chunks().size(), serverTick);
+        return hold;
     }
 }
