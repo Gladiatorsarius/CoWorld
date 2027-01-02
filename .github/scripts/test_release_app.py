@@ -630,7 +630,7 @@ class ReleaseAppTests(unittest.TestCase):
         def staged_run(*args, **kwargs):
             return {'run_attempt': 1 if clock[0] < release.STAGE_WAIT_SECONDS else 2}
 
-        with patch.object(release, 'stage_build', lambda *a, **k: None), \
+        with patch.object(release, 'checked_build', lambda *a, **k: None), \
              patch.object(release, 'staged_build_run', staged_run), \
              patch.object(release.time, 'monotonic', monotonic), \
              patch.object(release.time, 'sleep', sleep):
@@ -646,9 +646,14 @@ class ReleaseAppTests(unittest.TestCase):
         # Only a new attempt re-arms. A first attempt that is still going when its window ends is the timeout this
         # wait exists to report, not a reason to wait another window.
         clock, monotonic, sleep = self.wait_clock()
+        reads = []
 
-        with patch.object(release, 'stage_build', lambda *a, **k: None), \
-             patch.object(release, 'staged_build_run', lambda *a, **k: {'run_attempt': 1}), \
+        def staged_run(*args, **kwargs):
+            reads.append(clock[0])
+            return {'run_attempt': 1}
+
+        with patch.object(release, 'checked_build', lambda *a, **k: None), \
+             patch.object(release, 'staged_build_run', staged_run), \
              patch.object(release.time, 'monotonic', monotonic), \
              patch.object(release.time, 'sleep', sleep):
             with self.assertRaises(release.ReleaseError) as raised:
@@ -657,6 +662,8 @@ class ReleaseAppTests(unittest.TestCase):
         self.assertIn('timed out', str(raised.exception))
         self.assertGreaterEqual(clock[0], release.STAGE_WAIT_SECONDS)
         self.assertLess(clock[0], release.STAGE_WAIT_SECONDS + 2 * release.STAGE_WAIT_INTERVAL)
+        # One read of the staged run per poll, not two: the poll answers both questions from the run it fetched.
+        self.assertEqual(int(clock[0] // release.STAGE_WAIT_INTERVAL) + 1, len(reads))
 
 if __name__ == '__main__':
     unittest.main()

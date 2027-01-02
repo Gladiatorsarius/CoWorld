@@ -454,7 +454,9 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: server-crash-reports
+          # The attempt in the name, because a re-run makes a second attempt of the same job and the second
+          # upload must not be refused as a duplicate of the first.
+          name: server-crash-reports-${{ github.run_attempt }}
           path: CoWorld/build/run/clientGameTest/**/crash-reports/
           if-no-files-found: ignore
       - name: capture the client run directory and its child logs
@@ -1015,7 +1017,7 @@ jobs:
     # the ceilings themselves are not enforced reliably on these runners. The scheduled run-watchdog workflow
     # merged at 1b801554 and never fired once, so it is removed in this change, and the only bound left is a
     # cancel from outside the stalled job. The limits below sit at the job's own ceilings - check 2100, a mutation shard
-    # 3000, client-gametest and gametest 1800, everything else 900 - so a healthy job is never touched. Its own ceiling
+    # 3000, client-gametest 3000 and gametest 1800, everything else 900 - so a healthy job is never touched. Its own ceiling
     # has to outlast the longest job it watches, so it is seventy against a mutation shard's fifty. This job lives
     # exactly as long as the run and exits as soon as every sibling has finished.
     # Push events only: a stalled push blocks a release, which is the path that matters, while a stalled pull request
