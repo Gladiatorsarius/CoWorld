@@ -50,6 +50,28 @@ class SubServerHandoverRelayTest {
         assertEquals(2, relay.intakeRoomReports(), "each report is counted, so a client cannot outrun the intake");
     }
 
+    /**
+     * The child's first intake room is the first proof it is ticking, and the client attests a running child on
+     * exactly that: attesting earlier - at launch, or when the loopback link comes up - told the real server a session
+     * was an offer destination while the child was still loading its world, and run 53339990087 offered four units to a
+     * child whose first tick was seven seconds later.
+     */
+    @Test
+    void theFirstIntakeRoomIsTheChildSayingItTicks() {
+        var relay = new SubServerHandoverRelay(sent::add, relayed::add);
+        var ticking = new int[1];
+        relay.onChildTicking(() -> ticking[0]++);
+
+        assertEquals(0, ticking[0], "nothing has attested a ticking child before the child says anything");
+
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 64)));
+        assertEquals(1, ticking[0], "the child's first report is the proof it ticks, and it is passed on once");
+
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 64)));
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 0)));
+        assertEquals(1, ticking[0], "a child that keeps reporting is not a new child: the attestation is sent once");
+    }
+
     @Test
     void keepsEveryNumberOfTheReportItWasGiven() {
         var relay = new SubServerHandoverRelay(sent::add, relayed::add);

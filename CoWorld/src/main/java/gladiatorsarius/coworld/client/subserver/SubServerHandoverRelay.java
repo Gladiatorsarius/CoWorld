@@ -39,6 +39,14 @@ public final class SubServerHandoverRelay {
     /** How many snapshot frames the child said it had read, or -1 while it has not reported one. */
     private volatile long intakeConsumed = -1L;
     private volatile long intakeRoomReports;
+    /**
+     * Told once, when the child first reports an intake room. That report is the child's first word after its own
+     * world has ticked: everything before it, the process starting and the link coming up included, says only that a
+     * child exists. The real server counts a session as an offer destination on that attestation, so attesting at the
+     * link let a unit be offered to a child that had not loaded its world yet - run 53339990087 offered four units at
+     * 18:37:54 to a child whose first tick was 18:38:01, and the client's own wait expired while it booted.
+     */
+    private volatile Runnable childTicking = () -> { };
 
     private final Link link;
     private final Consumer<CustomPacketPayload> toServer;
@@ -46,6 +54,11 @@ public final class SubServerHandoverRelay {
     public SubServerHandoverRelay(Link link, Consumer<CustomPacketPayload> toServer) {
         this.link = link;
         this.toServer = Objects.requireNonNull(toServer);
+    }
+
+    /** Told once, when the child first proves it is ticking, by reporting an intake room. */
+    public void onChildTicking(Runnable listener) {
+        this.childTicking = listener == null ? () -> { } : listener;
     }
 
     /** A message from the real server goes to the child, or nowhere when this client runs no child. */
@@ -143,6 +156,13 @@ public final class SubServerHandoverRelay {
                 intakeWaiting = room.waiting();
                 intakeConsumed = room.consumed();
                 intakeRoomReports++;
+                if (intakeRoomReports == 1) {
+                    // Once, and before the frame is dropped: a child that reports a room is ticking, which is the
+                    // first moment this client can honestly attest a running child to the real server.
+                    var ticking = childTicking;
+                    childTicking = () -> { };
+                    ticking.run();
+                }
                 return;
             }
             toServer.accept(payload);
