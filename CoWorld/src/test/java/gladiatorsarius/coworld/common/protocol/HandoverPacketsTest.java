@@ -41,6 +41,16 @@ class HandoverPacketsTest {
 		Check.rejects(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 1L,
 			"\u00e4".repeat(HandoverPackets.SnapshotRefused.MAX_REASON_BYTES / 2 + 1)));
 		Check.accepts(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 0L, "the intake is full"));
+		// The bound itself is accepted: a reason of exactly the maximum is a reason a child may report, and a test that
+		// only ever refuses past the bound leaves the boundary between accepted and refused unproven.
+		Check.accepts(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 0L,
+			"x".repeat(HandoverPackets.SnapshotRefused.MAX_REASON_BYTES)));
+
+		var accepted = new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 7L, "the intake is full");
+		assertEquals(HandoverPackets.SnapshotRefused.TYPE, accepted.type(),
+			"the payload's own type is what the relay tags the frame with");
+		assertEquals(HandoverPackets.SnapshotRefused.ID, accepted.type().id(),
+			"the payload type is the one the relay tags the frame with");
 	}
 
 	@Test

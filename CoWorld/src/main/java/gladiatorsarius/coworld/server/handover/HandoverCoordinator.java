@@ -222,7 +222,6 @@ public final class HandoverCoordinator {
 	}
 
 	/**
-	/**
 	 * Told about every attempt this coordinator ends without a new owner, before the abort payload leaves. The commit
 	 * listener covers the other outcome; this one exists because a caller that started work for an attempt - the
 	 * source's catch-up relay, for one - has to stop it when the attempt is abandoned, and until now nothing told it.

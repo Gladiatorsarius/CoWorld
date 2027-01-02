@@ -1028,9 +1028,15 @@ public final class SubServerAgent {
 		var dimension = snapshot.dimension();
 		if (dimension == null) return;
 		try {
-			send(HandoverRelay.frame(new HandoverPackets.SnapshotRefused(dimension,
+			// A link that is gone or full is not an exception: send answers false and the frame goes nowhere, so the
+			// report is named here rather than left to look as though it left.
+			boolean reported = send(HandoverRelay.frame(new HandoverPackets.SnapshotRefused(dimension,
 				new net.minecraft.world.level.ChunkPos(snapshot.x(), snapshot.z()), snapshot.completedTick(),
 				reason)));
+			if (!reported) {
+				CoWorldLog.debug("[subserver] snapshot refusal not reported chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), "the frame did not reach the link");
+			}
 		} catch (RuntimeException notReportable) {
 			CoWorldLog.debug("[subserver] snapshot refusal not reported chunk={} reason={}",
 				snapshot.x() + "," + snapshot.z(), notReportable.getMessage());

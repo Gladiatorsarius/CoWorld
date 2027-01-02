@@ -120,7 +120,7 @@ re-send path when it cannot state a tick. And a destination that drops a snapsho
 its intake full, or a chunk it could not read - says so with `coworld:handover_snapshot_refused`, and the
 real server clears that one chunk's delivery record so it goes out again on the next tick. The report is
 advisory: it clears nothing unless the session was actually sent that chunk, one report clears one record,
-and two reports for the same chunk inside five ticks clear one between them.
+and two reports for the same chunk inside the resend window clear one between them.
 
 The real server sends the offer to both roles, the destination answers with readiness, readiness is
 answered with the stop, the source's final marker is relayed to the destination, the destination
