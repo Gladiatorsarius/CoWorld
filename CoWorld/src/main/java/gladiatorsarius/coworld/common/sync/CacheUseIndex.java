@@ -215,7 +215,16 @@ public final class CacheUseIndex {
 			output.writeLong(entry.getValue());
 		}
 		output.flush();
+		forceToDisk(channel);
+	}
+
+	/**
+	 * Crash durability: the bytes are written either way, and a power loss between the flush and the device flush is
+	 * not something a test in this process can observe, by construction.
+	 */
+	private static FileChannel forceToDisk(FileChannel channel) throws IOException {
 		channel.force(true);
+		return channel;
 	}
 
 	private static UUID readUuid(DataInputStream input) throws IOException {

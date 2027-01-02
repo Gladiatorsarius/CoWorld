@@ -6,13 +6,18 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.ByteBuffer;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CacheUseIndexTest {
 	static final SyncIdentity FIRST = identity("00000000-0000-4000-8000-000000000001");
@@ -217,6 +222,82 @@ class CacheUseIndexTest {
 		assertEquals(16, allowance.committed());
 		assertEquals(56, allowance.reserved());
 		assertThrows(IOException.class, uncertain::readUses);
+	}
+
+	@Test
+	void initializeRefusesAMissingRoot() {
+		var index = new CacheUseIndex(root.resolve("gone"));
+
+		var failure = assertThrows(IOException.class, () -> index.initialize(allowance));
+
+		assertEquals("cache root component is missing or not a directory", failure.getMessage());
+	}
+
+	@Test
+	void initializeRefusesALeftoverPublication() throws Exception {
+		Files.createDirectories(root);
+		Files.writeString(root.resolve(CacheUseIndex.PENDING), "half written");
+		var index = new CacheUseIndex(root);
+
+		var failure = assertThrows(IOException.class, () -> index.initialize(allowance));
+
+		assertEquals("cache use index has an unresolved publication", failure.getMessage());
+	}
+
+	@Test
+	void recordingAUseRefusesAMissingRoot() {
+		var index = new CacheUseIndex(root.resolve("gone"));
+
+		var failure = assertThrows(IOException.class, () -> index.recordUse(FIRST, allowance));
+
+		assertEquals("cache root component is missing or not a directory", failure.getMessage());
+	}
+
+	@Test
+	void aFilesystemWithExactlyEnoughSpaceAcceptsTheFirstPublication() throws Exception {
+		var index = new CacheUseIndex(root, path -> 16, Files::move);
+
+		index.initialize(allowance);
+
+		assertTrue(Files.isRegularFile(root.resolve(CacheUseIndex.FILE)));
+		assertEquals(16, allowance.committed());
+	}
+
+	@Test
+	void theFirstPublicationMovesAndAReplacementReplaces() throws Exception {
+		var recorded = new ArrayList<List<StandardCopyOption>>();
+		var index = new CacheUseIndex(root, path -> Long.MAX_VALUE, (source, target, options) -> {
+			recorded.add(List.of(options));
+			Files.move(source, target, options);
+		});
+
+		index.initialize(allowance);
+		index.recordUse(FIRST, allowance);
+
+		assertEquals(List.of(StandardCopyOption.ATOMIC_MOVE), recorded.getFirst(),
+			"a first publication creates the file and replaces nothing");
+		assertEquals(List.of(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING),
+			recorded.get(1), "a later publication replaces the file it already has");
+	}
+
+	@Test
+	void aZeroUseIsNotAValidRecord() throws Exception {
+		var index = new CacheUseIndex(root);
+		index.initialize(allowance);
+		index.recordUse(FIRST, allowance);
+		index.recordUse(SECOND, allowance);
+		Path file = root.resolve(CacheUseIndex.FILE);
+		byte[] bytes = Files.readAllBytes(file);
+		for (int entry = 0; entry < 2; entry++) {
+			int offset = 16 + entry * 40 + 32;
+			if (ByteBuffer.wrap(bytes, offset, 8).getLong() == 1L) {
+				Arrays.fill(bytes, offset, offset + 8, (byte) 0);
+			}
+		}
+		Files.write(file, bytes);
+
+		assertThrows(IOException.class, () -> index.readUses(),
+			"a use of zero is not a record, even when the largest use still matches the counter");
 	}
 
 	private static SyncIdentity identity(String world) {
