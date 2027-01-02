@@ -1027,10 +1027,24 @@ jobs:
           # 2026-01-02: on a compile_only dispatch the run is build (91s) plus this job, and with the minute poll
           # it was still holding a runner at 128s. The window is unchanged - 165 polls of twenty seconds is the
           # same fifty-five minutes - and three API reads a minute instead of one costs nothing.
+          unreadable=0
           for _ in $(seq 1 165); do
             sleep 20
-            gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-              --jq '.jobs[] | [.name, .status, (.started_at // "-")] | @tsv' > /tmp/jobs.tsv
+            # A poll that cannot read the run is not evidence that anything is stuck, so it is skipped and the next
+            # poll carries the check: on run 53310402771 this step died silently at its forty-fourth poll, with an
+            # empty log, while every sibling job was green, which reds a green run and says nothing about why.
+            # Three unreadable polls in a row is not a blip, and a watchdog that stops watching without saying so is
+            # worse than one that reds a green run, so it fails there instead.
+            if ! gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | [.name, .status, (.started_at // "-")] | @tsv' > /tmp/jobs.tsv; then
+              unreadable=$((unreadable + 1))
+              if [ "$unreadable" -ge 3 ]; then
+                echo "the run's jobs could not be read $unreadable polls in a row; giving up"
+                exit 1
+              fi
+              continue
+            fi
+            unreadable=0
             now=$(date +%s)
             stuck=''
             active=0
