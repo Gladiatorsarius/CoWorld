@@ -203,9 +203,10 @@ public final class CanonicalChunkHasher {
 	}
 
 	/**
-	 * Whether a count runs past the bytes left in the buffer. On a well-formed list this can never be reached at
-	 * equality: every element is a tag and its value, so a count that exactly equals the bytes left is always malformed
-	 * and the walk's own catch answers the same map an early throw does.
+	 * Whether a count runs past the bytes left in the buffer. Equality cannot be reached on a list this walk can step
+	 * over: it reads a tag byte for every element and then that tag's value, so each element costs at least two bytes
+	 * and a count equal to the bytes left is always a truncated list whose next read underflows, which the walk's own
+	 * catch answers with the same map an early throw does.
 	 */
 	private static boolean pastEnd(int count, ByteBuffer buffer) {
 		return count > buffer.remaining();

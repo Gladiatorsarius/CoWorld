@@ -373,20 +373,17 @@ pitest {
 	// is told about the removal, which is why it is named here rather than in a commit nobody reads.
 	// Three comparisons of the chunk hasher are excluded by name. hasRootRoom is the walk's own root test: fewer than
 	// five bytes cannot hold a compound tag and its member count, and a five-byte root can only be a compound with no
-	// members, which answers no held spans either way. pastEnd is a list's count against the bytes left: on a
-	// well-formed list every element is a tag and its value, so a count that exactly equals the bytes left is always
-	// malformed and the walk's catch answers the same map an early throw does; its non-negative arm stays in the walk
-	// and is killed. fits is the count guard the member count and the key lengths share, as argued above. Its
-	// key-length guard needed no exclusion at all: the key it checks has already been stepped over by skipKey, so the
-	// guard could never fire, and the clearer comparison is the one without it.
-	// Two comparisons of the member digests are excluded by name, each a count that has to fit the buffer. fits is the
-	// count guard the string, list, compound and key lengths share: a member needs five bytes of its own, so a count
-	// that exactly equals the bytes left is always a malformed value whose next read underflows, and the walk's own
-	// catch then reports the same map an early answer reports. hasCompoundRoom is the walk's own length test: fewer than
+	// members, which answers no held spans either way. pastEnd is a list's count against the bytes left: this walk reads
+	// a tag byte for every element and then that tag's value, so each element costs at least two bytes and a count equal
+	// to the bytes left is a truncated list whose next read underflows, which the walk's catch answers with the same map
+	// an early throw does; its non-negative arm stays in the walk and is killed. fits is the count guard the member
+	// count and the key lengths share, as argued above. Its key-length guard needed no exclusion at all: the key it
+	// checks has already been stepped over by skipKey, so the guard could never fire, and the clearer comparison is the
+	// one without it.
+	// hasCompoundRoom is the member digests' other excluded comparison: the walk's own length test, where fewer than
 	// five bytes left can only be a compound with no members, which both forms answer identically, and a recursive walk
 	// is only entered for a compound skip has already stepped over, so the shorter form is unreachable there. Excluding
-	// each costs the arithmetic and the non-negative arm inside it, which the tests do kill: a value that legitimately
-	// ends the buffer is a string or an array, and an empty key, string, list, compound or array kills the other arm.
+	// it costs the arithmetic inside it, which the tests do kill.
 	// Two more are the scheduled tick boundary's live seams, each named for the same reason. hasRegisteredBlockContainer
 	// and requireScheduledTickBoundary take a real ServerLevel and a real LevelChunk, which no unit test constructs, and
 	// each answers by delegating to requireConsistent, which stays gated and is killed by every arm of its queue, index
