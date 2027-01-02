@@ -54,6 +54,31 @@ class CanonicalReaderTest {
 		assertEquals((byte) 1, root.getByte("b").orElseThrow());
 	}
 
+	/** A declared count is measured against the bytes left by dividing, so an oversized one is a count fault. */
+	@Test
+	void aCountLargerThanTheRemainingBytesIsRefusedAsACount() {
+		byte[] input = new CanonicalWriter().rootCompound().putIntArray("a", new int[]{1}).end().toByteArray();
+		input[14] = 2;
+
+		var failure = assertThrows(IllegalArgumentException.class,
+			() -> CanonicalReader.decodeRoot(input, LIMITS));
+
+		assertTrue(failure.getMessage().endsWith("invalid count"), failure.getMessage());
+	}
+
+	/** An element of a list is one level deeper than the list, so a nesting through it can pass the limit. */
+	@Test
+	void aCompoundInsideAListCountsTheListsLevel() {
+		byte[] input = new CanonicalWriter().rootCompound().beginList("l").addCompound()
+			.beginCompound("nested").end().end().end().end().toByteArray();
+
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalReader.decodeRoot(input, new CanonicalReader.Limits(128, 3, 16)),
+			"the compound inside the list is deeper than the caller allows");
+		assertDoesNotThrow(() -> CanonicalReader.decodeRoot(input, new CanonicalReader.Limits(128, 4, 16)),
+			"the same input is read one level deeper");
+	}
+
 	/** A list holds exactly the elements it declares, no more. */
 	@Test
 	void aListHoldsExactlyItsElements() {

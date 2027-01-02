@@ -118,7 +118,8 @@ public final class CanonicalReader {
 			int length = count(1);
 			int start = buffer.position();
 			int end = start + length;
-			if (prevStart >= 0 && Arrays.compareUnsigned(encoded, prevStart, prevEnd, encoded, start, end) >= 0) {
+			// The first key has nothing before it to be compared with; every later one does.
+			if (i > 0 && Arrays.compareUnsigned(encoded, prevStart, prevEnd, encoded, start, end) >= 0) {
 				throw invalid("duplicate or unordered key");
 			}
 			String key = text(length);
