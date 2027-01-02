@@ -331,6 +331,20 @@ class ClaimArbiterTest {
 	}
 
 	@Test
+	void anExactTieIsBrokenByTheCentreOnEitherAxisNotByTheChunkCorner() {
+		// Both claimants are 20 blocks from the centre of chunk (0,0), so their doubles are exactly equal and the exact
+		// arithmetic decides. One sits on the centre column, the other 12 blocks east and 16 north: only the exact x
+		// offset tells them apart, and it must say the centre column is nearer. The second pair mirrors the axes.
+		var column = claimant(FIRST, SECOND, 8, 28);
+		var diagonal = claimant(SECOND, FIRST, 20, 24);
+		assertEquals(List.of(SECOND, FIRST), ranked(freeView(), column, diagonal));
+
+		var row = claimant(FIRST, SECOND, 28, 8);
+		var mirrored = claimant(SECOND, FIRST, 24, 20);
+		assertEquals(List.of(SECOND, FIRST), ranked(freeView(), row, mirrored));
+	}
+
+	@Test
 	void theChunkCentreIsEightBlocksInFromItsCorner() {
 		var west = new Claimant(FIRST, FIRST, new Position(WORLD, -8, 8), 1, true, true);
 		var centre = new Claimant(SECOND, SECOND, new Position(WORLD, 8, 8), 1, true, true);
