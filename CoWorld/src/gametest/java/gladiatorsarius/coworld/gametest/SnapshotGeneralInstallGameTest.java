@@ -1449,7 +1449,10 @@ public final class SnapshotGeneralInstallGameTest {
 					// The prey stands outside the unit: it is never captured with this chunk, so the snapshot carries a
 					// reference the handover cannot carry. It is removed before the install as well, which is what a
 					// mob that was hunting something that has since gone looks like.
-					var prey = stand(level, new ChunkPos(chunk.x() + 1, chunk.z()), held.ground(2, 2) + 1, 2);
+					// The height comes from a column this hold validated: ground() is the fixture's proof that the
+					// column it writes at has dry ground, and asking for an offset the hold never checked is a fixture
+					// bug, not a condition to work around.
+					var prey = stand(level, new ChunkPos(chunk.x() + 1, chunk.z()), held.ground(4, 4) + 1, 4);
 					var mob = net.minecraft.world.entity.EntityTypes.ZOMBIE.create(level,
 						net.minecraft.world.entity.EntitySpawnReason.STRUCTURE);
 					if (!(mob instanceof net.minecraft.world.entity.Mob hunterMob)) {
