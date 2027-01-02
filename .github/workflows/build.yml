@@ -923,7 +923,7 @@ jobs:
   mutation-shard:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.compile_only != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       # A failing shard must not hide the others: six shards that each report their own survivors is what a
       # red gate is read from.
@@ -949,9 +949,12 @@ jobs:
         with:
           cache-read-only: true
       - name: mutation tests
-        # The heaviest shard carries 37% of the gate, which is about twelve minutes against the twenty-one the
-        # three-way split's long pole took; thirty is more than twice that and still bounds a wedged one.
-        timeout-minutes: 30
+        # Sized on a RED shard, not a green one. Green, the heaviest shard is about twelve minutes; red, PIT keeps
+        # going to report every survivor and the same shard took 28m01 (run 53290580589, shard 3) against a
+        # twenty-two minute shard 0 in the same run. Thirty minutes was two minutes from cutting that report off,
+        # and a shard killed at its ceiling reports "cancelled", which loses the survivor list the lane needs.
+        # Forty-five leaves room for the gate to grow again and still bounds a wedged shard.
+        timeout-minutes: 45
         run: ./gradlew pitest -PpitestShardCount=${{ strategy.job-total }} -PpitestShardIndex=${{ matrix.shard }}
       - name: name the test that failed without mutation
         # PIT reports a suite that is not green only as a count, and the names are in its own debug log, which a
@@ -998,8 +1001,8 @@ jobs:
     # the ceilings themselves are not enforced reliably on these runners. The scheduled run-watchdog workflow
     # merged at 1b801554 and never fired once, so it is removed in this change, and the only bound left is a
     # cancel from outside the stalled job. The limits below sit at the job's own ceilings - check 2100, a mutation shard
-    # 2100, client-gametest and gametest 1800, everything else 900 - so a healthy job is never touched. Its own ceiling
-    # has to outlast the longest job it watches, so it is seventy against a mutation shard's thirty-five. This job lives
+    # 3000, client-gametest and gametest 1800, everything else 900 - so a healthy job is never touched. Its own ceiling
+    # has to outlast the longest job it watches, so it is seventy against a mutation shard's fifty. This job lives
     # exactly as long as the run and exits as soon as every sibling has finished.
     # Push events only: a stalled push blocks a release, which is the path that matters, while a stalled pull request
     # reads pending and is superseded by the next push within minutes - which is what every long PR run tonight did.
@@ -1024,10 +1027,24 @@ jobs:
           # 2026-01-02: on a compile_only dispatch the run is build (91s) plus this job, and with the minute poll
           # it was still holding a runner at 128s. The window is unchanged - 165 polls of twenty seconds is the
           # same fifty-five minutes - and three API reads a minute instead of one costs nothing.
+          unreadable=0
           for _ in $(seq 1 165); do
             sleep 20
-            gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-              --jq '.jobs[] | [.name, .status, (.started_at // "-")] | @tsv' > /tmp/jobs.tsv
+            # A poll that cannot read the run is not evidence that anything is stuck, so it is skipped and the next
+            # poll carries the check: on run 53310402771 this step died silently at its forty-fourth poll, with an
+            # empty log, while every sibling job was green, which reds a green run and says nothing about why.
+            # Three unreadable polls in a row is not a blip, and a watchdog that stops watching without saying so is
+            # worse than one that reds a green run, so it fails there instead.
+            if ! gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | [.name, .status, (.started_at // "-")] | @tsv' > /tmp/jobs.tsv; then
+              unreadable=$((unreadable + 1))
+              if [ "$unreadable" -ge 3 ]; then
+                echo "the run's jobs could not be read $unreadable polls in a row; giving up"
+                exit 1
+              fi
+              continue
+            fi
+            unreadable=0
             now=$(date +%s)
             stuck=''
             active=0
@@ -1039,7 +1056,7 @@ jobs:
               [ "$status" = 'in_progress' ] || continue
               [ "$started" = '-' ] && continue
               case "$name" in
-                mutation-shard-*) limit=2100 ;;
+                mutation-shard-*) limit=3000 ;;
                 mutation) limit=900 ;;
                 client-gametest|gametest) limit=1800 ;;
                 check) limit=2100 ;;
