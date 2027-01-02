@@ -79,6 +79,23 @@ public final class ServerChunkSnapshotChain {
 		 * The chunks this session holds an active offer for in one dimension: the unit it is preparing. Those come
 		 * first in its plan, because nothing can be prepared before their snapshots arrive.
 		 */
+		/**
+		 * The chunk set of each unit this session is preparing in one dimension, which a snapshot names as its unit's
+		 * members. A session that tracks no units answers empty, and its snapshots then say nothing about their unit.
+		 */
+		default java.util.List<? extends java.util.Collection<ChunkPos>> preparingUnits(UUID session,
+				Identifier dimension) {
+			return java.util.List.of();
+		}
+
+		/**
+		 * One chunk's entity identities as the level holds them now, which is what a snapshot's unit member list is
+		 * built from: reading the captures taken so far would make the list depend on capture order.
+		 */
+		default List<UUID> identitiesOf(Identifier dimension, ChunkPos chunk) {
+			return List.of();
+		}
+
 		default List<ChunkPos> preparing(UUID session, Identifier dimension) {
 			return List.of();
 		}
@@ -151,8 +168,23 @@ public final class ServerChunkSnapshotChain {
 		this.sender = new ChunkSnapshotSender(chunk -> boundaryOf(boundaries, chunk), anchorScoped(captures), budget,
 			ticks, hashes);
 		this.tracking = new ServerChunkTracking(versions, marks, MAX_TRACKED_CHUNKS);
-		this.stepper = new SessionSnapshots(sender,
-			(session, dimension, center) -> chunkSets(session, dimension, center, ownership), this::trackSent);
+		this.stepper = new SessionSnapshots(sender, new SessionSnapshots.Chunks() {
+			@Override
+			public SessionChunkSets.Sets forSession(UUID session, Identifier dimension, ChunkPos center) {
+				return chunkSets(session, dimension, center, ownership);
+			}
+
+			@Override
+			public java.util.List<? extends java.util.Collection<ChunkPos>> preparingUnits(UUID session,
+					Identifier dimension) {
+				return sessions.preparingUnits(session, dimension);
+			}
+
+			@Override
+			public List<UUID> identitiesOf(Identifier dimension, ChunkPos chunk) {
+				return sessions.identitiesOf(dimension, chunk);
+			}
+		}, this::trackSent);
 	}
 
 	/** The sets one session was last given, and the inputs they were built from. */

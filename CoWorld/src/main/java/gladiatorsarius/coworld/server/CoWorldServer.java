@@ -2596,6 +2596,34 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			return preparing.apply(session, dimension);
 		}
 
+		@Override
+		public java.util.List<? extends java.util.Collection<net.minecraft.world.level.ChunkPos>> preparingUnits(
+				UUID session, Identifier dimension) {
+			var coordinator = handovers;
+			return coordinator == null ? java.util.List.of()
+				: coordinator.preparingUnits(new OwnershipLedger.SubServer(session), dimension);
+		}
+
+		/**
+		 * One chunk's entity identities as this server's level holds them now, which is what a snapshot names as its
+		 * unit's members. A player is not part of a chunk's entity set, the same rule the capture and the install both
+		 * apply, so it is left out here as well.
+		 */
+		@Override
+		public java.util.List<UUID> identitiesOf(Identifier dimension, net.minecraft.world.level.ChunkPos chunk) {
+			var level = server.getLevel(net.minecraft.resources.ResourceKey.create(
+				net.minecraft.core.registries.Registries.DIMENSION, dimension));
+			if (level == null) return java.util.List.of();
+			var identities = new java.util.ArrayList<UUID>();
+			for (var entity : level.getEntities(
+					net.minecraft.world.level.entity.EntityTypeTest.forClass(net.minecraft.world.entity.Entity.class),
+					candidate -> !candidate.isRemoved() && candidate.chunkPosition().equals(chunk)
+						&& !(candidate instanceof net.minecraft.world.entity.player.Player))) {
+				identities.add(entity.getUUID());
+			}
+			return java.util.List.copyOf(identities);
+		}
+
 		private java.util.Set<UUID> sessions() {
 			return java.util.Set.copyOf(players.keySet());
 		}

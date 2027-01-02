@@ -31,6 +31,20 @@ public final class SessionSnapshots {
 	/** The chunk sets one session needs at one centre. */
 	public interface Chunks {
 		SessionChunkSets.Sets forSession(UUID session, Identifier dimension, ChunkPos center);
+
+		/**
+		 * The unit chunk sets this session is preparing, which a snapshot names as its unit's members. A planner that
+		 * tracks no units answers empty and its snapshots say nothing about their unit.
+		 */
+		default java.util.List<? extends java.util.Collection<ChunkPos>> preparingUnits(UUID session,
+				Identifier dimension) {
+			return java.util.List.of();
+		}
+
+		/** One chunk's entity identities as the level holds them now, for the same list. */
+		default List<UUID> identitiesOf(Identifier dimension, ChunkPos chunk) {
+			return List.of();
+		}
 	}
 
 	/** Where one snapshot goes. The caller owns the connection and the failure handling. */
@@ -97,7 +111,9 @@ public final class SessionSnapshots {
 		// it refuses, and the refusal costs the room the unit's own snapshot needs. So the unit is the whole plan.
 		boolean preparing = !sets.preparing().isEmpty();
 		var snapshot = sender.next(session, previous, authoritative,
-			preparing ? List.of() : sets.ownership(), preparing ? List.of() : sets.view(), Map.of(), sets.preparing());
+			preparing ? List.of() : sets.ownership(), preparing ? List.of() : sets.view(), Map.of(), sets.preparing(),
+			chunks.preparingUnits(session, current.dimension()),
+			chunk -> chunks.identitiesOf(current.dimension(), chunk));
 		last.put(session, authoritative);
 		if (snapshot.isEmpty()) return false;
 		var sent = snapshot.get();
