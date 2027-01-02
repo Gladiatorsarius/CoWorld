@@ -468,6 +468,64 @@ class HandoverCoordinatorTest {
 		assertEquals(List.of(offer.id()), forgotten, "the hand-back rule drops its evidence when the attempt ends");
 	}
 
+	/** A destination's refusal is remembered for its unit, and the oldest is only dropped past the cap. */
+	@Test
+	void aRefusalIsRememberedUpToTheCap() {
+		connect(SERVER);
+		connect(CLIENT);
+		for (int i = 0; i < 512; i++) {
+			var unit = new TransferUnit(OVERWORLD, Set.of(new ChunkPos(i, 0)));
+			var offer = coordinator.begin(unit, SERVER, CLIENT, i).orElseThrow();
+			coordinator.receive(CLIENT, new HandoverPackets.InstallRefused(offer.id(), OVERWORLD, i, 0, 0L,
+				"install REFUSED_ENTITIES"), i);
+		}
+
+		var first = new TransferUnit(OVERWORLD, Set.of(new ChunkPos(0, 0)));
+		assertTrue(coordinator.begin(first, SERVER, CLIENT, 1000L).isEmpty(),
+			"the first refusal is still remembered with the map at the cap");
+
+		var extra = new TransferUnit(OVERWORLD, Set.of(new ChunkPos(0, 1)));
+		var offer = coordinator.begin(extra, SERVER, CLIENT, 1001L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.InstallRefused(offer.id(), OVERWORLD, 0, 1, 0L,
+			"install REFUSED_ENTITIES"), 1001L);
+
+		assertFalse(coordinator.begin(first, SERVER, CLIENT, 1002L).isEmpty(),
+			"one refusal past the cap drops the oldest, so that unit is offered again");
+	}
+
+	/** An attempt whose stop has gone out is not asked about on a later tick. */
+	@Test
+	void aStoppedAttemptIsNotAskedAboutAgain() {
+		var asked = new ArrayList<Long>();
+		var refusal = new String[] {"the destination's child is still running"};
+		var rule = new HandoverCoordinator.StopEligibility() {
+			@Override
+			public boolean stillEligible(OwnershipLedger.Offer offer) {
+				asked.add(offer.id());
+				return refusal[0] == null;
+			}
+
+			@Override
+			public String refusal(OwnershipLedger.Offer offer) {
+				asked.add(offer.id());
+				return refusal[0];
+			}
+		};
+		var coordinator2 = new HandoverCoordinator(ledger, rule, peers::get);
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator2.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator2.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		refusal[0] = null;
+
+		coordinator2.expire(50L);
+		assertEquals(2, received(SERVER).size(), "the stop goes out once the recheck allows it");
+		int askedAtStop = asked.size();
+
+		coordinator2.expire(60L);
+		assertEquals(askedAtStop, asked.size(), "an attempt already stopped is not asked about again");
+	}
+
 	/** A recheck that keeps refusing says why once per distinct reason, and sends the stop when it stops refusing. */
 	@Test
 	void aRecheckThatKeepsRefusingSaysWhyOncePerReason() {
