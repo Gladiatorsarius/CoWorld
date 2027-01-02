@@ -406,6 +406,12 @@ pitest {
 	// five bytes left can only be a compound with no members, which both forms answer identically, and a recursive walk
 	// is only entered for a compound skip has already stepped over, so the shorter form is unreachable there. Excluding
 	// it costs the arithmetic inside it, which the tests do kill.
+	// BandChangeTrigger stays ungated, and the accounting is the reason. Its two native entry points and the dimension
+	// cache they read take a Level and a LevelChunk, so ten of its twenty-three mutants are uncovered by any unit test.
+	// The eleventh is the markDirty call at the end of its changed path: a boundary is queued the moment both its sides
+	// are observed, and marking is idempotent, so with the unit-visible driver the call leaves no trace any assertion can
+	// read - the queue is drained only by a tick that takes a MinecraftServer. It is one method, so no name exclusion
+	// can separate the unobservable call from the killed guards beside it.
 	// The resident chunk light boundary joins by name too. Its accessors are static, so it carries the same package-private
 	// reset the scheduled tick boundary has, and its test clears them before a read. Seven names are excluded, each for a
 	// path no unit test can reach. restoreFlagAtPausedTickTail needs a ServerLevel and a LevelChunk. throughGate and its
