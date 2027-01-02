@@ -155,6 +155,34 @@ class ConsolidationOwnershipMovedCompositionTest {
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
     }
 
+    @Test
+    void aSecondMoveOfTheSameChunkRefreshesItsEntryRatherThanAddingOne() {
+        wire();
+        track();
+        driver.tick(null);
+
+        // The first move is filed while one side cannot be read, so nothing is decided.
+        readable = false;
+        offload(EAST);
+        driver.tick(null);
+        assertTrue(consolidation.holds().isEmpty(), "nothing is decided while a side cannot be read");
+
+        // The same chunk moves again before the first report was taken - home, and out to the same source again. One
+        // chunk, one entry, one set: the report that follows holds the set once, not twice.
+        handBack(EAST);
+        driver.tick(null);
+        move(INSTANCE, ALICE, 4, EAST);
+        driver.tick(null);
+        readable = true;
+        driver.markDirty(DIMENSION, EAST);
+        for (int tick = 0; tick < 4 && consolidation.holds().isEmpty(); tick++) {
+            driver.tick(null);
+        }
+
+        assertEquals(1, consolidation.holds().size(), "one set, one hold");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
+    }
+
     private void wire() {
         topology.ownedElsewhere((dimension, chunk) ->
                 ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).owner()
