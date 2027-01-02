@@ -250,6 +250,11 @@ class ConsolidationRetryCompositionTest {
      * refused STALE_SAMPLE however resolved the border reads.
      */
     private boolean current(Boundary boundary) {
+        // A re-stamp drops the summaries and the statuses of the chunk's four sides, so the border has no verdict again
+        // until something decides it: the wait keeps ticking until it does, not only until the stamps agree.
+        if (topology.status(DIMENSION, boundary) != Status.RESOLVED) {
+            return false;
+        }
         for (var chunk : List.of(boundary.first(), boundary.second())) {
             var held = topology.summary(DIMENSION, boundary, chunk);
             var revision = topology.revision(DIMENSION, chunk);
