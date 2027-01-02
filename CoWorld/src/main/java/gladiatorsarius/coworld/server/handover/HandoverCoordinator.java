@@ -526,8 +526,10 @@ public final class HandoverCoordinator {
 			if (refusal != null) {
 				// The clause that answers no can change while the stop waits: the destination's child can stop, a
 				// member can be occupied again, the topology can lose the dimension. One line per distinct reason
-				// keeps a long wait readable without repeating the same sentence on every tick.
-				if (awaitingSaid.computeIfAbsent(offer.id(), id -> new LinkedHashSet<>()).add(refusal)) {
+				// keeps a long wait readable without repeating the same sentence on every tick. An id only enters
+				// awaitingStop in ready(), which records its reason set in the same breath, so the set is there.
+				var said = awaitingSaid.get(offer.id());
+				if (said != null && said.add(refusal)) {
 					CoWorldLog.info("[handover] stop still not requested attempt={} reason={}", offer.id(), refusal);
 				}
 				continue;
