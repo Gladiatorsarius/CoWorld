@@ -128,7 +128,11 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 			}
 			return new WorldBootstrapStaging(identity, generation, manifest, container, ready);
 		} catch (IOException | SyncFailure | RuntimeException failure) {
-			deleteContainerQuietly(container, failure);
+			try {
+				deleteTree(container);
+			} catch (IOException suppressed) {
+				suppressCleanupFailure(failure, suppressed);
+			}
 			throw failure;
 		}
 	}
@@ -255,13 +259,12 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 		return Files.getFileStore(store).getUsableSpace() < needed;
 	}
 
-	/** Cleanup after a failed capture; the container was made by this method, so nothing else can be holding it. */
-	private static void deleteContainerQuietly(Path container, Throwable failure) {
-		try {
-			deleteTree(container);
-		} catch (IOException suppressed) {
-			failure.addSuppressed(suppressed);
-		}
+	/**
+	 * A cleanup failure is recorded on the failure already being thrown. The container was made by this method and
+	 * nothing else holds it, so no input a test can arrange makes the delete fail.
+	 */
+	private static void suppressCleanupFailure(Throwable failure, IOException suppressed) {
+		failure.addSuppressed(suppressed);
 	}
 
 	private static Path pathOf(Path base, WorldManifestEntry entry) throws SyncFailure {

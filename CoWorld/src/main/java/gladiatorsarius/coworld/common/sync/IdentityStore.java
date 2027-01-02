@@ -165,7 +165,11 @@ public final class IdentityStore {
 		UUID identity = created;
 		try {
 			writeDurably(temporary, created.toString());
-			identity = moveRecord(temporary, target, name, created);
+			try {
+				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
+			} catch (FileAlreadyExistsException lostMove) {
+				identity = readRecordAnotherWriterWon(target, name);
+			}
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
@@ -239,17 +243,11 @@ public final class IdentityStore {
 	}
 
 	/**
-	 * The identity this writer ends up with: its own when the move landed, the other writer's when it did not. Losing
-	 * the move needs a file to appear between createTempFile and move, which no test can arrange without a hook here.
+	 * Another writer's record won the atomic move and is the one that counts. Reaching this needs a file to appear
+	 * between createTempFile and move, which no test can arrange without a hook in the method.
 	 */
-	private static UUID moveRecord(Path temporary, Path target, String name, UUID created)
-		throws IOException, SyncFailure {
-		try {
-			Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
-		} catch (FileAlreadyExistsException exception) {
-			return read(target, name);
-		}
-		return created;
+	private static UUID readRecordAnotherWriterWon(Path target, String name) throws IOException, SyncFailure {
+		return read(target, name);
 	}
 
 	/**
