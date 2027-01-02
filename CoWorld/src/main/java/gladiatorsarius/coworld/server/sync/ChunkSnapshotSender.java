@@ -228,8 +228,13 @@ public final class ChunkSnapshotSender {
 		Objects.requireNonNull(sessionId, "session");
 		Objects.requireNonNull(dimension, "dimension");
 		Objects.requireNonNull(chunk, "chunk");
-		var sent = delivered.get(sessionId);
 		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
+		// A chunk the session's relay carries is already being fed to the destination tick by tick from the boundary
+		// its snapshot opened at. Offering it again installs at a newer boundary and moves the destination's readiness
+		// out from under the relay, which is the divergence this whole change exists to prevent - and the relay's own
+		// resend is what rebaselines it. So a report for a carried chunk clears nothing and the chunk is not re-sent.
+		if (carried.carried(sessionId, dimension, chunk)) return false;
+		var sent = delivered.get(sessionId);
 		if (sent == null || !sent.containsKey(key)) return false;
 		var resent = refusedResent.computeIfAbsent(sessionId, ignored -> new HashMap<>());
 		long now = ticks.completedTick();

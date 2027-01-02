@@ -143,6 +143,26 @@ class ChunkSnapshotSenderTest {
 			"the cleared record puts the chunk back at the front of the plan");
 	}
 
+	/**
+	 * A chunk the session's relay carries is fed to the destination tick by tick, so a refusal for it must not put the
+	 * chunk back on the snapshot chain's timer: a second snapshot installs at a newer boundary than the relay knows
+	 * about, the destination's readiness moves out from under it, and every later final marker is refused as behind it.
+	 * The relay's own resend is what rebaselines that chunk.
+	 */
+	@Test
+	void aReportedRefusalForACarriedChunkClearsNothing() {
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+		var offered = new ChunkPos(9, -9);
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of(), List.of(offered));
+		sender.carriedByRelay((session, dimension, chunk) -> chunk.equals(offered));
+
+		assertFalse(sender.resendOnRefusal(SESSION, SAMPLE.dimension(), offered),
+			"a carried chunk is not the chain's to send again, however the destination refused it");
+		assertFalse(sender.resendOnRefusal(SESSION, SAMPLE.dimension(), offered),
+			"and a second report inside the spacing window is still ignored");
+	}
+
 	/** A report about a chunk this session was never sent has nothing to clear and is dropped. */
 	@Test
 	void aReportForAChunkThisSessionWasNeverSentIsIgnored() {
