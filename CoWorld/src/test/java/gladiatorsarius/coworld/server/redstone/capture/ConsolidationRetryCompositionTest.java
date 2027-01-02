@@ -122,7 +122,11 @@ class ConsolidationRetryCompositionTest {
     void aReservedChangeIsClassifiedAgainOnceTheReservationClears() {
         wire();
         track();
+        // The border has to read connected before the handover, or the two chunks are separate components and there is
+        // no set to hold: the link is what the passing case sets too, and without it the first change places nothing.
+        linked = true;
         driver.tick(null);
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER));
         offloadEastToAlice();
         driver.tick(null);
 
