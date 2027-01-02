@@ -813,7 +813,8 @@ public final class SubServerSnapshotInstall {
 								queueShape(session.get()));
 						} else {
 							CoWorldLog.debug("[subserver] snapshot skipped chunk={} reason={} waiting={} pending={} queue={}",
-								snapshot.x() + "," + snapshot.z(), "the intake is full and the room is the unit's",
+								snapshot.x() + "," + snapshot.z(),
+								"the intake is full and every snapshot it holds is an offered one",
 								waiting.size(), pending.size(), queueShape(session.get()));
 						}
 						var room = roomSink;

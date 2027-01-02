@@ -67,7 +67,8 @@ public final class PreparedChunkTickets {
 	 * @return whether this is the first holder, so the caller can name the ticket it queued
 	 */
 	public synchronized boolean hold(long holder, Identifier dimension, ChunkPos position) {
-		if (dimension == null || position == null) return false;
+		// No attempt, no hold: a ticket nothing can be released by is a ticket held for the child's whole life.
+		if (holder < 0 || dimension == null || position == null) return false;
 		Key key = Key.of(dimension, position);
 		Set<Long> held = holders.computeIfAbsent(key, ignored -> new LinkedHashSet<>());
 		if (!held.add(holder)) return false;
