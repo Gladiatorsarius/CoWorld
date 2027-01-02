@@ -802,9 +802,20 @@ public final class SubServerSnapshotInstall {
 						// of view chunks with none offered is a unit that lost the race to them, and a large pending count
 						// is installs waiting on light that has not published. Counts only, because the cause is per entry
 						// and this line has to stay one line.
-						CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} waiting={} pending={} queue={}",
-							snapshot.x() + "," + snapshot.z(), "the intake is full", waiting.size(), pending.size(),
-							queueShape(session.get()));
+						//
+						// A view chunk refused for room is not a refusal of the unit being prepared - the room is being
+						// kept for that unit - and it is logged as the skip it is. Read as a refusal, it ends a wait that
+						// is watching for the reason a commit never arrives: the client's forwarded-action test stopped on
+						// this line two seconds before the child answered ready for the same unit (run 53339990087).
+						if (offered(session.get(), snapshot)) {
+							CoWorldLog.debug("[subserver] snapshot refused chunk={} reason={} waiting={} pending={} queue={}",
+								snapshot.x() + "," + snapshot.z(), "the intake is full", waiting.size(), pending.size(),
+								queueShape(session.get()));
+						} else {
+							CoWorldLog.debug("[subserver] snapshot skipped chunk={} reason={} waiting={} pending={} queue={}",
+								snapshot.x() + "," + snapshot.z(), "the intake is full and the room is the unit's",
+								waiting.size(), pending.size(), queueShape(session.get()));
+						}
 						var room = roomSink;
 						if (room != null) room.accept(waiting.size());
 						reportRefused(snapshot, "the intake is full");
