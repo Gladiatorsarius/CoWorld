@@ -184,6 +184,29 @@ class ConsolidationOwnershipMovedCompositionTest {
     }
 
     @Test
+    void aNeighbourSeamThePassHasNotReadYetDoesNotHoldTheMovedSetBack() {
+        wire();
+        track();
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, NEIGHBOUR);
+        driver.tick(null);
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER));
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, SEAM));
+
+        // The chunk moves, which re-stamps it and drops its side of both of its boundaries, so the neighbour's seam is
+        // unread when the moved boundary is visited. The component is the edges the pass holds, so the moved set is
+        // decided on that pass and the hold covers it alone: the neighbour is not part of it until its seam reads.
+        offload(EAST);
+        driver.tick(null);
+
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, SEAM), "the seam is read in the same pass");
+        assertEquals(1, consolidation.holds().size(), "the moved set is decided");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()),
+            "the hold covers the moved component, not the neighbour across an unread seam");
+        assertNull(consolidation.live(WORLD, unit(WEST, EAST, NEIGHBOUR).chunks()),
+            "a set the pass has not read a seam for is not reserved");
+    }
+
+    @Test
     void aMoveIsReportedEvenWhenABlockChangedInTheChunkFirst() {
         wire();
         track();
