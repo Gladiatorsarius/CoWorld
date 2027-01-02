@@ -80,7 +80,7 @@ class ConsolidationRetryCompositionTest {
         if (BORDER.equals(bands.boundary()) && LINK.equals(bands.stateAt(WEST_PIN))) {
             return List.of(CROSSING);
         }
-        if (FAR_BORDER.equals(bands.boundary()) && LINK.equals(bands.stateAt(EAST_PIN))) {
+        if (FAR_BORDER.equals(bands.boundary()) && LINK.equals(bands.stateAt(EAST_FAR_PIN))) {
             return List.of(CROSSING_FAR);
         }
         return List.of();
@@ -92,7 +92,7 @@ class ConsolidationRetryCompositionTest {
     private final BorderBandCaptureDriver driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
             (server, request, tokens) -> Optional.of(new Summary(request.dimension(), request.boundary(),
                     request.chunk(), request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT,
-                    bandStates(request.chunk()))));
+                    bandStates(request.chunk(), request.boundary()))));
 
     /**
      * Both of these are process-wide in production, and a neighbouring class that installed one leaves it pointing at
@@ -169,12 +169,15 @@ class ConsolidationRetryCompositionTest {
     }
 
     /** What one captured side carries: the link a border's rule reads, when that border is meant to conduct. */
-    private Map<Position, String> bandStates(Chunk chunk) {
+    private Map<Position, String> bandStates(Chunk chunk, Boundary boundary) {
         if (chunk.equals(WEST) && linked) {
             return Map.of(WEST_PIN, LINK);
         }
-        if (chunk.equals(EAST) && farLinked) {
-            return Map.of(EAST_PIN, LINK);
+        // EAST carries the far crossing's link at the cell that crossing names, which is the last column of EAST and so
+        // the only column the far border's band holds. The near border's band is EAST's first column and carries
+        // nothing for EAST: its rule reads WEST's side.
+        if (chunk.equals(EAST) && farLinked && FAR_BORDER.equals(boundary)) {
+            return Map.of(EAST_FAR_PIN, LINK);
         }
         return Map.of();
     }
