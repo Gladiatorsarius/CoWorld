@@ -467,10 +467,11 @@ pitest {
 	// walks cover it and everything above it.
 	// The world bootstrap staging joins by name. Two of its checks are carried in helpers of their own. spaceBelow holds
 	// the free-space comparison the store makes before the copy: exact equality with the host's free space is host state,
-	// so no test can reach the boundary, and the call site stays gated. suppressCleanupFailure is only the recording of a
-	// cleanup failure on the failure already being thrown: the container was made by the capture itself, so nothing a
-	// caller controls can make the delete fail, while the delete itself stays gated and is pinned by a test that a failed
-	// capture leaves the store empty. Its copy
+	// so no test can reach the boundary, and the call site stays gated. deleteContainerQuietly is the cleanup of a
+	// container the capture itself just made: nothing a caller controls can make it undeletable, so its addSuppressed
+	// arm is unreachable, and the call site is pinned by a test that a failed capture leaves the store empty. The delete
+	// stays inside it: pulled out, the recording arm becomes a void call whose removal is the same unreachable mutant at
+	// a different line, which a measurement showed as one uncovered mutant at the call site. Its copy
 	// check returns the manifest it verified and the capture publishes with that value, which is the same behaviour
 	// with one less way to drop the check.
 	// The client receiver joins by name. Eighteen top-level classes in the package stay out. Eight are carriers rather than
@@ -607,7 +608,7 @@ pitest {
 	// the publication claim handed to finishIf: publication leaves ACTIVE only in retire(), which sets RETIRED and then
 	// the closed flag that makes partOnWriteThread return before finishIf, so the mutant differs only inside retire()'s
 	// own window between its two compares, which the single-threaded write queue cannot hold open for a test.
-	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers', 'insideRoundingEnvelope', 'standing', 'aboveBand', 'steppedY', 'neitherStepCrosses', 'hasRegisteredBlockContainer', 'requireScheduledTickBoundary', 'fits', 'hasCompoundRoom', 'hasRootRoom', 'needsWidePalette', 'isRefusedPair', 'restoreFlagAtPausedTickTail', 'publication', 'layerBytes', 'throughGate', 'lambda$throughGate$0', 'publicationSwapped', 'insideLightRange', 'timeElapsed', 'nothingGranted', 'moreBytes', 'claimPreparation', 'takePendingPreparations', 'reportCacheStatus', 'lambda$partOnWriteThread$0', 'readRecordAnotherWriterWon', 'forceToDisk', 'spaceBelow', 'suppressCleanupFailure', 'installContext']
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers', 'insideRoundingEnvelope', 'standing', 'aboveBand', 'steppedY', 'neitherStepCrosses', 'hasRegisteredBlockContainer', 'requireScheduledTickBoundary', 'fits', 'hasCompoundRoom', 'hasRootRoom', 'needsWidePalette', 'isRefusedPair', 'restoreFlagAtPausedTickTail', 'publication', 'layerBytes', 'throughGate', 'lambda$throughGate$0', 'publicationSwapped', 'insideLightRange', 'timeElapsed', 'nothingGranted', 'moreBytes', 'claimPreparation', 'takePendingPreparations', 'reportCacheStatus', 'lambda$partOnWriteThread$0', 'readRecordAnotherWriterWon', 'forceToDisk', 'spaceBelow', 'deleteContainerQuietly', 'installContext']
 	// installContext is the live seam of the prune: it reads a ServerLevel and builds the context the walk asks, and
 	// its only logic - which identities the handover carries - is the extracted rule carried(...), tested directly.
 	// A unit test cannot build a level, so the factory is excluded rather than left to survive as a mutant.
