@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Every path that ends a unit's preparation gives its tickets back, and every path that does not end it keeps them.
@@ -43,7 +44,15 @@ class PreparedChunkTicketsTest {
 
 		tickets.holds.release(UNIT);
 
-		assertEquals(List.of("take " + WEST, "take " + EAST, "give " + WEST, "give " + EAST), tickets.calls,
+		// The order the unit's chunks are given back in is the order the unit itself holds them, which is a set's and
+		// not this class's to promise: pinned here, the assertion passed or failed with the hash seed of the JVM, and
+		// the mutation job's own coverage run is a JVM of its own (mutation-shard-1, 2027-01-02, "1 tests did not pass
+		// without mutation").
+		assertEquals(4, tickets.calls.size(), "the commit gave back something other than the unit's two tickets: "
+			+ tickets.calls);
+		assertEquals(2, tickets.calls.stream().filter(call -> call.startsWith("give ")).count(),
+			"the commit did not give back every ticket of the unit: " + tickets.calls);
+		assertTrue(tickets.calls.containsAll(List.of("take " + WEST, "take " + EAST, "give " + WEST, "give " + EAST)),
 			"the commit did not give back the unit's tickets: " + tickets.calls);
 		assertEquals(0, tickets.holds.held());
 	}
