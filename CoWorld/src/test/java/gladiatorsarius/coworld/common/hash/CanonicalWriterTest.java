@@ -293,6 +293,26 @@ class CanonicalWriterTest {
 			writer.toByteArray());
 	}
 
+	/** A pre-encoded element is appended as it is, which is the capture's fast path. */
+	@Test
+	void aPreEncodedElementIsAppendedAsItIs() {
+		CanonicalWriter writer = writer().beginList("l");
+		writer.addEntry(new byte[]{3, 0, 0, 0, 7}, 5);
+		writer.addEntry(new byte[]{1, 9}, 2);
+		writer.end().end();
+
+		assertArrayEquals(hex("0a00000001000000016c090000000203000000070109"), writer.toByteArray());
+	}
+
+	/** An element length outside the array it describes is refused before anything is appended. */
+	@Test
+	void aPreEncodedElementOfTheWrongLengthIsRefused() {
+		assertThrows(IllegalArgumentException.class,
+			() -> writer().beginList("l").addEntry(new byte[]{1, 2}, 0));
+		assertThrows(IllegalArgumentException.class,
+			() -> writer().beginList("l").addEntry(new byte[]{1, 2}, 3));
+	}
+
 	private static void assertEncodes(String expectedHex, Consumer<CanonicalWriter> body) {
 		CanonicalWriter writer = writer();
 		body.accept(writer);
