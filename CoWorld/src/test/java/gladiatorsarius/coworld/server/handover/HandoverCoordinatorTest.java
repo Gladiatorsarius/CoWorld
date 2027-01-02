@@ -353,9 +353,157 @@ class HandoverCoordinatorTest {
 		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
 			coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
 
-			assertEquals("INFO", log.only("[handover] stop not requested yet attempt=" + offer.id()));
+			assertEquals("INFO", log.only("[handover] stop not requested yet attempt=" + offer.id()
+				+ " awaiting the eligibility recheck reason=the rule refused it"),
+				"the line names the clause that answered no");
 		} finally {
 			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A marker the ledger will not take yet is refused and not passed on. */
+	@Test
+	void aFinalMarkerTheLedgerWillNotTakeIsRefused() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		int sentToDestination = received(CLIENT).size();
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+
+			assertEquals("INFO", log.only("[handover] refused attempt=" + offer.id()
+				+ " reason=final marker refused"), "the marker is refused and says by whom");
+			assertEquals(sentToDestination, received(CLIENT).size(), "a refused marker never reaches the destination");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** An end listener that throws is announced, and the attempt still ends. */
+	@Test
+	void anEndListenerThatThrowsIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.onEnd(attemptId -> {
+			throw new IllegalStateException("listener failed");
+		});
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(CLIENT, new HandoverPackets.Installed(offer.id(), stoppedState(4, STATE)), 3L);
+
+			assertEquals("INFO", log.only("[handover] end listener failed attempt=" + offer.id()
+				+ " reason=listener failed"), "an end listener that throws is said out loud");
+			assertTrue(coordinator.pendingAborts().isEmpty(), "the attempt ended regardless");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A refusal for an attempt this coordinator does not hold is announced rather than swallowed. */
+	@Test
+	void anInstallRefusalForAnUnknownAttemptIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(CLIENT, new HandoverPackets.InstallRefused(4242L, OVERWORLD, CHUNK.x(), CHUNK.z(), 0L,
+				"install REFUSED_ENTITIES"), 1L);
+
+			assertEquals("INFO", log.only("[handover] install refusal for an attempt this coordinator does not hold"
+				+ " attempt=4242"), "the refusal names the attempt nobody holds");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/**
+	 * An attempt begun here is stopped on the hand-back rule's word, not on the caller's claim rule, and the hand-back
+	 * rule drops its evidence when the attempt ends.
+	 */
+	@Test
+	void theHandBackRuleAnswersForAnAttemptBegunHere() {
+		var asked = new ArrayList<Long>();
+		var forgotten = new ArrayList<Long>();
+		var handBack = new HandoverCoordinator.StopEligibility() {
+			@Override
+			public boolean stillEligible(OwnershipLedger.Offer offer) {
+				asked.add(offer.id());
+				return true;
+			}
+
+			@Override
+			public void forget(long attemptId) {
+				forgotten.add(attemptId);
+			}
+		};
+		var claimRuleAsked = new ArrayList<Long>();
+		var claimRule = new HandoverCoordinator.StopEligibility() {
+			@Override
+			public boolean stillEligible(OwnershipLedger.Offer offer) {
+				claimRuleAsked.add(offer.id());
+				return true;
+			}
+		};
+		var rule = new HandoverCoordinator(ledger, claimRule, peers::get);
+		rule.handBackEligibility(handBack);
+		connect(SERVER);
+		connect(CLIENT);
+
+		var offer = rule.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		rule.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		assertEquals(List.of(offer.id()), asked, "an attempt begun here is stopped on the hand-back rule's word");
+		assertTrue(claimRuleAsked.isEmpty(), "the caller's claim rule does not answer for an attempt it never reserved");
+
+		rule.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+		rule.receive(CLIENT, new HandoverPackets.Installed(offer.id(), stoppedState(4, STATE)), 3L);
+
+		assertEquals(List.of(offer.id()), forgotten, "the hand-back rule drops its evidence when the attempt ends");
+	}
+
+	/** A recheck that keeps refusing says why once per distinct reason, and sends the stop when it stops refusing. */
+	@Test
+	void aRecheckThatKeepsRefusingSaysWhyOncePerReason() {
+		var refusal = new String[] {"the destination's child is still running"};
+		var rule = new HandoverCoordinator.StopEligibility() {
+			@Override
+			public boolean stillEligible(OwnershipLedger.Offer offer) {
+				return refusal[0] == null;
+			}
+
+			@Override
+			public String refusal(OwnershipLedger.Offer offer) {
+				return refusal[0];
+			}
+		};
+		var coordinator2 = new HandoverCoordinator(ledger, rule, peers::get);
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator2.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator2.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		assertEquals(1, received(SERVER).size(), "the stop waits on the recheck");
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			coordinator2.expire(50L);
+			assertFalse(log.has("INFO", "[handover] stop still not requested attempt=" + offer.id()
+				+ " reason=the destination's child is still running"), "the same reason is not repeated on every tick");
+
+			refusal[0] = "the topology lost the dimension";
+			coordinator2.expire(60L);
+			assertTrue(log.has("INFO", "[handover] stop still not requested attempt=" + offer.id()
+				+ " reason=the topology lost the dimension"), "a new reason is said out loud");
+
+			refusal[0] = null;
+			coordinator2.expire(70L);
+			assertEquals(2, received(SERVER).size(), "the stop goes out once the recheck allows it");
+			assertEquals(offer.id(), ((HandoverPackets.Stop) received(SERVER).get(1)).attemptId());
 		}
 	}
 
