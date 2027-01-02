@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -93,7 +94,7 @@ class ResidentChunkLightBoundaryTest {
 		engine.runLightUpdates();
 
 		assertEquals(ResidentChunkLightBoundary.Publication.PUBLISHED,
-			ResidentChunkLightBoundary.publication(engine, chunk, rows(section, LightLayer.BLOCK, data)),
+			ResidentChunkLightBoundary.publicationOf(engine, chunk, rows(section, LightLayer.BLOCK, data)),
 			"a section the engine stores publishes the row it queued");
 		assertEquals("stored=block:" + section.y() + "=true work=false",
 			ResidentChunkLightBoundary.describeQueuedSections(engine, chunk, layers),
@@ -168,7 +169,7 @@ class ResidentChunkLightBoundaryTest {
 		engine.queueSectionData(LightLayer.BLOCK, section, data);
 
 		assertEquals(ResidentChunkLightBoundary.Publication.QUEUED,
-			ResidentChunkLightBoundary.publication(engine, chunk, rows(section, LightLayer.BLOCK, data)),
+			ResidentChunkLightBoundary.publicationOf(engine, chunk, rows(section, LightLayer.BLOCK, data)),
 			"the engine has the row queued and has not published it: a tail to read again");
 	}
 
@@ -271,8 +272,25 @@ class ResidentChunkLightBoundaryTest {
 		engine.runLightUpdates();
 
 		assertEquals(ResidentChunkLightBoundary.Publication.BYTES_DIFFER,
-			ResidentChunkLightBoundary.publication(engine, chunk, rows(section, LightLayer.BLOCK, other)),
+			ResidentChunkLightBoundary.publicationOf(engine, chunk, rows(section, LightLayer.BLOCK, other)),
 			"the engine published other bytes: no later tail changes that");
+	}
+
+
+	@Test
+	void aLayerTheEngineHasNoViewForIsMissingAndNamedAsNoView() {
+		var engine = engine(false);
+		var chunk = new ChunkPos(3, -4);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var layers = List.of(new ChunkLightRestore.Layer(section.y(), LightLayer.SKY, new DataLayer()));
+
+		var refusal = assertThrows(IllegalStateException.class,
+			() -> ResidentChunkLightBoundary.requirePublishedLayers(engine, chunk, layers));
+		assertEquals("published native light is not the snapshot's: MISSING", refusal.getMessage(),
+			"an engine that stores no sky light has no view to read a sky layer from");
+		assertEquals("light=sky section=" + section.y() + " branch=no-view",
+			ResidentChunkLightBoundary.missingDetail(engine, chunk, layers),
+			"and the refusal names the view as what is missing");
 	}
 
 	private static ListTag rows(SectionPos section, LightLayer layer, DataLayer data) {

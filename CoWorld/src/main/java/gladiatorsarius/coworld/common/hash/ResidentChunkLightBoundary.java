@@ -64,7 +64,7 @@ public final class ResidentChunkLightBoundary {
 		if (SnapshotAdapter.load().isEmpty()) throw new IllegalStateException("snapshot adapter unavailable");
 		var engine = level.getLightEngine();
 		var layers = ChunkLightRestore.stage(snapshot.layers(), engine);
-		var views = publication(engine);
+		var views = publicationOf(engine);
 		requirePublishedLayers(engine, pos, layers, views);
 		boolean previous = target.isLightCorrect();
 		if (previous == snapshot.correct()) return;
@@ -99,7 +99,7 @@ public final class ResidentChunkLightBoundary {
 	public static String describeQueuedSections(LevelLightEngine engine, ChunkPos pos,
 			List<ChunkLightRestore.Layer> layers) {
 		try {
-			var views = publication(engine);
+			var views = publicationOf(engine);
 			var stored = new StringBuilder();
 			for (var layer : layers) {
 				if (stored.length() > 0) stored.append(',');
@@ -156,7 +156,7 @@ public final class ResidentChunkLightBoundary {
 	}
 
 	private static void writePublishedLayers(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
-		var views = publication(engine);
+		var views = publicationOf(engine);
 		writer.beginList("light");
 		int maxSection = engine.getMaxLightSection();
 		for (int y = engine.getMinLightSection(); y < maxSection; y++) {
@@ -190,7 +190,7 @@ public final class ResidentChunkLightBoundary {
 		Objects.requireNonNull(pos, "pos");
 		Objects.requireNonNull(layers, "layers");
 		int dropped = 0;
-		for (var view : publication(engine)) {
+		for (var view : publicationOf(engine)) {
 			synchronized (view.storage()) {
 				for (var layer : layers) {
 					if (layer.light() != view.light()) continue;
@@ -214,7 +214,7 @@ public final class ResidentChunkLightBoundary {
 		Objects.requireNonNull(engine, "engine");
 		Objects.requireNonNull(pos, "pos");
 		Objects.requireNonNull(layers, "layers");
-		var views = publication(engine);
+		var views = publicationOf(engine);
 		for (var layer : layers) {
 			var light = layer.light() == LightLayer.BLOCK ? "block" : "sky";
 			View view = null;
@@ -253,7 +253,7 @@ public final class ResidentChunkLightBoundary {
 	 * copy of anything the snapshot owns, and requiring its absence is a condition a live destination can never meet.
 	 */
 	public static Publication publication(net.minecraft.server.level.ServerLevel level, ChunkPos pos, ListTag rows) {
-		return publication(level.getLightEngine(), pos, rows);
+		return publicationOf(level.getLightEngine(), pos, rows);
 	}
 
 	/** One read of the engine's publication for a snapshot's own rows: the verdict, and the layers it was read for. */
@@ -265,16 +265,16 @@ public final class ResidentChunkLightBoundary {
 	 */
 	public static Reading reading(LevelLightEngine engine, ChunkPos pos, ListTag rows) {
 		var layers = ChunkLightRestore.stage(rows, engine);
-		return new Reading(compare(engine, pos, layers, publication(engine)), layers);
+		return new Reading(compare(engine, pos, layers, publicationOf(engine)), layers);
 	}
 
-	static Publication publication(LevelLightEngine engine, ChunkPos pos, ListTag rows) {
+	static Publication publicationOf(LevelLightEngine engine, ChunkPos pos, ListTag rows) {
 		var layers = ChunkLightRestore.stage(rows, engine);
-		return compare(engine, pos, layers, publication(engine));
+		return compare(engine, pos, layers, publicationOf(engine));
 	}
 
 	static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers) {
-		requirePublishedLayers(engine, pos, layers, publication(engine));
+		requirePublishedLayers(engine, pos, layers, publicationOf(engine));
 	}
 
 	private static void requirePublishedLayers(LevelLightEngine engine, ChunkPos pos, List<ChunkLightRestore.Layer> layers,
@@ -321,39 +321,42 @@ public final class ResidentChunkLightBoundary {
 				continue;
 			}
 			var live = view.published().getLayer(key);
-			if (live == null) {
-				// Vanilla clears a section's entries and then swaps the visible map, so a section this read does not
-				// carry can be one the engine has since published: the same freshness check a difference gets, before a
-				// null read is called a layer the engine never queued.
-				try {
-					requireCurrentPublication(views);
-				} catch (IllegalStateException changed) {
-					return Publication.QUEUED;
-				}
-				return Publication.MISSING;
-			}
-			var actual = live.isDefinitelyHomogenous() ? live.copy().getData() : live.getData();
-			if (!Arrays.equals(actual, layer.data().getData())) {
-				// A difference counts only if the publication it was read from is still the engine's: the views are a
-				// snapshot of it, and the worker publishes on its own thread. The same check that makes an equal
-				// answer trustworthy makes a differing one trustworthy; a difference read from a publication the
-				// engine has since replaced is a read to take again at a later tail.
-				try {
-					requireCurrentPublication(views);
-				} catch (IllegalStateException changed) {
-					return Publication.QUEUED;
-				}
-				return Publication.BYTES_DIFFER;
+			// Vanilla clears a section's entries and then swaps the visible map, so a section this read does not carry
+			// can be one the engine has since published: the same freshness check a difference gets, before a null
+			// read is called a layer the engine never queued.
+			if (live == null) return settledOrQueued(views, Publication.MISSING);
+			// A difference counts only if the publication it was read from is still the engine's: the views are a
+			// snapshot of it, and the worker publishes on its own thread. The same check that makes an equal answer
+			// trustworthy makes a differing one trustworthy; a difference read from a publication the engine has since
+			// replaced is a read to take again at a later tail.
+			if (!Arrays.equals(layerBytes(live), layer.data().getData())) {
+				return settledOrQueued(views, Publication.BYTES_DIFFER);
 			}
 		}
 		if (queued) return Publication.QUEUED;
+		return settledOrQueued(views, Publication.PUBLISHED);
+	}
+
+	/**
+	 * The bytes a published layer holds, whichever form the engine kept it in. A homogeneous layer is copied first so
+	 * the read is of a snapshot; both forms answer the same bytes.
+	 */
+	private static byte[] layerBytes(DataLayer live) {
+		return live.isDefinitelyHomogenous() ? live.copy().getData() : live.getData();
+	}
+
+	/**
+	 * The verdict this read supports, unless the engine swapped its publication while it was read: then the next tail
+	 * reads a settled one. The swap happens only inside the engine's own update pass, so no unit test can put one
+	 * between the read and this check; both the check and the answer behind it are named here.
+	 */
+	private static Publication settledOrQueued(List<View> views, Publication verdict) {
 		try {
 			requireCurrentPublication(views);
 		} catch (IllegalStateException changed) {
-			// The engine swapped its publication while this was read; the next tail reads a settled one.
 			return Publication.QUEUED;
 		}
-		return Publication.PUBLISHED;
+		return verdict;
 	}
 
 	private static DataLayer publishedLayer(View view, long key) {
@@ -374,7 +377,7 @@ public final class ResidentChunkLightBoundary {
 		}
 	}
 
-	private static List<View> publication(LevelLightEngine engine) {
+	private static List<View> publicationOf(LevelLightEngine engine) {
 		try {
 			verify();
 		} catch (AdapterAccessor.Mismatch mismatch) {
