@@ -190,6 +190,9 @@ class ConsolidationRetryCompositionTest {
         // EAST changes hands, so the set the first border joins spans owners and is held as it is.
         offloadEastToAlice();
         driver.tick(null);
+        // The same state the reserved case waits for before its first change: the handover leaves EAST's revision at
+        // generation 0 while the ledger holds it at 1, and a sample built from that pair is refused STALE_SAMPLE.
+        awaitCurrentBands(BORDER);
         consolidation.boundaryChanged(topology, DIMENSION, BORDER, band(BORDER, WEST), band(BORDER, EAST), TICK);
         assertEquals(1, consolidation.holds().size());
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
