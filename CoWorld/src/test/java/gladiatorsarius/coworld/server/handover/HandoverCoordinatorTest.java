@@ -171,6 +171,79 @@ class HandoverCoordinatorTest {
 		assertEquals(0, coordinator.inFlight(null));
 	}
 
+	/** An offer that goes out is announced with the unit it carries, the roles it goes between and the tick. */
+	@Test
+	void aSentOfferIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+			assertEquals("INFO", log.only("[handover] offer attempt=" + offer.id()
+				+ " dimension=minecraft:overworld chunks=1 source=INSTANCE destination="),
+				"the offer line names the attempt and unit");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A refusal from a role the attempt does not name is announced and does not end the attempt. */
+	@Test
+	void aRefusalFromTheWrongRoleSaysSo() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			coordinator.receive(SERVER, new HandoverPackets.InstallRefused(offer.id(), OVERWORLD, CHUNK.x(),
+				CHUNK.z(), 0L, "install REFUSED_ENTITIES"), 1L);
+
+			assertEquals("INFO", log.only("[handover] install refusal from a role the attempt does not name attempt="
+				+ offer.id()));
+			assertFalse(reservation(1L).isEmpty(), "another role's refusal does not end the attempt");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** The destination's refusal is announced with the unit and the reason it gave. */
+	@Test
+	void aDestinationRefusalIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			coordinator.receive(CLIENT, new HandoverPackets.InstallRefused(offer.id(), OVERWORLD, CHUNK.x(),
+				CHUNK.z(), 0L, "install REFUSED_ENTITIES"), 1L);
+
+			assertTrue(log.has("INFO", "[handover] install refused attempt=" + offer.id()
+				+ " unit=" + UNIT + " reason=install REFUSED_ENTITIES"), "the line carries the unit and the reason");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** An abort that is dispatched is announced with the attempt, whether it cancels a stop and the tick. */
+	@Test
+	void aDispatchedAbortIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.abandon(CLIENT, 1L);
+
+			assertEquals("INFO", log.only("[handover] abort attempt=" + offer.id() + " cancel_stop="),
+				"the abort line names the attempt");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
 	/** A readiness for an attempt the coordinator does not hold is announced, not dropped in silence. */
 	@Test
 	void aReadinessForAnUnknownAttemptSaysSo() {
@@ -224,9 +297,12 @@ class HandoverCoordinatorTest {
 		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
 
 		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
 			coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
 
 			assertEquals("INFO", log.only("[handover] stop sent attempt=" + offer.id() + " source=INSTANCE tick=1"));
+			assertEquals("INFO", log.only("[handover] stop attempt=" + offer.id() + " tick="),
+				"the stop itself is announced");
 		} finally {
 			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
 		}
