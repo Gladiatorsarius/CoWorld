@@ -366,11 +366,9 @@ pitest {
 	// is told about the removal, which is why it is named here rather than in a commit nobody reads.
 	// Three comparisons of the chunk hasher are excluded by name. hasRootRoom is the walk's own root test: fewer than
 	// five bytes cannot hold a compound tag and its member count, and a five-byte root can only be a compound with no
-	// members, which answers no held spans either way. pastEnd is a list's count against the bytes left: this walk reads
-	// a tag byte for every element and then that tag's value, so each element costs at least two bytes and a count that
-	// exactly equals the bytes left is a truncated list whose next read underflows, which the walk's catch answers with
-	// the same map an early throw does. The boundary itself is the case a count of zero with nothing left accepts in
-	// both forms, so the comparison is kept as its own named answer; its non-negative arm stays in the walk and is
+	// members, which answers no held spans either way. pastEnd is not excluded: an empty list that ends the buffer is a
+	// case the walk must step over, because a refusal there would drop the counter it was walking to, so a test holds
+	// that case and the comparison stays in the walk.
 	// killed. fits is the count guard the member
 	// count and the key lengths share, as argued above. Its key-length guard needed no exclusion at all: the key it
 	// checks has already been stepped over by skipKey, so the guard could never fire, and the clearer comparison is the
@@ -381,19 +379,21 @@ pitest {
 	// it costs the arithmetic inside it, which the tests do kill.
 	// The resident chunk light boundary joins by name too. Its accessors are static, so it carries the same package-private
 	// reset the scheduled tick boundary has, and its test clears them before a read. Seven names are excluded, each for a
-	// path no unit test can reach: restoreFlagAtPausedTickTail needs a ServerLevel and a LevelChunk; capturePublishedLayers,
-	// its gate lambda and writePublishedLayers (with the publishedLayer it alone calls) need a ThreadedLevelLightEngine,
-	// whose constructor takes a ChunkMap and a ChunkTaskDispatcher; publication is the overload that takes a ServerLevel;
-	// settledOrQueued is the mid-read swap check, which fires only when the engine's own update pass swaps the visible
-	// map between the read and the check, and layerBytes is the homogeneous copy, which answers the same bytes either
-	// way. Everything else stays gated and is killed by the two test classes listed beside it.
+	// path no unit test can reach. restoreFlagAtPausedTickTail needs a ServerLevel and a LevelChunk. throughGate and its
+	// lambda read the rows through the threaded server engine's own publication gate, and that engine's constructor takes
+	// a ChunkMap and a ChunkTaskDispatcher. publication is the overload that takes a ServerLevel. publicationSwapped is the
+	// mid-read swap check: only the engine's own update pass swaps the visible map, so no unit test can put a swap
+	// between the read and the check. insideLightRange bounds the capture loop at the engine's light range [min, max):
+	// ChunkLightRestore.read refuses a section at or past max, so nothing can publish at maxSection and the extra
+	// iteration writes nothing, which no test can tell from the original. layerBytes is the homogeneous copy, which
+	// answers the same bytes either way. Everything else, the capture, its write loop and the published-layer read, stays
+	// gated and is killed by the two test classes listed beside it.
 	// The chunk delta joins by name too: the slot walk over two canonical roots and its byte overload, which answers
 	// an unchanged chunk from the blocks member's own bytes before either root is decoded. Both arms are measured,
 	// the identical bytes through an invalid row that only the skipped decode would refuse.
 	// The slot diff joins by name too: it walks two decoded section lists together and names the slots they disagree
-	// about. One comparison is excluded by name: underCap is the cap on how many differences the walk reports, and the
-	// last allowed difference is added before the cap is read again, so its boundary cannot be told from the original.
-	// The rest of the walk, its two sides' advance and its cell comparison stay gated and are killed by the tests.
+	// about. Nothing in it is excluded: the loop's advance, its cap and its cell comparison are all killed by its test,
+	// the hangs included, which PIT counts as detections.
 	// The block section format joins by name too: the packed palette walk, its wide counterpart, the tail word, the
 	// pair table, the row rules and the canonical setState edit. It is measured with three test classes, its own and
 	// the delta and chunk hasher tests that decode through it, so those two are listed beside it.
@@ -471,7 +471,7 @@ pitest {
 	// runs. targetKind orders a chunk before a group in the target comparator; a chunk yields one and a group two,
 	// while the mutant yields zero for a chunk, so every comparison keeps its sign and two targets of one kind tie in
 	// both forms. Excluding each costs the arithmetic inside it, which the tests do kill.
-	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers', 'insideRoundingEnvelope', 'standing', 'aboveBand', 'steppedY', 'neitherStepCrosses', 'hasRegisteredBlockContainer', 'requireScheduledTickBoundary', 'fits', 'hasCompoundRoom', 'hasRootRoom', 'pastEnd', 'needsWidePalette', 'isRefusedPair', 'underCap', 'restoreFlagAtPausedTickTail', 'publication', 'layerBytes', 'throughGate', 'lambda$throughGate$0', 'moved', 'insideLightRange']
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers', 'insideRoundingEnvelope', 'standing', 'aboveBand', 'steppedY', 'neitherStepCrosses', 'hasRegisteredBlockContainer', 'requireScheduledTickBoundary', 'fits', 'hasCompoundRoom', 'hasRootRoom', 'needsWidePalette', 'isRefusedPair', 'restoreFlagAtPausedTickTail', 'publication', 'layerBytes', 'throughGate', 'lambda$throughGate$0', 'publicationSwapped', 'insideLightRange']
 	excludedClasses = ['gladiatorsarius.coworld.client.sync.ClientSyncBridge$CurrentGuard']
 	failWhenNoMutations = true
 }

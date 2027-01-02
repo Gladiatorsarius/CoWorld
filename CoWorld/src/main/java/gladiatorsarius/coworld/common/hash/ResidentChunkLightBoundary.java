@@ -148,7 +148,8 @@ public final class ResidentChunkLightBoundary {
 
 	/**
 	 * Reads the rows through the threaded server engine's own publication gate and answers true, or answers false for
-	 * any other engine. The threaded engine cannot be built in a unit test, so this seam is excluded by name.
+	 * any other engine. The threaded engine cannot be built in a unit test, so the gate read and the class test that
+	 * reaches it are excluded by name; the plain path beside them stays gated.
 	 */
 	private static boolean throughGate(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
 		if (engine.getClass() != ThreadedLevelLightEngine.class) return false;
@@ -174,7 +175,7 @@ public final class ResidentChunkLightBoundary {
 					view.light() == LightLayer.BLOCK ? "block" : "sky", live);
 			}
 		}
-		if (moved(views)) throw PublishedLightGate.Busy.moved("native light publication changed during verification");
+		if (publicationSwapped(views)) throw PublishedLightGate.Busy.moved("native light publication changed during verification");
 		writer.end();
 	}
 
@@ -366,14 +367,14 @@ public final class ResidentChunkLightBoundary {
 	 * between the read and this check; both the check and the answer behind it are named here.
 	 */
 	private static Publication settledOrQueued(List<View> views, Publication verdict) {
-		return moved(views) ? Publication.QUEUED : verdict;
+		return publicationSwapped(views) ? Publication.QUEUED : verdict;
 	}
 
 	/**
 	 * True when the engine swapped its publication since the views were read. Only the engine's own update pass makes
 	 * that swap, so the true arm needs a live engine and this helper is excluded by name.
 	 */
-	private static boolean moved(List<View> views) {
+	private static boolean publicationSwapped(List<View> views) {
 		try {
 			requireCurrentPublication(views);
 			return false;

@@ -102,6 +102,21 @@ class SnapshotSlotDiffTest {
 			"the walk advances both sides past the section they agree on and names the one they do not");
 	}
 
+
+	@Test
+	void theWalkStopsAtItsCapWithASectionStillToCompare() {
+		var before = section(5, cell(0, 0, 0), cell(0, 0, 1));
+		before.add(section(6, cell(0, 0, 0)).get(0));
+		var after = section(5, cell(1, 0, 0), cell(1, 0, 1));
+		after.add(section(6, cell(1, 0, 0)).get(0));
+
+		var result = SnapshotSlotDiff.between(LEVEL, CHUNK, before, after);
+
+		assertEquals(SnapshotSlotDiff.REPORTED_LIMIT, result.differing().size(),
+			"the cap is reached in the first section and the second section's difference is never added");
+		assertTrue(result.tooMany());
+	}
+
 	private static BlockPos slot(int x, int yOffset, int z) {
 		return new BlockPos(CHUNK.getMinBlockX() + x, LEVEL.getMinY() + yOffset, CHUNK.getMinBlockZ() + z);
 	}
