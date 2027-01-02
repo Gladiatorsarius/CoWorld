@@ -61,6 +61,14 @@ public final class PartAssemblies {
 	 * part, so a part that disagrees with its set is refused on its own.
 	 */
 	interface Part {
+		/**
+		 * The unit's member identities the sender named on this part, which the assembled snapshot carries to the
+		 * install. A part that names none answers empty: the install then knows only what the snapshot's own rows say.
+		 */
+		default java.util.List<UUID> unitMembers() {
+			return java.util.List.of();
+		}
+
 		long snapshotId();
 
 		UUID sessionId();
@@ -196,7 +204,7 @@ public final class PartAssemblies {
 			}
 			// A complete set is returned and the assembly is gone: a repeated part starts a fresh set, never a reuse.
 			return Result.complete(new SnapshotPackets.Snapshot(session, dimension, x, z, completedTick, version,
-				generation, canonical));
+				generation, canonical, part.unitMembers()));
 		}
 	}
 }

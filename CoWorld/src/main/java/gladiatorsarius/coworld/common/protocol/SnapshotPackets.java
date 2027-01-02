@@ -5,6 +5,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -26,6 +27,12 @@ public final class SnapshotPackets {
 	/** Parts one snapshot may be split into, so a total cannot be used to ask for unbounded state. */
 	public static final int MAX_PARTS = SNAPSHOT_LIMIT / MAX_PART_BYTES + 1;
 	public static final int MAX_DIMENSION_CHARS = 256;
+	/**
+	 * How many member identities one snapshot may name for its unit. Generous against what a unit carries - the runs
+	 * this was added for carried six - and a hard refusal past it rather than a truncation: a truncated member list
+	 * would make the destination drop references to members it was never told about.
+	 */
+	public static final int MAX_UNIT_MEMBERS = 1024;
 
 	private SnapshotPackets() {
 	}
@@ -39,7 +46,14 @@ public final class SnapshotPackets {
 	 */
 	public record SnapshotPart(UUID sessionId, long snapshotId, int index, int total, Identifier dimension,
 							   int x, int z, long completedTick, long version, long generation,
-							   byte[] part) implements CustomPacketPayload, PartAssemblies.Part {
+							   byte[] part, List<UUID> unitMembers) implements CustomPacketPayload, PartAssemblies.Part {
+
+		/** A part that names no unit members, which is what a sender that does not know them yet writes. */
+		public SnapshotPart(UUID sessionId, long snapshotId, int index, int total, Identifier dimension,
+							int x, int z, long completedTick, long version, long generation, byte[] part) {
+			this(sessionId, snapshotId, index, total, dimension, x, z, completedTick, version, generation, part,
+				List.of());
+		}
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "chunk_snapshot_part");
 		public static final Type<SnapshotPart> TYPE = new Type<>(ID);
 		public static final StreamCodec<FriendlyByteBuf, SnapshotPart> CODEC = StreamCodec.of(
@@ -54,6 +68,10 @@ public final class SnapshotPackets {
 			}
 			if (completedTick < 0 || version < 0 || generation < 0) {
 				throw new IllegalArgumentException("negative snapshot boundary");
+			}
+			unitMembers = unitMembers == null ? List.of() : List.copyOf(unitMembers);
+			if (unitMembers.size() > MAX_UNIT_MEMBERS) {
+				throw new IllegalArgumentException("snapshot names more unit members than the bound allows");
 			}
 			part = part.clone();
 		}
@@ -88,6 +106,8 @@ public final class SnapshotPackets {
 			buf.writeVarLong(value.version);
 			buf.writeVarLong(value.generation);
 			buf.writeByteArray(value.part);
+			buf.writeVarInt(value.unitMembers.size());
+			for (UUID member : value.unitMembers) buf.writeUUID(member);
 		}
 
 		private static SnapshotPart decode(FriendlyByteBuf buf) {
@@ -105,15 +125,27 @@ public final class SnapshotPackets {
 			if (length < 1 || length > MAX_PART_BYTES) throw new IllegalArgumentException("invalid part size");
 			byte[] part = new byte[length];
 			buf.readBytes(part);
+			int members = buf.readVarInt();
+			if (members < 0 || members > MAX_UNIT_MEMBERS) {
+				throw new IllegalArgumentException("snapshot names more unit members than the bound allows");
+			}
+			var unitMembers = new java.util.ArrayList<UUID>(members);
+			for (int at = 0; at < members; at++) unitMembers.add(buf.readUUID());
 			if (buf.isReadable()) throw new IllegalArgumentException("trailing snapshot part bytes");
 			return new SnapshotPart(session, snapshotId, index, total, dimension, x, z, completedTick, version,
-				generation, part);
+				generation, part, unitMembers);
 		}
 	}
 
 	/** One chunk's canonical state at one boundary. */
 	public record Snapshot(UUID sessionId, Identifier dimension, int x, int z, long completedTick, long version,
-						   long generation, byte[] canonical) implements CustomPacketPayload {
+						   long generation, byte[] canonical, List<UUID> unitMembers) implements CustomPacketPayload {
+
+		/** A snapshot that names no unit members, which is what a sender that does not know them yet writes. */
+		public Snapshot(UUID sessionId, Identifier dimension, int x, int z, long completedTick, long version,
+						long generation, byte[] canonical) {
+			this(sessionId, dimension, x, z, completedTick, version, generation, canonical, List.of());
+		}
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "chunk_snapshot");
 		public static final Type<Snapshot> TYPE = new Type<>(ID);
 		public static final StreamCodec<FriendlyByteBuf, Snapshot> CODEC = StreamCodec.of(
@@ -126,6 +158,10 @@ public final class SnapshotPackets {
 			}
 			if (completedTick < 0 || version < 0 || generation < 0) {
 				throw new IllegalArgumentException("negative snapshot boundary");
+			}
+			unitMembers = unitMembers == null ? List.of() : List.copyOf(unitMembers);
+			if (unitMembers.size() > MAX_UNIT_MEMBERS) {
+				throw new IllegalArgumentException("snapshot names more unit members than the bound allows");
 			}
 			canonical = canonical.clone();
 		}
@@ -154,6 +190,8 @@ public final class SnapshotPackets {
 			buf.writeVarLong(value.version);
 			buf.writeVarLong(value.generation);
 			buf.writeByteArray(value.canonical);
+			buf.writeVarInt(value.unitMembers.size());
+			for (UUID member : value.unitMembers) buf.writeUUID(member);
 		}
 
 		private static Snapshot decode(FriendlyByteBuf buf) {
@@ -168,8 +206,14 @@ public final class SnapshotPackets {
 			if (length < 1 || length > SNAPSHOT_LIMIT) throw new IllegalArgumentException("invalid snapshot size");
 			byte[] canonical = new byte[length];
 			buf.readBytes(canonical);
+			int members = buf.readVarInt();
+			if (members < 0 || members > MAX_UNIT_MEMBERS) {
+				throw new IllegalArgumentException("snapshot names more unit members than the bound allows");
+			}
+			var unitMembers = new java.util.ArrayList<UUID>(members);
+			for (int at = 0; at < members; at++) unitMembers.add(buf.readUUID());
 			if (buf.isReadable()) throw new IllegalArgumentException("trailing snapshot bytes");
-			return new Snapshot(session, dimension, x, z, completedTick, version, generation, canonical);
+			return new Snapshot(session, dimension, x, z, completedTick, version, generation, canonical, unitMembers);
 		}
 	}
 }
