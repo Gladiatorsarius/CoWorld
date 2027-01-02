@@ -278,11 +278,16 @@ if (pitestShardIndex < 0 || pitestShardIndex >= pitestShardCount) {
 // The first list read below fixes the package set every shard is cut from, so both lists are cut the same way
 // whatever order they name their packages in. A list that names a package the classes list does not is a mistake
 // that would silently drop its tests from every shard, so it stops the build instead.
+// The deal is by weight, not by name: the packages are ordered by how many gate entries name them, heaviest first,
+// ties by name so the order is the same on every run. A package gated by a wildcard counts once however many classes
+// it covers, so this is an improvement and not an even split: the longest shard carries 37% of the gate here against
+// 66% under the alphabetical three-way deal, and common.protocol, 20.5% of the gate on its own, is dealt as light.
 def pitestGatePackages = null
 def pitestShard = { List list ->
-	def packages = list.collect { it.substring(0, it.lastIndexOf('.')) }.unique().sort()
+	def packages = list.collect { it.substring(0, it.lastIndexOf('.')) }.unique()
 	if (pitestGatePackages == null) {
-		pitestGatePackages = packages
+		def weight = packages.collectEntries { pkg -> [(pkg): list.count { it.startsWith(pkg + '.') }] }
+		pitestGatePackages = packages.sort { a, b -> weight[a] == weight[b] ? a <=> b : weight[b] <=> weight[a] }
 	} else if (!packages.every { pitestGatePackages.contains(it) }) {
 		throw new GradleException("the gate names a package the classes list does not: ${packages - pitestGatePackages}")
 	}
