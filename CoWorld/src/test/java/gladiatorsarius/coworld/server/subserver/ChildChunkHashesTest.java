@@ -84,6 +84,42 @@ class ChildChunkHashesTest {
 		}
 	});
 
+	/**
+	 * One reply answers the dimension and carries at most {@link HashRelay#MAX_CHUNKS} chunks, but a wide area asks
+	 * about a dimension in several messages and every one of them lands in the same answer. The answer therefore has
+	 * to close at the bound rather than grow past it: built past it, HashRelay.Reply's own constructor threw "invalid
+	 * hash reply count" on the child's tick thread and took the child down (run 53290823575), and the client's way-out
+	 * answer never came.
+	 */
+	@Test
+	void anAnswerAskedForInSeveralMessagesClosesAtTheReplyBoundInsteadOfThrowing() {
+		var first = new ArrayList<HashRelay.Ask>();
+		for (int i = 0; i < HashRelay.MAX_CHUNKS; i++) {
+			var position = new ChunkPos(i, 0);
+			onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
+			producible.put(position, new byte[32]);
+			first.add(new HashRelay.Ask(i, 0));
+		}
+		var second = new ArrayList<HashRelay.Ask>();
+		for (int i = 0; i < 5; i++) {
+			var position = new ChunkPos(i, 1);
+			onDisk.put(position, ChildChunkHashes.Presence.PRESENT);
+			producible.put(position, new byte[32]);
+			second.add(new HashRelay.Ask(i, 1));
+		}
+		hashes.accept(new HashRelay.Request(OVERWORLD, first), 1, () -> 0L);
+		hashes.accept(new HashRelay.Request(OVERWORLD, second), 1, () -> 0L);
+
+		for (int tick = 0; tick < 400 && replies.isEmpty(); tick++) {
+			hashes.tick(tick, replies::add, Long.MAX_VALUE, () -> 0L);
+		}
+
+		assertEquals(1, replies.size(), "the answer closes once at the bound instead of throwing: " + replies);
+		assertEquals(HashRelay.MAX_CHUNKS, replies.getFirst().chunks().size(),
+			"the reply carries the bound and no more; the chunks left out are the real server's to send");
+		assertEquals(0, hashes.held(), "nothing stays held for chunks the reply left out");
+	}
+
 	@Test
 	void aChunkThatIsNotOnDiskIsNeverAskedForAndNeverAnswered() {
 		producible.put(new ChunkPos(0, 0), digest(1));
