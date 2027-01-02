@@ -20,6 +20,7 @@ import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import gladiatorsarius.coworld.server.redstone.VanillaRuleRegistry;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -47,7 +48,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * marks the boundaries, and the read that follows reports the set.
  */
 class ConsolidationOwnershipMovedCompositionTest {
-    private static final String DIMENSION = "test:world";
+    // A dimension of this fixture's own: a hold or a deferral another test leaves installed is keyed by dimension, and a
+    // shared name would make these cases depend on which test class ran before them.
+    private static final String DIMENSION = "test:ownership-moved";
     private static final Identifier WORLD = Identifier.parse(DIMENSION);
     private static final int MIN_Y = -64;
     private static final int HEIGHT = 384;
@@ -55,6 +58,8 @@ class ConsolidationOwnershipMovedCompositionTest {
     private static final Chunk WEST = new Chunk(0, 0);
     private static final Chunk EAST = new Chunk(1, 0);
     private static final Boundary BORDER = new Boundary(WEST, EAST);
+    private static final Chunk NEIGHBOUR = new Chunk(2, 0);
+    private static final Boundary SEAM = new Boundary(EAST, NEIGHBOUR);
     private static final Position WEST_PIN = new Position(15, 0, 8);
     private static final Position EAST_PIN = new Position(16, 0, 8);
     private static final Dependency CROSSING = new Dependency(Kind.UPDATE,
@@ -64,14 +69,29 @@ class ConsolidationOwnershipMovedCompositionTest {
     private static final SubServer ALICE = new SubServer(new UUID(0, 1));
 
     private final OwnershipLedger ledger = new OwnershipLedger(10);
+    // The pin sits in WEST's band of the WEST-EAST border, so it is only asked about there: a position outside the two
+    // bands being evaluated is a refusal, not an absent state.
     private final BorderTopology topology = new BorderTopology(TestRuleSets.complete(ID, bands ->
-            LINK.equals(bands.stateAt(WEST_PIN)) ? List.of(CROSSING) : List.of()));
+            BORDER.equals(bands.boundary()) && LINK.equals(bands.stateAt(WEST_PIN)) ? List.of(CROSSING) : List.of()));
     private final ConsolidationDriver consolidation = new ConsolidationDriver(ledger, 4);
+    /** Whether the capture can read a band: a refused side leaves its boundary without a verdict. */
+    private boolean readable = true;
     private int setChanges;
     private final BorderBandCaptureDriver driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
-            (server, request, tokens) -> Optional.of(new Summary(request.dimension(), request.boundary(),
+            (server, request, tokens) -> !readable ? Optional.<Summary>empty()
+                : Optional.of(new Summary(request.dimension(), request.boundary(),
                     request.chunk(), request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT,
                     request.chunk().equals(WEST) ? Map.of(WEST_PIN, LINK) : Map.of())));
+
+    /**
+     * This fixture installs no proposal hold and no deferral book, so any a previous test left behind would make a
+     * boundary of this dimension refuse and the cases depend on the order the suite ran in.
+     */
+    @BeforeEach
+    void clearTheHoldsAnotherTestMayHaveInstalled() {
+        PistonProposalHold.clear();
+        PistonMoveDeferral.clear();
+    }
 
     @Test
     void aSetThatBecomesCrossOwnerByTheHandoverAloneIsHeld() {
@@ -107,6 +127,32 @@ class ConsolidationOwnershipMovedCompositionTest {
 
         assertTrue(consolidation.holds().isEmpty(), "a set one owner holds needs no reservation");
         assertNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
+    }
+
+    @Test
+    void aMovedSetIsReportedOnceItsSideCanBeReadAgain() {
+        wire();
+        track();
+        driver.tick(null);
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER));
+
+        // One side cannot be read, so the border has no verdict and the set cannot be decided. The pass re-stamps the
+        // moved chunk itself, which is what files the move; nothing is held.
+        readable = false;
+        offload(EAST);
+        driver.tick(null);
+        assertTrue(consolidation.holds().isEmpty(), "nothing can be decided while a side cannot be read");
+
+        // Readable again, a block change marks the boundary and the pass reports the moved chunk: the entry survived
+        // the loss, because a visit only reports a chunk the pass still remembers.
+        readable = true;
+        driver.markDirty(DIMENSION, EAST);
+        for (int tick = 0; tick < 4 && consolidation.holds().isEmpty(); tick++) {
+            driver.tick(null);
+        }
+
+        assertEquals(1, consolidation.holds().size(), "the set was held once its side could be read");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
     }
 
     private void wire() {
