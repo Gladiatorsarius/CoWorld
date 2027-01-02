@@ -69,6 +69,13 @@ public final class TopologyChangeDecision {
      * trusted completed-revision and current-tick preconditions as the single-border overload apply,
      * as do its sample, revision and reservation checks. The caller must account for every affected
      * boundary of the pending operation.
+     *
+     * <p>No running server calls this yet, and the refusal is what covers the gap rather than a wrong
+     * decision: a corner edit reaching the single-border overload is refused by
+     * {@link RedstoneSetGraph#preview(BorderBandIndex.Boundary, BorderBandIndex.Summary,
+     * BorderBandIndex.Summary)} with {@code UNSUPPORTED}, and a piston move that would join owners is
+     * kept deferred before it applies. This overload is the shape a future multi-border operation is
+     * decided with; docs/redstone.md says the same.
      */
     public Result classify(BorderProposal first, BorderProposal second, Map<Chunk, Revision> completedRevisions,
                            long serverTick) {
