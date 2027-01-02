@@ -339,6 +339,13 @@ pitest {
 	// seams are excluded by name below.
 	// ChunkTerrainRestore stays ungated: its stage composes a whole decoded root into a live destination, so it takes a
 	// ServerLevel no unit test constructs, and a method-level exclusion would take every other class's stage with it.
+	// ResidentChunkLightBoundary stays ungated too, because almost all of it is a live seam: its flag restore, its
+	// capture and write of published layers, its missing-detail text, its layer and publication lookups and its queued
+	// discard all need a real LevelLightEngine and LevelChunk, and only requirePublishedLayers is reachable from a unit
+	// test, which is what its test covers. Its real proof is a game test, and a split of the light-restore path would
+	// collide with the work around it. Two items are recorded for whoever does that: its verify guard is a static flag,
+	// so it needs the same package-private reset NativeScheduledTickBoundary got before it can be killed at all, and
+	// its compare method's two surviving comparisons are ordinary cases a test can reach.
 	// The published light gate joins with them: it hands a native publication pass's own count back to its caller and
 	// refuses a read while that pass holds the gate, both from a caller's own suppliers.
 	// The scheduled tick clock joins too: it moves a root's due times by a delta and answers the same bytes when there
