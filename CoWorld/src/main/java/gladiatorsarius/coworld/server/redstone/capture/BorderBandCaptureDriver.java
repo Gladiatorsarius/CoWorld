@@ -141,18 +141,15 @@ public final class BorderBandCaptureDriver {
     private final Map<Tracked, Set<SideKey>> warnedThrows = new HashMap<>();
     /** Boundaries refused while the other side was not resident, waiting for that one readiness event. */
     private final Set<Tracked> waiting = new LinkedHashSet<>();
-    /**
-     * Boundaries a moved chunk marked, until one of them has been read again. The topology reports a connectivity
-     * change once, so a set that came to sit under two owners through handovers alone is invisible to it: this is what
-     * remembers that a boundary's next verdict belongs to a move, and the read that produces it is when the set can be
-     * decided. Bounded by the queue, because a visit drops the entry whether or not the boundary resolved.
-     */
-    /**
-     * Chunks whose committed ownership moved and whose set has not been decided yet, with when to ask again and how
-     * often it already was. The topology reports a connectivity change once, and a change that appears only because a
-     * re-stamp dropped the evidence is reported by nobody: the pass reports it here, and keeps asking until the driver
-     * can decide the set. Bounded by count, and an entry ends when it is decided, when the chunk stops being tracked,
-     * or when its attempts run out.
+        /**
+     * Chunks whose committed ownership moved and whose set has not been decided yet: when to ask again, and how often
+     * it already was. The topology reports a connectivity change once, and a change that appears only because a
+     * re-stamp dropped the evidence is reported by nobody, so the pass reports it here and keeps asking - from the
+     * visit that reads the chunk's boundary and from this driver's own tick - until the set is decided.
+     *
+     * <p>Bounded by count, sized for a session coming home: that files one entry per chunk in a single sweep. An entry
+     * ends when the set is decided, when the chunk stops being tracked, or when its attempts run out, and each of
+     * those says so.
      */
     private final Map<Moved, MovedState> moved = new LinkedHashMap<>();
     private final ChunkReadiness readiness;
@@ -481,7 +478,8 @@ public final class BorderBandCaptureDriver {
     }
 
     /** How many moved chunks may wait for a decision, and how long between reports, and how many reports. */
-    static final int MOVED_CAPACITY = 64;
+    /** Sized for a burst: a session coming home files one entry per chunk in a single sweep. */
+    static final int MOVED_CAPACITY = 512;
     static final int MOVED_TICKS = 5;
     static final int MOVED_ATTEMPTS = 3;
 
@@ -515,6 +513,10 @@ public final class BorderBandCaptureDriver {
                 moved.remove(entry.getKey());
                 continue;
             }
+            // A component is usually unresolved because the pass has not read the boundary that dropped it yet, and
+            // the capture queue is what settles that: the re-ask asks for the read rather than only waiting for the
+            // queue, which is what the refusal path does on every retry.
+            markDirty(entry.getKey().dimension(), entry.getKey().chunk());
             if (++state.attempts >= MOVED_ATTEMPTS) {
                 moved.remove(entry.getKey());
                 CoWorldLog.debug("[redstone] moved set undecided dimension={} chunk={} attempts={}",
