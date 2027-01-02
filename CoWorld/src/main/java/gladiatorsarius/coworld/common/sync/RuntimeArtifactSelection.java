@@ -48,23 +48,26 @@ public final class RuntimeArtifactSelection {
 	}
 
 	private static boolean declaresVersion(Path candidate, String expectedVersion) {
+		boolean declared = false;
 		try (JarFile jar = new JarFile(candidate.toFile(), false)) {
 			var metadata = jar.getJarEntry("version.json");
-			if (metadata == null || jar.getJarEntry("net/minecraft/server/Main.class") == null) {
-				return false;
-			}
-			try (InputStream input = jar.getInputStream(metadata)) {
-				byte[] data = input.readNBytes(VERSION_METADATA_LIMIT + 1);
-				if (data.length > VERSION_METADATA_LIMIT) {
-					return false;
+			if (metadata != null && jar.getJarEntry("net/minecraft/server/Main.class") != null) {
+				try (InputStream input = jar.getInputStream(metadata)) {
+					byte[] data = input.readNBytes(VERSION_METADATA_LIMIT + 1);
+					declared = data.length <= VERSION_METADATA_LIMIT && matches(data, expectedVersion);
 				}
-				JsonElement parsed = JsonParser.parseString(new String(data, StandardCharsets.UTF_8));
-				JsonElement id = parsed.isJsonObject() ? parsed.getAsJsonObject().get("id") : null;
-				return id != null && id.isJsonPrimitive() && id.getAsJsonPrimitive().isString()
-					&& expectedVersion.equals(id.getAsString());
 			}
 		} catch (IOException | JsonParseException | UnsupportedOperationException exception) {
-			return false;
+			declared = false;
 		}
+		return declared;
+	}
+
+	/** Whether one version.json names the runtime version the selection is looking for. */
+	private static boolean matches(byte[] data, String expectedVersion) {
+		JsonElement parsed = JsonParser.parseString(new String(data, StandardCharsets.UTF_8));
+		JsonElement id = parsed.isJsonObject() ? parsed.getAsJsonObject().get("id") : null;
+		return id != null && id.isJsonPrimitive() && id.getAsJsonPrimitive().isString()
+			&& expectedVersion.equals(id.getAsString());
 	}
 }
