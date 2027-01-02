@@ -278,10 +278,10 @@ if (pitestShardIndex < 0 || pitestShardIndex >= pitestShardCount) {
 // The first list read below fixes the package set every shard is cut from, so both lists are cut the same way
 // whatever order they name their packages in. A list that names a package the classes list does not is a mistake
 // that would silently drop its tests from every shard, so it stops the build instead.
-// The deal is by weight, not by name: the packages are ordered by how many gated classes each one carries, heaviest
-// first, and ties by name so the order is the same on every run. Round-robin over that order puts the heaviest
-// packages in different shards by construction, which alphabetical order does not - common.hash and client.subserver
-// sort eleven places apart, which is the same shard at any count that divides the difference.
+// The deal is by weight, not by name: the packages are ordered by how many gate entries name them, heaviest first,
+// ties by name so the order is the same on every run. A package gated by a wildcard counts once however many classes
+// it covers, so this is an improvement and not an even split: the longest shard carries 28% of the gate here against
+// 63% under the alphabetical three-way deal, and common.hash, 20.5% of the gate on its own, cannot be split at all.
 def pitestGatePackages = null
 def pitestShard = { List list ->
 	def packages = list.collect { it.substring(0, it.lastIndexOf('.')) }.unique()
