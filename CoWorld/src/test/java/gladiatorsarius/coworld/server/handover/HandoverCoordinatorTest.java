@@ -664,6 +664,162 @@ class HandoverCoordinatorTest {
 		}
 	}
 
+	/** What a destination is preparing is named per unit, and nothing is named without a destination or dimension. */
+	@Test
+	void preparingUnitsNamesWhatTheDestinationIsPreparing() {
+		connect(SERVER);
+		connect(CLIENT);
+		coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		assertEquals(List.of(Set.of(CHUNK)), coordinator.preparingUnits(CLIENT, OVERWORLD),
+			"the unit on its way to the destination is named");
+		assertTrue(coordinator.preparingUnits(SERVER, OVERWORLD).isEmpty(), "the source is not preparing it");
+		assertTrue(coordinator.preparingUnits(CLIENT, Identifier.fromNamespaceAndPath("minecraft", "the_nether")).isEmpty(),
+			"another dimension is not this one");
+		assertTrue(coordinator.preparingUnits(null, OVERWORLD).isEmpty(), "no destination names nothing");
+		assertTrue(coordinator.preparingUnits(CLIENT, null).isEmpty(), "no dimension names nothing");
+	}
+
+	/** An abort listener that throws is announced, and the abort still ends the attempt. */
+	@Test
+	void anAbortListenerThatThrowsIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.onAbort(aborted -> {
+			throw new IllegalStateException("listener failed");
+		});
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			assertTrue(coordinator.abort(offer.id(), 2L), "the abort still happens");
+
+			assertEquals("INFO", log.only("[handover] abort listener failed attempt=" + offer.id()
+				+ " reason=listener failed"), "an abort listener that throws is said out loud");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** An aborted attempt tells the rules it is over, and its confirmation is not retried before the deadline. */
+	@Test
+	void anAbortedAttemptDropsItsRulesEvidenceAndWaitsBeforeRetrying() {
+		var forgotten = new ArrayList<Long>();
+		var recording = new HandoverCoordinator.StopEligibility() {
+			@Override
+			public boolean stillEligible(OwnershipLedger.Offer offer) {
+				return true;
+			}
+
+			@Override
+			public void forget(long attemptId) {
+				forgotten.add(attemptId);
+			}
+		};
+		var rule = new HandoverCoordinator(ledger, recording, peers::get);
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = rule.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		rule.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		assertTrue(rule.abort(offer.id(), 2L), "the abort happens");
+		assertEquals(List.of(offer.id()), forgotten, "an aborted attempt drops the rule's evidence");
+
+		rule.expire(TIMEOUT);
+		assertEquals(1, rule.pendingAborts().size(), "a stopped attempt waits for its confirmation");
+		int sent = received(SERVER).size();
+
+		rule.expire(TIMEOUT + HandoverCoordinator.ABORT_RETRY_TICKS - 1);
+		assertEquals(sent, received(SERVER).size(), "the retry waits for its deadline");
+
+		rule.expire(TIMEOUT + HandoverCoordinator.ABORT_RETRY_TICKS);
+		assertEquals(sent + 1, received(SERVER).size(), "and goes out once the deadline passes");
+	}
+
+	/** A confirmation the ledger will not take is refused and stays pending. */
+	@Test
+	void aRefusedConfirmationIsSaidOutLoudAndStaysPending() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.expire(TIMEOUT);
+		assertEquals(1, coordinator.pendingAborts().size());
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(CLIENT, new HandoverPackets.AbortApplied(offer.id()), TIMEOUT + 1L);
+
+			assertEquals("INFO", log.only("[handover] refused attempt=" + offer.id()
+				+ " reason=abort confirmation refused"), "the refusal says which confirmation was not taken");
+			assertEquals(1, coordinator.pendingAborts().size(), "and the abort is still waiting");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** An attempt that expires waits for its confirmation deadline before the abort is retried. */
+	@Test
+	void anExpiringAttemptWaitsForItsConfirmationDeadline() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		int before = received(SERVER).size();
+		coordinator.expire(TIMEOUT);
+		assertEquals(1, coordinator.pendingAborts().size(), "the expired attempt waits for its confirmation");
+		assertEquals(before + 1, received(SERVER).size(),
+			"the abort is dispatched once and not retried in the tick that created it");
+		int sent = received(SERVER).size();
+
+		coordinator.expire(TIMEOUT + HandoverCoordinator.ABORT_RETRY_TICKS - 1);
+		assertEquals(sent, received(SERVER).size(), "nothing is retried one tick before the deadline");
+
+		coordinator.expire(TIMEOUT + HandoverCoordinator.ABORT_RETRY_TICKS);
+		assertEquals(sent + 1, received(SERVER).size(), "the retry goes out on the deadline");
+	}
+
+	/** An abort asked for on request waits for the same deadline, and its silence is reported once. */
+	@Test
+	void anAbortOnRequestWaitsForItsDeadlineAndIsReportedOnce() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		assertTrue(coordinator.abort(offer.id(), 2L), "the abort is dispatched");
+		assertEquals(1, coordinator.pendingAborts().size(), "and it waits for its confirmation");
+		int sent = received(SERVER).size();
+
+		coordinator.expire(2L + HandoverCoordinator.ABORT_RETRY_TICKS - 1);
+		assertEquals(sent, received(SERVER).size(), "nothing is retried one tick before the deadline");
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			long now = 2L;
+			for (int i = 0; i < HandoverCoordinator.ABORT_REPORT_AFTER_RETRIES; i++) {
+				now += HandoverCoordinator.ABORT_RETRY_TICKS;
+				coordinator.expire(now);
+			}
+
+			assertFalse(log.has("INFO", "[handover] abort unconfirmed attempt=" + offer.id()),
+				"nothing is reported before enough tries have failed");
+
+			now += HandoverCoordinator.ABORT_RETRY_TICKS;
+			coordinator.expire(now);
+			assertEquals("INFO", log.only("[handover] abort unconfirmed attempt=" + offer.id()),
+				"the silence is reported once enough tries have failed");
+
+			now += HandoverCoordinator.ABORT_RETRY_TICKS;
+			coordinator.expire(now);
+			assertEquals("INFO", log.only("[handover] abort unconfirmed attempt=" + offer.id()),
+				"and it is not reported again");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
 	/** A stop that is sent is announced with the role it went to and the tick it went at. */
 	@Test
 	void aSentStopIsAnnounced() {
