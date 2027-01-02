@@ -173,9 +173,17 @@ public final class ChunkSnapshotSender {
 	 * next one for that chunk is ignored until this window has passed.
 	 */
 	static final int REFUSAL_RESEND_TICKS = RESEND_TICKS;
+	/**
+	 * How many refusal-driven captures one session may have inside one resend window. The spacing bounds one chunk; this
+	 * bounds a child that refuses every chunk it is sent, so its reports cannot spend the capture budget the other
+	 * sessions are waiting on.
+	 */
+	static final int MAX_REFUSAL_RESENDS_PER_WINDOW = 4;
 
 	/** When each chunk was last re-sent because the destination said it dropped the snapshot. */
 	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, Long>> refusedResent = new HashMap<>();
+	/** The start of each session's current window and how many refusal-driven captures it has had in it. */
+	private final Map<UUID, long[]> refusalWindow = new HashMap<>();
 
 	/**
 	 * Whether a session's catch-up relay already carries this chunk. A carried chunk is one the destination is fed tick
@@ -240,6 +248,17 @@ public final class ChunkSnapshotSender {
 		long now = ticks.completedTick();
 		var last = resent.get(key);
 		if (last != null && now - last < REFUSAL_RESEND_TICKS) return false;
+		// Per chunk the spacing above already bounds the rate; across a session it does not, and a child that refuses
+		// every chunk it is sent would otherwise drive a capture for each of them and spend the budget the other
+		// sessions' captures come out of. One window's worth of reports per session is the cap; the rest wait for the
+		// next window.
+		var window = refusalWindow.computeIfAbsent(sessionId, ignored -> new long[]{now, 0L});
+		if (now - window[0] >= REFUSAL_RESEND_TICKS) {
+			window[0] = now;
+			window[1] = 0L;
+		}
+		if (window[1] >= MAX_REFUSAL_RESENDS_PER_WINDOW) return false;
+		window[1]++;
 		resent.put(key, now);
 		sent.remove(key);
 		return true;

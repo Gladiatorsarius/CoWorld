@@ -163,6 +163,30 @@ class ChunkSnapshotSenderTest {
 			"and a second report inside the spacing window is still ignored");
 	}
 
+	/**
+	 * One child's reports cannot spend the capture budget the other sessions are waiting on. The per-chunk spacing
+	 * bounds one chunk; a child that refuses every chunk it is sent would otherwise clear every record it has and drive
+	 * a capture for each of them in the same window.
+	 */
+	@Test
+	void aSessionsRefusalDrivenCapturesAreCappedInOneWindow() {
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+		var offered = new java.util.ArrayList<ChunkPos>();
+		for (int i = 0; i < ChunkSnapshotSender.MAX_REFUSAL_RESENDS_PER_WINDOW + 3; i++) {
+			offered.add(new ChunkPos(20 + i, -20));
+		}
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of(), offered);
+
+		int cleared = 0;
+		for (var chunk : offered) {
+			if (sender.resendOnRefusal(SESSION, SAMPLE.dimension(), chunk)) cleared++;
+		}
+
+		assertEquals(ChunkSnapshotSender.MAX_REFUSAL_RESENDS_PER_WINDOW, cleared,
+			"one window's worth of reports is the cap, however many chunks the child refuses");
+	}
+
 	/** A report about a chunk this session was never sent has nothing to clear and is dropped. */
 	@Test
 	void aReportForAChunkThisSessionWasNeverSentIsIgnored() {
