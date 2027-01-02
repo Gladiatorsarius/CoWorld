@@ -20,6 +20,9 @@ import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import gladiatorsarius.coworld.server.redstone.VanillaRuleRegistry;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -53,7 +56,7 @@ class ConsolidationRetryCompositionTest {
     private static final Identifier WORLD = Identifier.parse(DIMENSION);
     private static final int MIN_Y = -64;
     private static final int HEIGHT = 384;
-    private static final Identity ID = new Identity("test-game", "test-mods", 1);
+    private static final Identity ID = new Identity("test-game", "consolidation-retry", 1);
     private static final Chunk WEST = new Chunk(0, 0);
     private static final Chunk EAST = new Chunk(1, 0);
     private static final Boundary BORDER = new Boundary(WEST, EAST);
@@ -90,6 +93,20 @@ class ConsolidationRetryCompositionTest {
             (server, request, tokens) -> Optional.of(new Summary(request.dimension(), request.boundary(),
                     request.chunk(), request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT,
                     bandStates(request.chunk()))));
+
+    /**
+     * Both of these are process-wide in production, and a neighbouring class that installed one leaves it pointing at
+     * its own graph: a fixture that reads it then classifies a union carrying chunks it never tracked, which is exactly
+     * what a batch run showed. The fixture clears them, and gives itself an identity no other redstone class shares, so
+     * no registry entry can be handed over either.
+     */
+    @BeforeEach
+    @AfterEach
+    void isolate() {
+        BandChangeTrigger.clear();
+        PistonProposalHold.install(null);
+        CoWorldLog.configure("normal");
+    }
 
     @Test
     void aRefusedChangeIsClassifiedAgainOnceItsBandsAreReadAtTheNewGeneration() {
