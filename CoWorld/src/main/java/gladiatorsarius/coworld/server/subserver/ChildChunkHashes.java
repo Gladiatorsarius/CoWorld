@@ -317,25 +317,7 @@ public final class ChildChunkHashes {
 			if (clock.getAsLong() - answer.openedAtNanos >= ANSWER_DEADLINE_NANOS) {
 				// The client's window is nearly spent: send what was proven rather than nothing at all. Everything still
 				// waiting is released and left out, which is what an absent chunk gets - the real server sends it.
-				int dropped = 0;
-				for (ChunkPos position : new ArrayList<>(answer.waiting)) {
-					source.release(dimension, position);
-					holding.remove(position);
-					dropped++;
-				}
-				answer.waiting.clear();
-				for (ChunkPos position : new ArrayList<>(answer.unprobed.keySet())) {
-					source.forget(dimension, position);
-					dropped++;
-				}
-				answer.unprobed.clear();
-				answer.askedAtNanos.clear();
-				releaseProven(dimension, answer, holding);
-				CoWorldLog.debug("[rejoin] child hash answer closed reason=deadline chunks={} dropped={}",
-					answer.chunks.size(), dropped);
-				sends.send(new HashRelay.Reply(dimension, answer.chunks));
-				answers.remove(dimension);
-				held.remove(dimension);
+				closeAnswer(dimension, answer, holding, "deadline", sends);
 				continue;
 			}
 			// A chunk the child was asked about but does not know yet is resolved first: it is never loaded until the
@@ -373,6 +355,7 @@ public final class ChildChunkHashes {
 					}
 				}
 			}
+			boolean closed = false;
 			var still = new java.util.ArrayDeque<ChunkPos>(answer.waiting.size());
 			var unexamined = new ArrayList<ChunkPos>();
 			for (ChunkPos position : answer.waiting) {
@@ -410,13 +393,24 @@ public final class ChildChunkHashes {
 				// on how many chunks may be held is the same bound that already stops a client asking for too much.
 				answer.chunks.add(new HashRelay.Held(position.x(), position.z(), digest.get()));
 				captured++;
+				if (answer.chunks.size() >= HashRelay.MAX_CHUNKS) {
+					// One reply answers the dimension and a reply carries at most MAX_CHUNKS, so an answer that reaches
+					// the bound closes here. Left to grow, the reply was built with a 65th chunk and HashRelay.Reply's
+					// own bound threw on the child's tick thread - run 53290823575: "invalid hash reply count" at
+					// HashRelay.java:114 from this method, the child dead, and the client's way-out answer never
+					// arriving. The chunks still waiting are released and left out, which is what an absent chunk gets:
+					// the real server sends them.
+					closeAnswer(dimension, answer, holding, "full", sends);
+					closed = true;
+					break;
+				}
 			}
 			answer.waiting.clear();
 			// What this tail examined and could not capture goes behind what it never reached, so the next tail spends its
 			// allowance on chunks that have not been tried instead of on the same head again.
 			unexamined.addAll(still);
 			answer.waiting.addAll(unexamined);
-			if (answer.waiting.isEmpty() && answer.unprobed.isEmpty()) {
+			if (!closed && answer.waiting.isEmpty() && answer.unprobed.isEmpty()) {
 				// Everything asked for is answered: one reply, and this dimension is done. The proven chunks are released
 				// only now, with the reply in the sender's hands.
 				releaseProven(dimension, answer, holding);
@@ -429,6 +423,36 @@ public final class ChildChunkHashes {
 	}
 
 		/** Releases the chunks whose digests this answer carries: the hold ends with the reply, not with the capture. */
+	/**
+	 * Send what this answer has proven and end it, releasing every chunk it will not report.
+	 *
+	 * <p>One reply answers the dimension - the client treats the first reply as the whole answer - so an answer ends
+	 * once and carries at most {@link HashRelay#MAX_CHUNKS} chunks. What is left out is released here and left to the
+	 * real server to send, which is what an absent chunk gets.
+	 */
+	private void closeAnswer(Identifier dimension, Answer answer, Map<ChunkPos, Held> holding, String reason,
+			Sends sends) {
+		int dropped = 0;
+		for (ChunkPos position : new ArrayList<>(answer.waiting)) {
+			source.release(dimension, position);
+			holding.remove(position);
+			dropped++;
+		}
+		answer.waiting.clear();
+		for (ChunkPos position : new ArrayList<>(answer.unprobed.keySet())) {
+			source.forget(dimension, position);
+			dropped++;
+		}
+		answer.unprobed.clear();
+		answer.askedAtNanos.clear();
+		releaseProven(dimension, answer, holding);
+		CoWorldLog.debug("[rejoin] child hash answer closed reason={} chunks={} dropped={}", reason,
+			answer.chunks.size(), dropped);
+		sends.send(new HashRelay.Reply(dimension, answer.chunks));
+		answers.remove(dimension);
+		held.remove(dimension);
+	}
+
 	private void releaseProven(Identifier dimension, Answer answer, Map<ChunkPos, Held> holding) {
 		for (HashRelay.Held proven : answer.chunks) {
 			ChunkPos position = new ChunkPos(proven.x(), proven.z());
