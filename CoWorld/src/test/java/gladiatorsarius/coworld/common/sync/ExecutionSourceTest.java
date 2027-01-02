@@ -14,6 +14,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExecutionSourceTest {
 	@TempDir
@@ -72,6 +73,55 @@ class ExecutionSourceTest {
 		SyncFailure failure = assertThrows(SyncFailure.class,
 			() -> setup.source().read(setup.manifest(), 0, 0, 1));
 		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+	}
+
+	@Test
+	void namesTheSymlinkItRefuses() throws Exception {
+		Setup setup = setup();
+		Path target = temp.resolve("outside.jar");
+		Files.writeString(target, "aaa");
+		Path entry = setup.roots().root(1).base().resolve("a.jar");
+		Files.delete(entry);
+		Files.createSymbolicLink(entry, target);
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> setup.source().read(setup.manifest(), 0, 0, 1));
+
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+		assertTrue(failure.getMessage().contains("symlink in selected path"),
+			"a symlink is refused as a symlink, not as an unreadable file: " + failure.getMessage());
+	}
+
+	/** A completed entry lets go of its channel, so the next read sees the path as it is now. */
+	@Test
+	void aCompletedEntryLetsGoOfItsChannel() throws Exception {
+		Setup setup = setup();
+		assertEquals("aaa", new String(setup.source().read(setup.manifest(), 0, 0, 3), StandardCharsets.UTF_8));
+		Path entry = setup.roots().root(1).base().resolve("a.jar");
+		Files.delete(entry);
+		Files.writeString(entry, "bbb");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> setup.source().read(setup.manifest(), 0, 0, 3));
+
+		assertEquals(SyncPackets.REJECT_REVISION_CHANGED, failure.reason());
+	}
+
+	/** Closing the source lets go of the entry it froze, so the next read sees the path as it is now. */
+	@Test
+	void closingTheSourceLetsGoOfItsChannel() throws Exception {
+		Setup setup = setup();
+		ExecutionSource source = setup.source();
+		assertEquals("a", new String(source.read(setup.manifest(), 0, 0, 1), StandardCharsets.UTF_8));
+		source.close();
+		Path entry = setup.roots().root(1).base().resolve("a.jar");
+		Files.delete(entry);
+		Files.writeString(entry, "bbb");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> source.read(setup.manifest(), 0, 0, 3));
+
+		assertEquals(SyncPackets.REJECT_REVISION_CHANGED, failure.reason());
 	}
 
 	@Test
