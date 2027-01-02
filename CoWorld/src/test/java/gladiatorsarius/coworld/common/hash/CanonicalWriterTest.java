@@ -313,6 +313,21 @@ class CanonicalWriterTest {
 			() -> writer().beginList("l").addEntry(new byte[]{1, 2}, 3));
 	}
 
+	/**
+	 * A compound that is a member of another compound, not a list element: its value starts after the key that names
+	 * it, so its own header, its member count and its one-member shortcut are all shifted by a non-zero start.
+	 */
+	@Test
+	void aNestedCompoundIsWrittenAtItsOwnStart() {
+		CanonicalWriter writer = writer()
+			.beginCompound("a").putInt("x", 1).end()
+			.beginCompound("b").putInt("y", 2).putInt("z", 3).end();
+		writer.end();
+
+		assertArrayEquals(hex("0a0000000200000001610a000000010000000178030000000100000001620a0000000200000001790300000002000000017a0300000003"),
+			writer.toByteArray());
+	}
+
 	private static void assertEncodes(String expectedHex, Consumer<CanonicalWriter> body) {
 		CanonicalWriter writer = writer();
 		body.accept(writer);
