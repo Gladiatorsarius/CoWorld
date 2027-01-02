@@ -27,6 +27,15 @@ on:
         description: 'Skip every job except build and mutation (a measurement run; proves no game behaviour)'
         required: false
         default: 'false'
+      compile_only:
+        # A compile check for a lane that is iterating on build errors. build.yml already proves a compile in about
+        # ninety seconds; the other jobs cost six more runners and up to eight minutes to prove things a compile fix
+        # cannot change. Measured 2026-01-02: fix/consolidation-refusal-re pushed fourteen heads between 23:48 and
+        # 01:53 and every one ended build red in 80-90s with the five or six other jobs started and then cancelled,
+        # so that loop spent about ten runner-minutes per attempt to learn one compile result.
+        description: 'Run only the build job (a compile check; proves nothing else)'
+        required: false
+        default: 'false'
 
 # A new push to a pull request cancels the run it supersedes. Every other event gets a group of its
 # own, so a push to main or to a release stage branch is never cancelled by another one.
@@ -126,7 +135,7 @@ jobs:
           esac
 
   gametest:
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' && github.event.inputs.compile_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -191,7 +200,7 @@ jobs:
           if-no-files-found: ignore
 
   client-gametest:
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' && github.event.inputs.compile_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -726,7 +735,7 @@ jobs:
           if-no-files-found: ignore
 
   server-smoke:
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' && github.event.inputs.compile_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -789,7 +798,7 @@ jobs:
           if-no-files-found: ignore
 
   client-start:
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' && github.event.inputs.compile_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -898,7 +907,7 @@ jobs:
           if-no-files-found: ignore
 
   mutation:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.compile_only != 'true' }}
     runs-on: ubuntu-24.04
     # Above the step's thirty, so a slow mutation run finishes while a wedged one is still bounded (see
     # run-watchdog.yml for the ceiling that reaps a job the runner will not).
