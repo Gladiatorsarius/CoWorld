@@ -1074,6 +1074,46 @@ class SyncAttemptTest {
 		while (!pending.isEmpty()) pending.removeFirst().run();
 	}
 
+	/**
+	 * A preparation that finds nothing to verify still fires its completion: the caller is waiting on it, and nothing
+	 * may be left pinned. The empty choice is the whole answer, delivered once.
+	 */
+	@Test
+	void aPreparationThatFindsNothingStillFiresItsCompletion() throws Exception {
+		var callbacks = new ArrayList<Runnable>();
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
+		deleteTree(cache());
+
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, () -> true, choices::add);
+		drain();
+
+		assertTrue(choices.isEmpty(), "the completion waits for the callback");
+		assertFalse(pins.isPinned(cache()), "a preparation that found nothing holds no pin");
+		callbacks.removeFirst().run();
+		assertEquals(List.of(Optional.empty()), choices);
+	}
+
+	/**
+	 * A delivered preparation is handed on with its pin still open, so the holder can read the revision it names. The
+	 * close belongs to the detached case alone, and this pins that without waiting on anything else.
+	 */
+	@Test
+	void aDeliveredPreparationIsHandedOnOpen() throws Exception {
+		var callbacks = new ArrayList<Runnable>();
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		SyncAttempt attempt = freshWithQueuedCallbacks(callbacks, value -> true);
+
+		attempt.prepareRevision(attempt.verifiedRevision().orElseThrow(), pins, () -> true, choices::add);
+		drain();
+		callbacks.removeFirst().run();
+
+		assertTrue(choices.getFirst().orElseThrow().currentRevision().isPresent(),
+			"a delivered preparation keeps its pin open");
+	}
+
 	private SyncAttempt freshWithQueuedCallbacks(List<Runnable> callbacks, SyncAttempt.Guard guard) throws Exception {
 		SyncManifest manifest = manifest();
 		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
@@ -1124,6 +1164,17 @@ class SyncAttemptTest {
 
 	private SyncManifest manifest() throws Exception {
 		return Fixtures.manifest(new ManifestBuilder().build(roots()), UUID.randomUUID());
+	}
+
+	private static void deleteTree(java.nio.file.Path path) throws java.io.IOException {
+		if (!java.nio.file.Files.exists(path)) {
+			return;
+		}
+		try (var walk = java.nio.file.Files.walk(path)) {
+			for (var each : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+				java.nio.file.Files.delete(each);
+			}
+		}
 	}
 
 	private void drain() throws Exception {
