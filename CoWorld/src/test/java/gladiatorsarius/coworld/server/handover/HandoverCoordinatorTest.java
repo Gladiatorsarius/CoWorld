@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HandoverCoordinatorTest {
 	private static final Identifier OVERWORLD = Identifier.fromNamespaceAndPath("minecraft", "overworld");
+	private static final Identifier NETHER = Identifier.fromNamespaceAndPath("minecraft", "nether");
 	private static final ChunkPos CHUNK = new ChunkPos(2, 3);
 	private static final TransferUnit UNIT = new TransferUnit(OVERWORLD, Set.of(CHUNK));
 	private static final ChunkPos OTHER_CHUNK = new ChunkPos(9, 9);
@@ -126,6 +127,48 @@ class HandoverCoordinatorTest {
 		assertEquals(offer.id(), stop.attemptId());
 		assertEquals(UNIT, stop.unit());
 		assertEquals(1, received(CLIENT).size());
+	}
+
+	/** The chunks a destination is preparing are the ones its live offer carries, for the asked dimension only. */
+	@Test
+	void preparingNamesTheChunksADestinationIsPreparing() {
+		connect(SERVER);
+		connect(CLIENT);
+		coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		assertEquals(List.of(CHUNK), coordinator.preparing(CLIENT, OVERWORLD));
+		assertTrue(coordinator.preparing(SERVER, OVERWORLD).isEmpty(), "the source is not the destination");
+		assertTrue(coordinator.preparing(CLIENT, NETHER).isEmpty(), "another dimension prepares nothing");
+		assertTrue(coordinator.preparing(null, OVERWORLD).isEmpty());
+		assertTrue(coordinator.preparing(CLIENT, null).isEmpty());
+	}
+
+	/** The attempt a chunk belongs to is the one whose unit holds it, not merely the first one the destination prepares. */
+	@Test
+	void preparingOfferNamesTheAttemptAChunkBelongsTo() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		assertSame(offer, coordinator.preparingOffer(CLIENT, OVERWORLD, CHUNK).orElseThrow());
+		assertTrue(coordinator.preparingOffer(CLIENT, OVERWORLD, OTHER_CHUNK).isEmpty(), "a chunk no unit holds");
+		assertTrue(coordinator.preparingOffer(SERVER, OVERWORLD, CHUNK).isEmpty(), "the source is not the destination");
+		assertTrue(coordinator.preparingOffer(CLIENT, NETHER, CHUNK).isEmpty());
+		assertTrue(coordinator.preparingOffer(null, OVERWORLD, CHUNK).isEmpty());
+		assertTrue(coordinator.preparingOffer(CLIENT, null, CHUNK).isEmpty());
+		assertTrue(coordinator.preparingOffer(CLIENT, OVERWORLD, null).isEmpty());
+	}
+
+	/** How many attempts a destination is preparing, and none for a role that is not a destination. */
+	@Test
+	void inFlightCountsTheAttemptsADestinationIsPreparing() {
+		connect(SERVER);
+		connect(CLIENT);
+		coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		assertEquals(1, coordinator.inFlight(CLIENT));
+		assertEquals(0, coordinator.inFlight(SERVER));
+		assertEquals(0, coordinator.inFlight(null));
 	}
 
 	/** A delivery with no peer for the role it must reach ends the attempt instead of waiting for a stop it cannot send. */
