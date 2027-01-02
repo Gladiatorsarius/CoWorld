@@ -906,12 +906,25 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  mutation:
+  # The gate is sharded: three jobs, each mutating a share of the gate's packages and enforcing the same 100%
+  # threshold on its own slice, so the union of the three is the gate that used to run as one job. The split is by
+  # package, not by list position (see pitestShard in build.gradle), because a class and its tests have to land in
+  # the same shard or every mutant of that class comes back uncovered. The split is not even: by the gate's source
+  # lines the three shards are 22%, 61% and 18%, because shard 1 carries common.hash, common.types, common.protocol,
+  # client.subserver and server.playerborder. Shard 1 is the long pole at roughly 27 to 30 minutes of mutation. The
+  # test filter is sliced the same way, so each shard pays a share of the coverage pass too. Measured 2026-01-02: the
+  # single job took 45m14s for 6201 mutants.
+  mutation-shard:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.compile_only != 'true' }}
     runs-on: ubuntu-24.04
-    # Above the step's sixty, so a slow mutation run finishes while a wedged one is still bounded (see the
-    # reap-if-stalled ceiling below for the limit that reaps a job the runner will not).
-    timeout-minutes: 65
+    timeout-minutes: 55
+    strategy:
+      # A failing shard must not hide the other two: three shards that each report their own survivors is what a
+      # red gate is read from.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    name: mutation-shard-${{ matrix.shard }}
     defaults:
       run:
         working-directory: CoWorld
@@ -930,19 +943,16 @@ jobs:
         with:
           cache-read-only: true
       - name: mutation tests
-        # PIT takes six to nine minutes on a clean gate and twenty-four when a survivor and timed-out minions hold it
-        # open, so this ceiling has to sit above that or it kills the one run that has something to report. The gate
-        # keeps growing: a 6201-mutant run finished in 45m14s on a green result and the forty-five minute ceiling left
-        # twelve seconds of headroom, so it is sixty now and the job above it is sixty-five. When a green run crosses
-        # forty minutes again, shard the gate by package instead of raising this again.
-        timeout-minutes: 60
-        run: ./gradlew pitest
+        # Fifty against the single job's sixty: the heaviest shard carries 61% of the gate's source lines, which is
+        # roughly 27 to 30 minutes of mutation plus its share of the coverage pass, and a green single job took 45m14s.
+        timeout-minutes: 50
+        run: ./gradlew pitest -PpitestShardCount=3 -PpitestShardIndex=${{ matrix.shard }}
       - name: name the test that failed without mutation
         # PIT reports a suite that is not green only as a count, and the names are in its own debug log, which a
         # normal run never prints. This runs only when the gate is already red, so a green job costs nothing extra,
         # and it greps for the lines PIT writes when its coverage phase refuses the suite.
         if: failure()
-        run: ./gradlew pitest --debug 2>&1 | grep -iE 'tests? failed|PitHelpError|CoverageGenerator' | tail -20
+        run: ./gradlew pitest -PpitestShardCount=3 -PpitestShardIndex=${{ matrix.shard }} --debug 2>&1 | grep -iE 'tests? failed|PitHelpError|CoverageGenerator' | tail -20
       - name: list the mutants that survived or were never covered
         if: failure()
         run: python3 "${{ github.workspace }}/scripts/pitest-survivors.py" build/reports/pitest/mutations.xml
@@ -950,18 +960,40 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: pitest-report
+          name: pitest-report-shard-${{ matrix.shard }}
           path: CoWorld/build/reports/pitest
           retention-days: 14
           if-no-files-found: ignore
+
+  # The release app reads one job per name (REQUIRED_JOBS in .github/scripts/release_app.py) and refuses a run that
+  # has any other count, so the shards report through this one job, which does nothing but prove all three passed.
+  # It has to run whatever the shards did - always() - and fail itself on a bad shard result: GitHub counts a skipped
+  # job as a passing required check, so an aggregator that is merely skipped when a shard fails would let a red shard
+  # merge. A skipped shard set (a draft pull request, a compile-only dispatch) still passes, because nothing ran there.
+  mutation:
+    needs: mutation-shard
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every shard is green
+        env:
+          SHARD_RESULT: ${{ needs.mutation-shard.result }}
+        run: |
+          set -euo pipefail
+          case "$SHARD_RESULT" in
+            success) echo 'all three mutation shards passed' ;;
+            skipped) echo 'no shard ran: a draft pull request or a compile-only dispatch' ;;
+            *) echo "a mutation shard did not pass: $SHARD_RESULT" >&2; exit 1 ;;
+          esac
 
   reap-if-stalled:
     # Insurance against a stall pattern, not a fix for one observed: no job has been seen past its ceiling, and
     # the ceilings themselves are not enforced reliably on these runners. The scheduled run-watchdog workflow
     # merged at 1b801554 and never fired once, so it is removed in this change, and the only bound left is a
-    # cancel from outside the stalled job. The limits below sit at the job's own ceilings - check 2100, mutation 3600,
-    # client-gametest and gametest 1800, everything else 900 - so a healthy job is never touched. Its own ceiling has
-    # to outlast the longest job it watches, so it is seventy against the mutation job's sixty-five. This job lives
+    # cancel from outside the stalled job. The limits below sit at the job's own ceilings - check 2100, a mutation shard
+    # 3300, client-gametest and gametest 1800, everything else 900 - so a healthy job is never touched. Its own ceiling
+    # has to outlast the longest job it watches, so it is seventy against a mutation shard's fifty-five. This job lives
     # exactly as long as the run and exits as soon as every sibling has finished.
     # Push events only: a stalled push blocks a release, which is the path that matters, while a stalled pull request
     # reads pending and is superseded by the next push within minutes - which is what every long PR run tonight did.
@@ -1001,7 +1033,8 @@ jobs:
               [ "$status" = 'in_progress' ] || continue
               [ "$started" = '-' ] && continue
               case "$name" in
-                mutation) limit=3600 ;;
+                mutation-shard-*) limit=3300 ;;
+                mutation) limit=900 ;;
                 client-gametest|gametest) limit=1800 ;;
                 check) limit=2100 ;;
                 *) limit=900 ;;
