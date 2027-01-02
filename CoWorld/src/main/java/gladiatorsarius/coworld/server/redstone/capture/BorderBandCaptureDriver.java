@@ -703,6 +703,9 @@ public final class BorderBandCaptureDriver {
      * band that throws on every change would otherwise log on every tick.
      */
     private Optional<Summary> readCapture(MinecraftServer server, Request request, Tracked tracked) {
+        // The refusal reason is per capture, not per thread: a capture that answers nothing of its own leaves the last
+        // one behind, and a stale "resident:" would retire a chunk this refusal had nothing to do with.
+        ResidentBorderBandCapture.clearRefusal();
         try {
             return capture.capture(server, request, rules.tokens());
         } catch (RuntimeException unreadable) {
