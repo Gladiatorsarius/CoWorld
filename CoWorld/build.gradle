@@ -431,7 +431,9 @@ pitest {
 	// manifest by root kind then unsigned path bytes, WorldHaveList answers which entries are on disk with one return
 	// and a moreBytes helper excluded by name (a fixed-size nonzero buffer means a read is -1 or positive, never zero),
 	// and AdmittedDelta binds a receipt and answers its states. SyncAdmission walks a revision's parts, closes its
-	// source when the send completes and leaves it open while parts remain. CacheUsage charges a world's
+	// source when the send completes and leaves it open while parts remain. One of its mutants, nextPart's addition
+	// replaced with subtraction, does not fail a test but runs the part loop away; a hang counts as a detection in this
+	// gate, so it stands without a test or an exclusion. CacheUsage charges a world's
 	// compatibility record only two levels down. WorldRoots requires every root kind up to the statistics root and
 	// refuses a save or player-data path that is a file. SyncAttempt accepts a manifest and its parts on the caller's
 	// thread, does every disk operation and receiver mutation on the write queue, and answers one guarded result per
