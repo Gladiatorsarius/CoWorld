@@ -154,7 +154,17 @@ public final class SubServerAgent {
 	 * never produced a cycle and never answered readiness (client-gametest, run 53335280439: the same snapshot of the
 	 * same chunk installed and dropped ten times, and every offer of that unit abandoned at the end).
 	 */
-	private final PreparationHolds preparations = new PreparationHolds();
+	private final PreparedChunkTickets preparations = new PreparedChunkTickets(new PreparedChunkTickets.Tickets() {
+		@Override
+		public void take(Identifier dimension, net.minecraft.world.level.ChunkPos position) {
+			applyTicket(dimension, position, true);
+		}
+
+		@Override
+		public void give(Identifier dimension, net.minecraft.world.level.ChunkPos position) {
+			applyTicket(dimension, position, false);
+		}
+	});
 	/**
 	 * The destination half of those offers: the boundary each member of a unit was installed at, and the readiness
 	 * that goes out once every member has one. The offer is held twice on purpose - this answers "is the state here",
@@ -1165,11 +1175,28 @@ public final class SubServerAgent {
 		} else {
 			if (attempt.refusal() != null && terminalRefusal(attempt.refusal())) {
 				reportInstallRefused(attempt.snapshot(), attempt.refusal());
+				releaseRefused(attempt.snapshot());
 			}
 			if (attempt.untrustworthy()) {
 				abandon(attempt.snapshot());
+				releaseRefused(attempt.snapshot());
 			}
 		}
+	}
+
+	/**
+	 * Gives back the tickets a refused attempt's unit already took. Only the paths that end the attempt here call this:
+	 * an ordinary refusal leaves the unit preparing, and releasing then would put its installed chunks back on the
+	 * unload path that drops their captures. The unit is found through the offer that authorized the chunk, because the
+	 * attempt itself carries no id.
+	 */
+	private void releaseRefused(SnapshotPackets.Snapshot snapshot) {
+		UUID session = ownership.session().orElse(null);
+		if (session == null) return;
+		var position = new net.minecraft.world.level.ChunkPos(snapshot.x(), snapshot.z());
+		var attemptId = offers.authorizedAttempt(session, position, snapshot.generation());
+		if (attemptId.isEmpty()) return;
+		releasePrepared(offers.offered(attemptId.getAsLong()).orElse(null));
 	}
 
 	/**
@@ -1458,28 +1485,28 @@ public final class SubServerAgent {
 	 * before the unit cycles.
 	 */
 	private void holdPrepared(Identifier dimension, net.minecraft.world.level.ChunkPos position) {
-		if (!preparations.hold(dimension, position)) return;
+		preparations.hold(dimension, position);
+	}
+
+	/** Applies or gives back the one ticket that keeps a prepared chunk loaded. */
+	private void applyTicket(Identifier dimension, net.minecraft.world.level.ChunkPos position, boolean take) {
 		ServerLevel level = levelFor(dimension);
 		if (level == null) return;
-		level.getChunkSource().addTicketWithRadius(PreparedHold.TICKET, position, 0);
+		if (take) {
+			level.getChunkSource().addTicketWithRadius(PreparedHold.TICKET, position, 0);
+		} else {
+			level.getChunkSource().removeTicketWithRadius(PreparedHold.TICKET, position, 0);
+		}
 	}
 
 	/** Gives back every hold the unit had, on the paths that end its preparation: a commit, or an abort. */
 	private void releasePrepared(TransferUnit unit) {
-		if (unit == null) return;
-		for (var position : unit.chunks()) {
-			if (!preparations.release(unit.dimension(), position)) continue;
-			ServerLevel level = levelFor(unit.dimension());
-			if (level != null) level.getChunkSource().removeTicketWithRadius(PreparedHold.TICKET, position, 0);
-		}
+		preparations.release(unit);
 	}
 
 	/** Gives back every hold a stopping child still has: a ticket left behind forces chunks in the next process. */
 	private void releaseAllPrepared() {
-		for (var held : preparations.clear()) {
-			ServerLevel level = levelFor(held.dimension());
-			if (level != null) level.getChunkSource().removeTicketWithRadius(PreparedHold.TICKET, held.position(), 0);
-		}
+		preparations.releaseAll();
 	}
 
 	/** Starts producing one installed chunk from the boundary its install anchored it to. */
