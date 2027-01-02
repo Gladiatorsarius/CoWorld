@@ -140,6 +140,18 @@ class ResidentChangeRecordTest {
 	}
 
 	@Test
+	void aPayloadAtTheSlotBoundRoundTrips() {
+		var slots = new java.util.ArrayList<ResidentChangeRecord.Slot>();
+		for (int index = 0; index < ResidentChangeRecord.MAX_SLOTS; index++) {
+			slots.add(new ResidentChangeRecord.Slot(SELECTED.offset(index, 0, 0), STONE, ANDESITE));
+		}
+		var payload = new ResidentChangeRecord.Payload(slots, DIGEST);
+
+		assertEquals(Optional.of(payload), ResidentChangeRecord.decode(ResidentChangeRecord.encode(payload)),
+			"the bound is a maximum: a record carrying every slot it allows is one this version reads");
+	}
+
+	@Test
 	void aSlotCountAboveTheBoundIsRefusedOnDecodeAndOnConstruction() throws java.io.IOException {
 		var bytes = new java.io.ByteArrayOutputStream();
 		try (var out = new java.io.DataOutputStream(bytes)) {

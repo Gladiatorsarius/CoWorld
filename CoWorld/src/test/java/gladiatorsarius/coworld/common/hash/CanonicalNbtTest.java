@@ -20,6 +20,7 @@ import java.util.HexFormat;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CanonicalNbtTest {
@@ -120,6 +121,22 @@ class CanonicalNbtTest {
 				+ "0a0000000100000001780300000001"
 				+ "0a0000000100000001780300000002"),
 			put(list));
+	}
+
+	@Test
+	void putsAListOfListsThroughTheRecursiveAdd() {
+		ListTag inner = new ListTag();
+		inner.add(IntTag.valueOf(1));
+		inner.add(IntTag.valueOf(2));
+		ListTag outer = new ListTag();
+		outer.add(inner);
+
+		var decoded = CanonicalReader.decodeRoot(put(outer), new CanonicalReader.Limits(1 << 20, 32, 64));
+		var read = decoded.getList("v").orElseThrow().getList(0).orElseThrow();
+
+		assertEquals(2, read.size(), "the inner list keeps both of its own entries");
+		assertEquals(1, read.getInt(0).orElseThrow());
+		assertEquals(2, read.getInt(1).orElseThrow());
 	}
 
 	@Test

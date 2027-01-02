@@ -322,6 +322,7 @@ server/
 │   │   ├── ProbeGetter.java           # block getter over one fact's cells that fails on any other read
 │   │   ├── VanillaBandFacts.java       # partial 26.3 band facts: certified blocks, shapes, dust shape-check cells
 │   │   ├── NativePistonProposalAdapter.java # shares native proposal validation across detached and resident preflight
+│   │   ├── ResidentCapture.java        # the half of the resident proof that decides from supplied lookups
 │   │   └── ResidentPositionCoverage.java # no-load coverage for one operation, corroborated by the updating holder
 │   └── ConsolidationCoordinator.java   # merge/split/oversize consolidation onto server
 ├── rejoin/                             # rejoin.md

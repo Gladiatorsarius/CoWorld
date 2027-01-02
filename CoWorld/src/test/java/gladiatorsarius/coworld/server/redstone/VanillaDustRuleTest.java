@@ -37,6 +37,11 @@ class VanillaDustRuleTest {
     private static final Detection REFUSED = new Detection(Status.UNSUPPORTED, List.of(), false);
 
     @Test
+    void namesTheFamilyWhoseUpdatesItDecides() {
+        assertEquals(Family.DUST, new VanillaDustRule().family());
+    }
+
+    @Test
     void theHorizontalLinkRunsFromTheCornerToTheDust() {
         var result = detect(X, Map.of(SEAM, DUST), Map.of(), Map.of(ACROSS, DUST), Map.of());
 
@@ -133,6 +138,17 @@ class VanillaDustRuleTest {
         var result = detect(X, Map.of(SEAM, STONE), facts(SEAM, Answer.flag(true)), Map.of(ACROSS, DUST), Map.of());
 
         assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void aCapturedNonConductorBesideTheDustPublishesTheDescendingLink() {
+        // Glass is not a conductor and the capture says so: the answer is a fact and not a missing one, so the rule
+        // reads the wire below the corner instead of refusing, and it does not look above the corner either.
+        var result = detect(X, Map.of(SEAM, DUST), Map.of(),
+                Map.of(ACROSS, GLASS, ACROSS_BELOW, DUST), facts(ACROSS, Answer.flag(false)));
+
+        assertDetection(new Detection(Status.RESOLVED,
+                List.of(path(ACROSS_BELOW, ACROSS, SEAM)), true), result);
     }
 
     @Test

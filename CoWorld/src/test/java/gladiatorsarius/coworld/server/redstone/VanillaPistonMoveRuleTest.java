@@ -63,6 +63,26 @@ class VanillaPistonMoveRuleTest {
     }
 
     @Test
+    void aMoveAtTheMinimumBuildHeightIsStillInsideTheBand() {
+        var low = new Position(-17, -64, -24);
+        var lowAcross = new Position(-16, -64, -24);
+
+        var result = detect(X, footprint(List.of(new Move(low, lowAcross)), List.of(), BASE, HEAD), Map.of());
+
+        assertDetection(new Detection(Status.RESOLVED, List.of(move(low, lowAcross)), true), result);
+    }
+
+    @Test
+    void aMoveAtTheExclusiveBuildHeightIsOutsideTheBand() {
+        var high = new Position(-17, 320, -24);
+        var highAcross = new Position(-16, 320, -24);
+
+        var result = detect(X, footprint(List.of(new Move(high, highAcross)), List.of(), BASE, HEAD), Map.of());
+
+        assertEquals(REFUSED, result);
+    }
+
+    @Test
     void publishesNoEdgeForAMoveInsideOneChunk() {
         var result = detect(X, footprint(List.of(new Move(SEAM, new Position(-17, 3, -23))), List.of(), BASE, HEAD),
                 Map.of());
@@ -142,6 +162,29 @@ class VanillaPistonMoveRuleTest {
     }
 
     @Test
+    void anObserverAtTheMinimumBuildHeightStillWatchesTheMovedCell() {
+        var watched = new Position(-17, -64, -23);
+        var observer = new Position(-16, -64, -23);
+
+        var result = detect(X, footprint(List.of(new Move(SEAM, watched)), List.of(), BASE, HEAD),
+                Map.of(observer, "observer-west"));
+
+        assertDetection(new Detection(Status.RESOLVED, List.of(watch(watched, observer)), true), result);
+    }
+
+    @Test
+    void anObserverSouthOfTheMovedCellAcrossTheZBoundaryWatchesIt() {
+        // The observer's own step is the one that leaves the band here, so the z arithmetic is what finds it.
+        var watched = new Position(-24, 3, -17);
+        var observer = new Position(-24, 3, -16);
+
+        var result = detect(Z, footprint(Set.of(Z), List.of(new Move(new Position(-24, 3, -18), watched)),
+                List.of(), BASE, HEAD), Map.of(observer, "observer-north"));
+
+        assertDetection(new Detection(Status.RESOLVED, List.of(watch(watched, observer)), true), result);
+    }
+
+    @Test
     void publishesNoObserverInputWhenTheObserverWatchesAnotherCell() {
         var result = detect(X, footprint(List.of(new Move(SEAM, new Position(-17, 3, -23))), List.of(), BASE, HEAD),
                 Map.of(ACROSS, "observer-north"));
@@ -205,6 +248,15 @@ class VanillaPistonMoveRuleTest {
     @Test
     void aServerOwnedProposalProceeds() {
         var result = VanillaPistonMoveRule.deferral(WORLD, ledger, 1, footprint(
+                List.of(new Move(SEAM, ACROSS)), List.of(), BASE, HEAD));
+
+        assertEquals(new VanillaPistonMoveRule.Deferral(PROCEED, Set.of(A, B), Set.of(INSTANCE)), result);
+    }
+
+    @Test
+    void aTickZeroIsAccepted() {
+        // The guard refuses a negative tick, and tick zero is a real tick: a server that has just started asks here.
+        var result = VanillaPistonMoveRule.deferral(WORLD, ledger, 0, footprint(
                 List.of(new Move(SEAM, ACROSS)), List.of(), BASE, HEAD));
 
         assertEquals(new VanillaPistonMoveRule.Deferral(PROCEED, Set.of(A, B), Set.of(INSTANCE)), result);
@@ -301,7 +353,8 @@ class VanillaPistonMoveRuleTest {
                 Map.entry("observer-west", observer(Direction.WEST)),
                 Map.entry("observer-east", observer(Direction.EAST)),
                 Map.entry("observer-north", observer(Direction.NORTH)),
-                Map.entry("observer-south", observer(Direction.SOUTH)));
+                Map.entry("observer-south", observer(Direction.SOUTH)),
+                Map.entry("observer-down", observer(Direction.DOWN)));
     }
 
     private static BlockState observer(Direction facing) {

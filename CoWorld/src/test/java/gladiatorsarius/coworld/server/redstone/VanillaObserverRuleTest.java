@@ -34,6 +34,11 @@ class VanillaObserverRuleTest {
     }
 
     @Test
+    void namesTheFamilyWhoseUpdatesItDecides() {
+        assertEquals(Family.UPDATES_OBSERVERS, new VanillaObserverRule(token -> null).family());
+    }
+
+    @Test
     void watchesOrdinaryStoneAcrossNegativeXInTheUpdateDirection() {
         var result = check(EAST, Map.of(WEST_FACE, OBSERVER), Map.of(EAST_FACE, STONE),
                 Direction.EAST, false);

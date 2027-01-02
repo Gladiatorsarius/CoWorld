@@ -44,6 +44,11 @@ class VanillaConductorRuleTest {
     private static Map<String, BlockState> tokens() {
         return Map.ofEntries(
                 Map.entry("stone", Blocks.STONE.defaultBlockState()),
+                Map.entry("note-block", Blocks.NOTE_BLOCK.defaultBlockState()),
+                Map.entry("detector-rail", Blocks.DETECTOR_RAIL.defaultBlockState()),
+                Map.entry("crafter", Blocks.CRAFTER.defaultBlockState()),
+                Map.entry("piston-head", Blocks.PISTON_HEAD.defaultBlockState()),
+                Map.entry("resolved-air", Blocks.AIR.defaultBlockState()),
                 Map.entry("planks", Blocks.OAK_PLANKS.defaultBlockState()),
                 Map.entry("glass", Blocks.GLASS.defaultBlockState()),
                 Map.entry("chest", Blocks.CHEST.defaultBlockState()),
@@ -340,6 +345,51 @@ class VanillaConductorRuleTest {
     }
 
     @Test
+    void aNoteBlockAtTheReceiverReadsTheConductorsWeakPower() {
+        // A note block is a vanilla reactor and not a source, so it is the state that reaches the last answer in reads:
+        // the conductor's weak power is an input it reads.
+        var result = powerPath("torch", "note-block", Answer.flag(true));
+
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
+    }
+
+    @Test
+    void aDetectorRailAtTheReceiverIsASourceThatReadsNothing() {
+        // A detector rail is both a signal source and a reactor, so the source answer has to win: it feeds the
+        // conductor, and composing it as a reactor as well would give the rail the conductor's weak power in return.
+        var result = powerPath("torch", "detector-rail", Answer.flag(true));
+
+        assertDetection(new Detection(Status.RESOLVED, List.of(sourceEdge(ACROSS, SEAM)), true), result);
+    }
+
+    @Test
+    void aCrafterAtTheReceiverReadsTheConductorsWeakPower() {
+        // The crafter is a reactor and not a signal source, so it is another state that reaches the last answer in
+        // reads, beside the note block.
+        var result = powerPath("torch", "crafter", Answer.flag(true));
+
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
+    }
+
+    @Test
+    void aPistonHeadAtTheReceiverReadsTheConductorsWeakPower() {
+        // A piston head is a reactor, is not a signal source and is not one of the mechanisms that read every face, so
+        // it is the state the last two answers in reads decide: a plain block would be inert, and this one is not.
+        var result = powerPath("torch", "piston-head", Answer.flag(true));
+
+        assertDetection(new Detection(Status.RESOLVED, List.of(receiverEdge(SEAM, ACROSS)), true), result);
+    }
+
+    @Test
+    void anAirStateFromTheResolverAtTheReceiverReadsNothing() {
+        // The token is not one of the three air ids, so the receiver loop keeps it; the state it resolves to is air,
+        // and known air reads nothing.
+        var result = powerPath("torch", "resolved-air", Answer.flag(true));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
     void twoTouchingConductorsCarryNothingWithoutASource() {
         var result = detect(X, Map.of(INNER, "stone", SEAM, "stone"), BandFacts.NONE,
                 Map.of(ACROSS, "lamp"), BandFacts.NONE);
@@ -567,4 +617,9 @@ class VanillaConductorRuleTest {
     private static BlockState diode(Block block, Direction facing) {
         return block.defaultBlockState().setValue(DiodeBlock.FACING, facing);
     }
+
+	@Test
+	void namesTheFamilyWhoseUpdatesItDecides() {
+		assertEquals(DependencyRuleRegistry.Family.CONDUCTORS, new VanillaConductorRule(token -> null).family());
+	}
 }

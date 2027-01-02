@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -83,6 +84,130 @@ class CanonicalChunkHasherTest {
 			CanonicalChunkHasher.comparison(canonical(11L, 7L, "other"))));
 	}
 
+	/** The comparison digest of a known canonical is a value of its own: both held spans are fed as zero bytes. */
+	@Test
+	void comparisonDigestIsTheSameValueEveryTime() {
+		assertEquals("010425f25294ca94e413f6f07be66181"
+			+ "78c6bf4954187fc4730676f0e89cfdd3", CanonicalChunkHasher.hex(CanonicalChunkHasher.comparison(canonical(11L, 7L))));
+	}
+
+	/** The member count is what the walk trusts: a member the count does not cover is not one of the root's. */
+	@Test
+	void aCountThatStopsBeforeTheCounterNamesNoHeldField() {
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginCompound("extra");
+		writer.putLong("inhabited_time", 7L);
+		writer.putLong("sub_tick_count", 11L);
+		writer.end();
+		writer.end();
+		byte[] patched = writer.toByteArray();
+		// The root's member count is the four bytes after its tag: one member becomes none, so the walk stops first.
+		patched[4]--;
+
+		assertArrayEquals(CanonicalChunkHasher.hash(patched), CanonicalChunkHasher.comparison(patched),
+			"a walk that stops before the counter has no held field to leave out");
+	}
+
+	/** Only extra's own fields are left out: a root member that shares one of their names is the chunk's own content. */
+	@Test
+	void aRootMemberThatSharesAHeldNameStillCounts() {
+		assertFalse(Arrays.equals(CanonicalChunkHasher.comparison(rootWithHeldName(11L, 7L)),
+			CanonicalChunkHasher.comparison(rootWithHeldName(11L, 8L))),
+			"a held name at the root is not one of extra's fields");
+	}
+
+	private static byte[] rootWithHeldName(long subTickCount, long rootInhabitedTime) {
+		CanonicalWriter writer = new CanonicalWriter().rootCompound();
+		writer.beginCompound("extra");
+		writer.putLong("inhabited_time", 7L);
+		writer.putLong("sub_tick_count", subTickCount);
+		writer.end();
+		writer.putLong("inhabited_time", rootInhabitedTime);
+		writer.end();
+		return writer.toByteArray();
+	}
+
+	/** A value that ends the buffer is a complete value: its length is exactly what the buffer has left. */
+	@Test
+	void aValueThatEndsTheBufferIsSteppedOverNotRefused() {
+		for (byte[] canonical : List.of(
+				encode(w -> w.putString("text", "abc")),
+				encode(w -> w.putLongArray("longs", new long[] {1L, 2L})),
+				encode(w -> w.putByteArray("bytes", new byte[] {1, 2})))) {
+			assertArrayEquals(CanonicalChunkHasher.hash(canonical), CanonicalChunkHasher.comparison(canonical),
+				"a value that ends the buffer walks cleanly and has no counter to leave out");
+		}
+	}
+
+	/** An empty value, a list of one-byte tags and an empty array are all shapes the walk steps over to reach extra. */
+	@Test
+	void anEmptyStringAListOfByteTagsAndAnEmptyArrayAreSteppedOver() {
+		assertArrayEquals(CanonicalChunkHasher.comparison(withShapesBefore(1L)),
+			CanonicalChunkHasher.comparison(withShapesBefore(2L)),
+			"the walk reaches the counter behind an empty string, a list of byte tags and an empty array");
+	}
+
+	private static byte[] withShapesBefore(long subTickCount) {
+		return encode(w -> {
+			w.putString("aab", "");
+			w.beginList("aac");
+			w.addByte((byte) 1);
+			w.addByte((byte) 2);
+			w.end();
+			w.putByteArray("aad", new byte[0]);
+			w.beginList("aae");
+			w.end();
+			w.beginCompound("extra");
+			w.putLong("sub_tick_count", subTickCount);
+			w.end();
+		});
+	}
+
+	/** The canonical bytes of a root the body writes, so a case can place the value it needs last. */
+	private static byte[] encode(java.util.function.Consumer<CanonicalWriter> body) {
+		CanonicalWriter writer = new CanonicalWriter().rootCompound();
+		body.accept(writer);
+		return writer.end().toByteArray();
+	}
+
+	/** A value inside extra that ends the buffer: its length is exactly what the buffer has left, and extra is last. */
+	@Test
+	void aValueInsideTheCounterThatEndsTheBufferIsSteppedOver() {
+		assertArrayEquals(
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(1L, w -> w.putString("text", "abc"))),
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(2L, w -> w.putString("text", "abc"))),
+			"a string that ends the buffer inside extra is stepped over and the counter is still held out");
+
+		assertArrayEquals(
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(1L, w -> {
+				w.beginList("zzz");
+				w.addByte((byte) 1);
+				w.addByte((byte) 2);
+				w.end();
+			})),
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(2L, w -> {
+				w.beginList("zzz");
+				w.addByte((byte) 1);
+				w.addByte((byte) 2);
+				w.end();
+			})),
+			"a list of byte tags whose count is the bytes left is stepped over too");
+
+		assertArrayEquals(
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(1L, w -> w.putLongArray("zzz", new long[] {1L, 2L}))),
+			CanonicalChunkHasher.comparison(withShapeInsideExtra(2L, w -> w.putLongArray("zzz", new long[] {1L, 2L}))),
+			"and so is an array that ends the buffer");
+	}
+
+	private static byte[] withShapeInsideExtra(long subTickCount, java.util.function.Consumer<CanonicalWriter> shape) {
+		return encode(w -> {
+			w.beginCompound("extra");
+			w.putLong("sub_tick_count", subTickCount);
+			shape.accept(w);
+			w.end();
+		});
+	}
+
 	/** A canonical with no such member has nothing to leave out, and is hashed as it stands. */
 	@Test
 	void comparisonHashesACanonicalWithoutTheCountersAsItStands() {
@@ -125,6 +250,10 @@ class CanonicalChunkHasherTest {
 		writer.putByte("aaa", (byte) 1);
 		writer.putString("aab", marker);
 		writer.putIntArray("aac", new int[] {1, 2, 3});
+		writer.putShort("aad", (short) 4);
+		writer.putByteArray("aae", new byte[] {5, 6});
+		writer.putLongArray("aaf", new long[] {7L});
+		writer.beginCompound("aag").putInt("x", 1).end();
 		writer.beginList("aad");
 		writer.addCompound();
 		writer.putLong("deep", 5L);
@@ -135,6 +264,8 @@ class CanonicalChunkHasherTest {
 		writer.addString("minecraft:plains");
 		writer.end();
 		writer.putString("chunk_status", "minecraft:full");
+		// A long inside extra that the comparison does not hold: only the two named fields are left out.
+		writer.putLong("order", 9L);
 		writer.putLong("inhabited_time", inhabitedTime);
 		writer.beginCompound("light");
 		writer.putInt("sections", 0);

@@ -89,7 +89,7 @@ public final class CanonicalChunkHasher {
 	 * cannot leave those fields out then differs and the server sends the chunk, which is the safe direction.
 	 */
 	private static List<int[]> heldSpans(byte[] canonical) {
-		if (canonical.length < 5 || canonical[0] != TAG_COMPOUND) return List.of();
+		if (!hasRootRoom(canonical) || canonical[0] != TAG_COMPOUND) return List.of();
 		var buffer = ByteBuffer.wrap(canonical);
 		buffer.position(1);
 		try {
@@ -134,7 +134,7 @@ public final class CanonicalChunkHasher {
 	/** Reads one member's key length and key, leaving the buffer on that member's tag. Returns where the key started. */
 	private static int skipKey(ByteBuffer buffer) {
 		int length = buffer.getInt();
-		if (length < 0 || length > buffer.remaining()) throw new IllegalArgumentException("invalid key length");
+		if (!fits(length, buffer)) throw new IllegalArgumentException("invalid key length");
 		int start = buffer.position();
 		buffer.position(start + length);
 		return start;
@@ -143,11 +143,18 @@ public final class CanonicalChunkHasher {
 	/** Whether the key at that position is exactly {@code key}, in the UTF-8 bytes the encoding carries. */
 	private static boolean isKey(byte[] canonical, int start, String key) {
 		byte[] wanted = key.getBytes(StandardCharsets.UTF_8);
-		if (canonical.length - start < wanted.length) return false;
 		for (int index = 0; index < wanted.length; index++) {
 			if (canonical[start + index] != wanted[index]) return false;
 		}
 		return true;
+	}
+
+	/**
+	 * Whether the buffer can hold a compound tag and its member count. Fewer than five bytes cannot, and a five-byte
+	 * root can only be a compound with no members, which answers no held spans either way.
+	 */
+	private static boolean hasRootRoom(byte[] canonical) {
+		return canonical.length >= 5;
 	}
 
 	/** Steps over one complete tagged value whose tag has already been read. */
@@ -165,14 +172,14 @@ public final class CanonicalChunkHasher {
 			}
 			case TAG_LIST -> {
 				int elements = buffer.getInt();
-				if (elements < 0 || elements > buffer.remaining()) throw new IllegalArgumentException("list");
+				if (elements < 0 || pastEnd(elements, buffer)) throw new IllegalArgumentException("list");
 				for (int element = 0; element < elements; element++) {
 					skipValue(buffer, buffer.get() & 0xFF);
 				}
 			}
 			case TAG_COMPOUND -> {
 				int members = buffer.getInt();
-				if (members < 0 || members > buffer.remaining()) throw new IllegalArgumentException("compound");
+				if (!fits(members, buffer)) throw new IllegalArgumentException("compound");
 				for (int member = 0; member < members; member++) {
 					skipKey(buffer);
 					skipValue(buffer, buffer.get() & 0xFF);
@@ -182,6 +189,27 @@ public final class CanonicalChunkHasher {
 			case 12 -> skipArray(buffer, Long.BYTES);
 			default -> throw new IllegalArgumentException("unknown tag " + tag);
 		}
+	}
+
+	/**
+	 * Whether a count read from the buffer can fit in what is left of it: a non-negative count no longer than the
+	 * bytes remaining. A count that exactly equals the bytes left is accepted, which is why only the counts that cannot
+	 * end a value come here: a member count and a key length both have their tag and that tag's value behind them, so
+	 * equality there is a malformed value whose next read underflows and the walk answers the same map either way. A
+	 * string, a list or an array can end the value, so those guards stay in the walk where the boundary is a real case.
+	 */
+	private static boolean fits(long count, ByteBuffer buffer) {
+		return count >= 0 && count <= buffer.remaining();
+	}
+
+	/**
+	 * Whether a count runs past the bytes left in the buffer. Equality cannot be reached on a list this walk can step
+	 * over: it reads a tag byte for every element and then that tag's value, so each element costs at least two bytes
+	 * and a count equal to the bytes left is always a truncated list whose next read underflows, which the walk's own
+	 * catch answers with the same map an early throw does.
+	 */
+	private static boolean pastEnd(int count, ByteBuffer buffer) {
+		return count > buffer.remaining();
 	}
 
 	/** Steps over a counted array of fixed-width elements. */

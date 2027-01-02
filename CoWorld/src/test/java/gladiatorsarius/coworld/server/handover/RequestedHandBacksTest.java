@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.server.handover;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import net.minecraft.resources.Identifier;
@@ -113,6 +115,27 @@ class RequestedHandBacksTest {
 		var next = start(31L, requests);
 
 		assertEquals(PER_TICK, next.attempts(), "the drain lost the continuation: " + next);
+	}
+
+	@Test
+	void aStartedHandBackSaysWhichSessionAndHowMuchItMoved() {
+		commitUnits();
+		var requests = new HandBackRequests();
+		requests.request(sessionId);
+		var wasDebug = CoWorldLog.isDebugEnabled();
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			start(30L, requests);
+
+			var started = capture.lines().stream().map(Object::toString)
+				.filter(line -> line.contains("[handover] hand-back started")).toList();
+			assertEquals(1, started.size(), "one drain reports once: " + capture.lines());
+			assertTrue(started.getFirst().contains("session=" + sessionId + " attempts=" + PER_TICK
+				+ " skipped=0 remaining=" + (UNITS - PER_TICK) + " tick=30"),
+				"the drain did not say what it started: " + started.getFirst());
+		} finally {
+			if (!wasDebug) CoWorldLog.configure("info");
+		}
 	}
 
 	/** Commits one unit to the session, from the real server at the given tick. */

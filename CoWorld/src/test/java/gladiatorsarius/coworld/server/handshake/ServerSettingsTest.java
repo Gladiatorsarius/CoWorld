@@ -43,6 +43,17 @@ class ServerSettingsTest {
 	}
 
 	@Test
+	void carriesAnExtraValueAtTheBoundTheWireAccepts() {
+		Properties file = new Properties();
+		file.setProperty("spawn-monsters", "g".repeat(CarriedServerSettings.MAX_VALUE_CHARS));
+
+		Map<String, String> carried = ServerSettings.carried(new DedicatedServerProperties(file), file,
+			java.util.List.of("spawn-monsters"));
+
+		assertEquals("g".repeat(CarriedServerSettings.MAX_VALUE_CHARS), carried.get("spawn-monsters"));
+	}
+
+	@Test
 	void carriesTheExtraKeysTheConfigListsAndDropsEverySecretAmongThem() {
 		Properties file = new Properties();
 		file.setProperty("difficulty", "normal");

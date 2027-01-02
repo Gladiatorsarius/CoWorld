@@ -33,6 +33,11 @@ class VanillaObserverRearNotificationRuleTest {
     }
 
     @Test
+    void namesTheFamilyWhoseUpdatesItDecides() {
+        assertEquals(Family.UPDATES_OBSERVERS, new VanillaObserverRearNotificationRule(token -> null).family());
+    }
+
+    @Test
     void unpoweredObserverNotifiesRearAndAllFiveOtherNeighborsAcrossNegativeX() {
         var result = check(EAST, Map.of(WEST_EDGE, OBSERVER), Map.of(), Direction.WEST, false);
 

@@ -148,6 +148,16 @@ class VanillaRepeaterComparatorRuleTest {
     }
 
     @Test
+    void comparatorRearStopsWhenNeitherStepLeavesTheChunk() {
+        // The rear cell is a conductor and not a container, so the analog branch does not answer first and the two-step
+        // path has to decide for itself: both cells sit in the diode's own chunk, so neither step crosses.
+        var result = evaluate(X, Map.of(ACROSS, comparatorEast, ACROSS_INNER, stone),
+                conductorFact(ACROSS_INNER, Answer.flag(true)));
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
     void repeaterRearIgnoresAContainer() {
         var result = evaluate(X, Map.of(SEAM, chest, ACROSS, repeaterWest), Map.of());
 
@@ -236,6 +246,38 @@ class VanillaRepeaterComparatorRuleTest {
         var result = evaluate(X, Map.of(SEAM, lever, ACROSS, comparatorNorth), Map.of());
 
         assertDetection(new Detection(Status.RESOLVED, List.of(edge(SEAM, ACROSS)), true), result);
+    }
+
+    @Test
+    void aRepeatersClockwiseSideTakesADiodeAcrossTheSeam() {
+        // Every other side case asks the counter-clockwise side of a diode standing in the second chunk. This one asks
+        // the clockwise side of a diode in the first chunk, which is the only way that side leaves the chunk.
+        var result = evaluate(X, Map.of(SEAM, repeaterNorth, ACROSS, repeaterEast), Map.of());
+
+        assertDetection(new Detection(Status.RESOLVED, List.of(edge(ACROSS, SEAM)), true), result);
+    }
+
+    @Test
+    void aComparatorsClockwiseSideReadsADustCellAcrossTheSeam() {
+        // The clockwise twin of comparatorSideReadsADustCellAcrossTheSeam: the diode stands in the first chunk, so its
+        // clockwise side is the one that leaves the chunk, and dust has no output of its own to stand in for the edge.
+        var result = evaluate(X, Map.of(SEAM, comparatorNorth, ACROSS, dust), Map.of());
+
+        assertDetection(new Detection(Status.RESOLVED, List.of(edge(ACROSS, SEAM)), true), result);
+    }
+
+    @Test
+    void comparatorSideIgnoresADiodeThatPointsAway() {
+        var result = evaluate(X, Map.of(SEAM, comparatorNorth, ACROSS, repeaterNorth), Map.of());
+
+        assertEquals(NO_MATCH, result);
+    }
+
+    @Test
+    void comparatorSideIgnoresAnObserverThatPointsAway() {
+        var result = evaluate(X, Map.of(SEAM, comparatorNorth, ACROSS, observerWest), Map.of());
+
+        assertEquals(NO_MATCH, result);
     }
 
     @Test
@@ -419,4 +461,9 @@ class VanillaRepeaterComparatorRuleTest {
     private static <T extends Comparable<T>> String value(Property<T> property, BlockState state) {
         return property.getName(state.getValue(property));
     }
+
+	@Test
+	void namesTheFamilyWhoseUpdatesItDecides() {
+		assertEquals(DependencyRuleRegistry.Family.REPEATERS_COMPARATORS, new VanillaRepeaterComparatorRule(token -> null).family());
+	}
 }

@@ -27,6 +27,14 @@ class CanonicalChunkDeltaTest {
 		new BlockSectionFormat.PaletteEntry("minecraft:stone", new CompoundTag()));
 
 	@Test
+	void refusesARowAboveTheLevelsOwnSections() {
+		// The section count comes from the level's height and not from the rows: 384 blocks are 24 sections, so a row
+		// for section 24 sits above the top of the level and cannot be a row of this chunk.
+		var above = root(section(24, STONE));
+		assertThrows(IllegalArgumentException.class, () -> CanonicalChunkDelta.between(LEVEL, CHUNK, above, above));
+	}
+
+	@Test
 	void identicalRootsDifferNowhere() {
 		assertEquals(List.of(), CanonicalChunkDelta.between(LEVEL, CHUNK, root(section(5, STONE)), root(section(5, STONE))));
 	}

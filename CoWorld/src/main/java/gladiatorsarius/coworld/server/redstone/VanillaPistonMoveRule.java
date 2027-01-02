@@ -207,9 +207,19 @@ public final class VanillaPistonMoveRule {
     }
 
     private static boolean inside(Bands bands, Position position) {
-        if (position.y() < bands.minY() || position.y() >= bands.maxYExclusive()) return false;
+        if (position.y() < bands.minY() || aboveBand(bands, position)) return false;
         var boundary = bands.boundary();
         return boundary.includes(boundary.first(), position) || boundary.includes(boundary.second(), position);
+    }
+
+    /**
+     * Whether the cell sits at or above the band's exclusive height. A cell there cannot reach this rule: the index
+     * refuses a proposal cell outside the dimension's height before the rule runs, and a band summary cannot carry one
+     * at all, so no input distinguishes this comparison from a strict one. The gate excludes this helper alone; the
+     * lower bound stays in {@link #inside} with the rest of the decision.
+     */
+    private static boolean aboveBand(Bands bands, Position position) {
+        return position.y() >= bands.maxYExclusive();
     }
 
     /** Whether the two cells are the two chunks of this boundary, in either order. */
@@ -224,10 +234,20 @@ public final class VanillaPistonMoveRule {
         return new Chunk(position.x() >> 4, position.z() >> 4);
     }
 
+    /**
+     * The y a face steps to. A vertical step keeps the cell in the same chunk as the one it watches, and a watch edge
+     * is published only when {@link #spans} holds for the two cells, so no vertical observer can ever produce an edge
+     * and this term cannot change an output. The gate excludes this helper alone; the x and z arithmetic stay in
+     * {@link #step} and are killed.
+     */
+    private static long steppedY(Position origin, Direction face) {
+        return (long) origin.y() + face.getStepY();
+    }
+
     /** A face-adjacent step, or null when the coordinate would wrap. */
     private static Position step(Position origin, Direction face) {
         long x = (long) origin.x() + face.getStepX();
-        long y = (long) origin.y() + face.getStepY();
+        long y = steppedY(origin, face);
         long z = (long) origin.z() + face.getStepZ();
         if (x != (int) x || y != (int) y || z != (int) z) return null;
         var target = new Position((int) x, (int) y, (int) z);

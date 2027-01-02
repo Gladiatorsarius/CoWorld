@@ -71,7 +71,10 @@ public final class VanillaDirectedSignalRule implements Rule {
 
             var source = BandSteps.state(bands, cell.getValue(), resolver);
             var output = outputAcross(bands, source, towardSource);
-            if (output == Output.NONE) continue;
+            // Only an answer that says it emits may emit: ACROSS is the source's own signal crossing the seam, and
+            // UNMODELLED is the refusal that says this rule cannot vouch for the source. Anything else - including an
+            // answer this rule never produces - is not a signal and stops here.
+            if (output != Output.ACROSS && output != Output.UNMODELLED) continue;
 
             // Paired seam columns are face adjacent and within the representable chunk range.
             var to = new Position(from.x() + across.getStepX(), from.y(), from.z() + across.getStepZ());

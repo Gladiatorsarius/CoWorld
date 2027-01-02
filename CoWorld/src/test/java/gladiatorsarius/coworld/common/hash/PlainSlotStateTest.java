@@ -77,6 +77,27 @@ class PlainSlotStateTest {
 	}
 
 	@Test
+	void anIdOfExactlyTheLimitIsAccepted() {
+		// The limit is a maximum, not an exclusive bound: a state string of exactly the documented length is carried.
+		var id = "s".repeat(ResidentChangeRecord.MAX_STATE_CHARS);
+
+		assertEquals(id, new PlainSlotState(id).id());
+	}
+
+	@Test
+	void aPairWhoseFirstStateIsNotPlainIsRefused() {
+		// Glowstone is a solid block, so the heightmap classes match and the plain check is the one that has to refuse.
+		assertThrows(IllegalArgumentException.class, () -> PlainSlotState.requirePair(
+			Blocks.GLOWSTONE.defaultBlockState(), Blocks.STONE.defaultBlockState()));
+	}
+
+	@Test
+	void aPairWhoseSecondStateIsNotPlainIsRefused() {
+		assertThrows(IllegalArgumentException.class, () -> PlainSlotState.requirePair(
+			Blocks.STONE.defaultBlockState(), Blocks.GLOWSTONE.defaultBlockState()));
+	}
+
+	@Test
 	void refusesToCheckNothing() {
 		assertThrows(NullPointerException.class, () -> PlainSlotState.of(null));
 		assertThrows(NullPointerException.class, () -> PlainSlotState.requirePair(null, Blocks.STONE.defaultBlockState()));

@@ -7,6 +7,7 @@ import net.minecraft.world.level.ChunkPos;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -92,6 +93,15 @@ class SubServerChunkRandomsTest {
 		assertFalse(randoms.holds(NETHER, CHUNK));
 		assertEquals(state(41L, 7), randoms.capture(DIMENSION, List.of(CHUNK)).get(CHUNK),
 			"a release in one dimension must not touch the other's stream");
+	}
+
+	@Test
+	void heldChunksNamesEveryHeldPositionByDimension() {
+		var randoms = new SubServerChunkRandoms();
+		randoms.adopt(DIMENSION, CHUNK, state(41L, 7));
+		randoms.adopt(NETHER, OTHER, state(42L, 9));
+
+		assertEquals(Map.of(DIMENSION, List.of(CHUNK), NETHER, List.of(OTHER)), randoms.heldChunks());
 	}
 
 	@Test

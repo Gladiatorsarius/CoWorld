@@ -60,6 +60,32 @@ class ScheduledTickClockTest {
 	}
 
 	@Test
+	void aZeroDeltaAnswersTheSameBytesAndLeavesTheInputAlone() {
+		byte[] snapshot = root(DUE_LOGICAL, DUE_LOGICAL + 1L);
+
+		byte[] same = ScheduledTickClock.shifted(snapshot, 0L, LIMITS);
+
+		assertArrayEquals(snapshot, same, "a root already on the clock keeps its bytes, without a decode to prove it");
+		assertTrue(snapshot != same, "and the answer is the caller's own copy, not the array it handed in");
+	}
+
+	@Test
+	void aRootWithNoTicksKeepsItsOwnBytesEvenWhenTheDeltaIsNotZero() {
+		// Nothing to move is a different answer from a moved root: the caller gets its own bytes back, unencoded.
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginList("block_ticks");
+		writer.end();
+		writer.beginList("fluid_ticks");
+		writer.end();
+		byte[] empty = writer.end().toByteArray();
+
+		byte[] same = ScheduledTickClock.shifted(empty, -OFFSET, LIMITS);
+
+		assertArrayEquals(empty, same, "a root with no due times cannot move, so its bytes are already the answer");
+		assertTrue(empty != same, "and the answer is a copy, not the caller's array");
+	}
+
+	@Test
 	void aCaptureOnTheChildClockIsReportedAtItsLogicalTick() {
 		byte[] captured = root(CHILD + 7L, CHILD + 8L);
 

@@ -25,6 +25,25 @@ class NativeScheduledTickBoundaryTest {
 	}
 
 	@Test
+	void resolvesItsAccessorsOnceAndRefusesUntilItHas() throws AdapterAccessor.Mismatch {
+		var world = new LevelTicks<String>(ignored -> true);
+		var chunk = new LevelChunkTicks<String>();
+		world.addContainer(POS, chunk);
+		NativeScheduledTickBoundary.reset();
+		try {
+			var refused = assertThrows(IllegalStateException.class,
+				() -> NativeScheduledTickBoundary.requireConsistent(POS, world, chunk));
+			assertEquals("scheduled tick boundary accessors unavailable", refused.getMessage(),
+				"a check before the accessors are resolved must say so instead of reading an unset field");
+			NativeScheduledTickBoundary.verify();
+			assertDoesNotThrow(() -> NativeScheduledTickBoundary.requireConsistent(POS, world, chunk),
+				"one verify must be enough for every check after it");
+		} finally {
+			NativeScheduledTickBoundary.verify();
+		}
+	}
+
+	@Test
 	void acceptsEmptyRegisteredContainer() {
 		var world = new LevelTicks<String>(ignored -> true);
 		var chunk = new LevelChunkTicks<String>();

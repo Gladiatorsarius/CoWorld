@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.handover;
 
 import gladiatorsarius.coworld.common.protocol.HandoverPackets;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import gladiatorsarius.coworld.common.types.TransferUnit;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
@@ -82,6 +83,24 @@ class LocalSourceTest {
 			new java.util.UUID(0L, 5L)), 1L)));
 
 		assertFalse(source.holding(11L));
+	}
+
+	@Test
+	void aCommitForAnAttemptThisSourceNeverHeldIsNotConsumed() {
+		assertFalse(source.accept(new HandoverPackets.Commit(99L, new HandoverPackets.OwnerRef(
+			new java.util.UUID(0L, 5L)), 1L)), "a commit for nothing this source held is not this source's to consume");
+	}
+
+	@Test
+	void aStopSaysWhichAttemptStoppedAndHowMuchItHeld() {
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			source.accept(new HandoverPackets.Stop(14L, UNIT));
+
+			var lines = capture.lines().stream().map(Object::toString)
+				.filter(line -> line.contains("[handover] source stopped")).toList();
+			assertEquals(1, lines.size(), "a stop is reported once: " + capture.lines());
+			assertTrue(lines.getFirst().contains("attempt=14"), "the line does not name the attempt: " + lines.getFirst());
+		}
 	}
 
 	@Test
