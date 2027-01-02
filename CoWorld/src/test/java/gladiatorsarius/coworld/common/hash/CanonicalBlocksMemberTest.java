@@ -8,11 +8,13 @@ import net.minecraft.world.level.LevelHeightAccessor;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The byte comparison a per-tick chunk delta answers from, and the decode a chunk that moved still owes.
@@ -107,6 +109,295 @@ class CanonicalBlocksMemberTest {
 		assertFalse(CanonicalBlocksMember.identical(notARoot, notARoot));
 		assertThrows(IllegalArgumentException.class,
 			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, notARoot, notARoot, DIMENSION, LIMITS));
+	}
+
+	/**
+	 * The walk skips values by their own tag and length, so a member of every tag type ahead of the one it compares
+	 * must not shift it: the same section list under a decorated root compares equal to the plain one.
+	 */
+	@Test
+	void everyTagTypeAheadOfTheMemberIsSkipped() {
+		var decorated = envelope(blocks(section(5, STONE)));
+		decorated.putByte("a1", (byte) 1);
+		decorated.putShort("a2", (short) 2);
+		decorated.putInt("a3", 3);
+		decorated.putLong("a4", 4L);
+		decorated.putFloat("a5", 5f);
+		decorated.putDouble("a6", 6d);
+		decorated.putByteArray("a7", new byte[]{1, 2});
+		decorated.putString("a8", "text");
+		decorated.putIntArray("a9", new int[]{3});
+		decorated.putLongArray("b0", new long[]{4L});
+		decorated.put("b1", new ListTag());
+		decorated.put("b2", new CompoundTag());
+		var plain = envelope(blocks(section(5, STONE)));
+
+		assertTrue(CanonicalBlocksMember.identical(encode(decorated), encode(plain)),
+			"the walk skips every tag type before the member it compares");
+	}
+
+	/** A value nested deeper than the reader's own limit is not walked, so nothing is claimed for it. */
+	@Test
+	void aValueNestedPastTheWalkLimitIsNotCompared() {
+		var deep = new CompoundTag();
+		var current = deep;
+		for (int level = 0; level < 130; level++) {
+			var next = new CompoundTag();
+			current.put("n", next);
+			current = next;
+		}
+		var decorated = envelope(blocks(section(5, STONE)));
+		decorated.put("a0", deep);
+		byte[] encoded = encode(decorated);
+
+		assertFalse(CanonicalBlocksMember.identical(encoded, encoded),
+			"a member this walk cannot skip is reported as unknown");
+	}
+
+	/** A root that carries the member beside another member still compares: the walk steps over the first one. */
+	@Test
+	void aRootWithAnotherMemberBesideItCompares() {
+		byte[] root = hex("0a000000020000000161030000000100000006626c6f636b7309000000010a00000000");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** Bytes after the last member are not this walk's business: the count says where the root ends. */
+	@Test
+	void bytesAfterTheLastMemberAreIgnored() {
+		byte[] root = hex("0a0000000100000006626c6f636b7309000000010a0000000000");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A root whose member is not a list is declined, whatever its bytes say. */
+	@Test
+	void aMemberThatIsNotAListIsNotCompared() {
+		byte[] root = hex("0a0000000100000006626c6f636b730300000001");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A root that does not carry the member at all is declined. */
+	@Test
+	void aRootWithoutTheMemberIsNotCompared() {
+		byte[] root = hex("0a0000000100000001610300000001");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A root too short to hold a header, or not a compound, is declined before anything is read. */
+	@Test
+	void aRootWithoutACompoundHeaderIsNotCompared() {
+		assertFalse(CanonicalBlocksMember.identical(hex("0a"), hex("0a")));
+		assertFalse(CanonicalBlocksMember.identical(hex("0a000000"), hex("0a000000")));
+		assertFalse(CanonicalBlocksMember.identical(hex("0300000001"), hex("0300000001")));
+	}
+
+	/** A member count that is negative or longer than the root is declined. */
+	@Test
+	void aMemberCountTheBytesCannotHoldIsNotCompared() {
+		assertFalse(CanonicalBlocksMember.identical(hex("0affffffff"), hex("0affffffff")));
+		assertFalse(CanonicalBlocksMember.identical(hex("0a00000009" + "00000001610300000001"),
+			hex("0a00000009" + "00000001610300000001")));
+	}
+
+	/** A member header that does not fit, or a key length that is negative or runs past the root, is declined. */
+	@Test
+	void aMemberKeyTheBytesCannotHoldIsNotCompared() {
+		assertFalse(CanonicalBlocksMember.identical(hex("0a000000010000"), hex("0a000000010000")));
+		assertFalse(CanonicalBlocksMember.identical(hex("0a00000001ffffffff"),
+			hex("0a00000001ffffffff")));
+		assertFalse(CanonicalBlocksMember.identical(hex("0a0000000100000009626c6f636b73"),
+			hex("0a0000000100000009626c6f636b73")));
+	}
+
+	/** A value that ends before its own tag says it does is declined, whatever type it claims to be. */
+	@Test
+	void aTruncatedValueBeforeTheMemberIsNotCompared() {
+		for (int tag = 1; tag <= 12; tag++) {
+			byte[] root = blocksRoot("0000000161" + String.format("%02x", tag));
+			assertFalse(CanonicalBlocksMember.identical(root, root), "truncated tag " + tag);
+		}
+	}
+
+	/** A count or length the bytes cannot hold, on a value the walk has to step over, is declined. */
+	@Test
+	void aCountTheBytesCannotHoldBeforeTheMemberIsNotCompared() {
+		for (String tag : new String[] {"07", "08", "0b", "0c"}) {
+			byte[] sized = blocksRoot("0000000161" + tag + "ffffffff");
+			assertFalse(CanonicalBlocksMember.identical(sized, sized), "negative length, tag " + tag);
+			byte[] tooLong = blocksRoot("0000000161" + tag + "00000005" + "0102");
+			assertFalse(CanonicalBlocksMember.identical(tooLong, tooLong), "length past the root, tag " + tag);
+		}
+		for (String tag : new String[] {"09", "0a"}) {
+			byte[] negative = blocksRoot("0000000161" + tag + "ffffffff");
+			assertFalse(CanonicalBlocksMember.identical(negative, negative), "negative count, tag " + tag);
+			byte[] tooMany = blocksRoot("0000000161" + tag + "00000005" + "0300000001");
+			assertFalse(CanonicalBlocksMember.identical(tooMany, tooMany), "count past the root, tag " + tag);
+		}
+	}
+
+	/** A compound the walk steps over has its own member keys checked like the root's. */
+	@Test
+	void aCompoundMemberKeyTheBytesCannotHoldIsNotCompared() {
+		byte[] negative = blocksRoot("0000000161" + "0a" + "00000001" + "ffffffff");
+		assertFalse(CanonicalBlocksMember.identical(negative, negative));
+		byte[] tooLong = blocksRoot("0000000161" + "0a" + "00000001" + "00000009" + "62");
+		assertFalse(CanonicalBlocksMember.identical(tooLong, tooLong));
+	}
+
+	/** The member's own list is walked to its end, and one element short is a root this walk declines. */
+	@Test
+	void aListElementThatDoesNotFitIsNotCompared() {
+		byte[] root = hex("0a0000000100000006626c6f636b7309000000020a00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A fixed-width value ending at the root's last byte is complete, and the member behind it is still found. */
+	@Test
+	void aFixedWidthValueEndingAtTheRootsLastByteCompares() {
+		byte[] root = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000002"
+			+ "0a00000000" + "03" + "00000001");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A value that ends exactly at the root's last byte is a complete value, not one that runs past it. */
+	@Test
+	void aValueEndingAtTheRootsLastByteCompares() {
+		byte[] root = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000002"
+			+ "0a00000000" + "07" + "00000002" + "0102");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A root whose only member is the one compared still finds it. */
+	@Test
+	void aRootWithOnlyTheMemberCompares() {
+		byte[] root = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000001" + "0a00000000");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A root that is not a compound is declined, and the member inside it is never claimed as the one compared. */
+	@Test
+	void aRootThatIsAListIsNotCompared() {
+		byte[] root = hex("09" + "00000001" + "00000006626c6f636b73" + "09" + "00000001" + "0a00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** An empty key is a key like any other: it is compared against the member's name and stepped over. */
+	@Test
+	void anEmptyKeyBeforeTheMemberStillCompares() {
+		byte[] root = hex("0a00000002" + "00000000" + "0300000001" + "00000006626c6f636b73"
+			+ "0900000001" + "0a00000000");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A value nested exactly as deep as the reader allows is still walked over. */
+	@Test
+	void aValueNestedAtTheWalkLimitIsSkipped() {
+		byte[] root = blocksRoot("0000000161" + nestedCompound(127));
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** One level past that is not walked, so the member behind it is not claimed. */
+	@Test
+	void aValueNestedPastTheWalkLimitIsRefused() {
+		byte[] root = blocksRoot("0000000161" + nestedCompound(128));
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A member that ends exactly at the root's last byte has no value, so there is nothing to compare. */
+	@Test
+	void aMemberThatEndsAtTheRootIsNotCompared() {
+		byte[] root = hex("0a00000001" + "00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A value cut inside its own four-byte header, with nothing behind it, is declined rather than read. */
+	@Test
+	void aValueCutInsideItsHeaderIsNotCompared() {
+		for (String tag : new String[] {"07", "09", "0a"}) {
+			byte[] root = blocksRoot("0000000161" + tag + "0000");
+			assertFalse(CanonicalBlocksMember.identical(root, root), "cut header, tag " + tag);
+		}
+	}
+
+	/** A zero length is a value of no bytes, not a value that is missing. */
+	@Test
+	void aZeroLengthValueBeforeTheMemberIsSkipped() {
+		byte[] root = blocksRoot("0000000161" + "07" + "00000000");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A length past the end of the root is declined even when it is the largest one there is. */
+	@Test
+	void aLengthPastTheRootIsNotCompared() {
+		byte[] root = blocksRoot("0000000161" + "07" + "7fffffff");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A tag the format does not define ends the walk. */
+	@Test
+	void anUndefinedTagBeforeTheMemberIsNotCompared() {
+		for (String tag : new String[] {"00", "0d"}) {
+			byte[] root = blocksRoot("0000000161" + tag + "00000000");
+			assertFalse(CanonicalBlocksMember.identical(root, root), "undefined tag " + tag);
+		}
+	}
+
+	/** A member count the bytes cannot hold is declined however its four bytes are made up. */
+	@Test
+	void aMemberCountWithANonZeroHighByteIsNotCompared() {
+		byte[] root = hex("0a" + "00010001" + "00000006626c6f636b73" + "09" + "00000001" + "0a00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A key length the bytes cannot hold is declined, not read as the zero a truncated read would give. */
+	@Test
+	void aKeyLengthPastTheRootIsNotCompared() {
+		byte[] root = hex("0a00000002" + "01000000" + "0300000001"
+			+ "00000006626c6f636b73" + "0900000001" + "0a00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** Two roots whose blocks lists differ by one row are not the same member. */
+	@Test
+	void blocksListsOfDifferentLengthsAreNotEqual() {
+		byte[] one = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000001" + "0a00000000");
+		byte[] two = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000002" + "0a00000000" + "0a00000000");
+
+		assertFalse(CanonicalBlocksMember.identical(one, two));
+		assertFalse(CanonicalBlocksMember.identical(two, one));
+	}
+
+	/** A value that is {@code levels} compounds deep, each holding one member called n. */
+	private static String nestedCompound(int levels) {
+		StringBuilder value = new StringBuilder("0a00000000");
+		for (int level = 0; level < levels; level++) {
+			value.insert(0, "0a00000001" + "00000001" + "6e");
+		}
+		return value.toString();
+	}
+
+	private static byte[] hex(String value) {
+		return HexFormat.of().parseHex(value);
+	}
+
+	private static byte[] blocksRoot(String precedingMember) {
+		return hex("0a00000002" + precedingMember + "00000006626c6f636b7309000000010a00000000");
 	}
 
 	private static ListTag blocks(CompoundTag... sections) {

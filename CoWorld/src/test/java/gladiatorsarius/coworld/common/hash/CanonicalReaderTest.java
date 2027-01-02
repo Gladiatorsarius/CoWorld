@@ -6,8 +6,10 @@ import org.junit.jupiter.api.Test;
 import java.util.HexFormat;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CanonicalReaderTest {
 	private static final CanonicalReader.Limits LIMITS = new CanonicalReader.Limits(4096, 64, 128);
@@ -27,6 +29,65 @@ class CanonicalReaderTest {
 		var rewritten = new CanonicalWriter().rootCompound();
 		CanonicalNbt.putAll(root, rewritten);
 		assertArrayEquals(input, rewritten.end().toByteArray());
+	}
+
+	/** Each limit's own smallest value is valid, and the depth ceiling is 128 rather than 127. */
+	@Test
+	void theLimitsAcceptTheirOwnBoundaries() {
+		assertDoesNotThrow(() -> new CanonicalReader.Limits(1, 1, 1));
+		assertDoesNotThrow(() -> new CanonicalReader.Limits(1, 128, 1),
+			"the documented depth ceiling is itself allowed");
+		assertThrows(IllegalArgumentException.class, () -> new CanonicalReader.Limits(0, 1, 1));
+		assertThrows(IllegalArgumentException.class, () -> new CanonicalReader.Limits(1, 0, 1));
+		assertThrows(IllegalArgumentException.class, () -> new CanonicalReader.Limits(1, 129, 1));
+		assertThrows(IllegalArgumentException.class, () -> new CanonicalReader.Limits(1, 1, 0));
+	}
+
+	/** A payload exactly as long as the budget allows is accepted, not refused by one byte. */
+	@Test
+	void aPayloadOfExactlyTheAllowedLengthIsAccepted() {
+		byte[] input = new CanonicalWriter().rootCompound().putByte("b", (byte) 1).end().toByteArray();
+
+		CompoundTag root = CanonicalReader.decodeRoot(input,
+			new CanonicalReader.Limits(input.length, 8, 16));
+
+		assertEquals((byte) 1, root.getByte("b").orElseThrow());
+	}
+
+	/** A declared count is measured against the bytes left by dividing, so an oversized one is a count fault. */
+	@Test
+	void aCountLargerThanTheRemainingBytesIsRefusedAsACount() {
+		byte[] input = new CanonicalWriter().rootCompound().putIntArray("a", new int[]{1}).end().toByteArray();
+		input[14] = 2;
+
+		var failure = assertThrows(IllegalArgumentException.class,
+			() -> CanonicalReader.decodeRoot(input, LIMITS));
+
+		assertTrue(failure.getMessage().endsWith("invalid count"), failure.getMessage());
+	}
+
+	/** An element of a list is one level deeper than the list, so a nesting through it can pass the limit. */
+	@Test
+	void aCompoundInsideAListCountsTheListsLevel() {
+		byte[] input = new CanonicalWriter().rootCompound().beginList("l").addCompound()
+			.beginCompound("nested").end().end().end().end().toByteArray();
+
+		assertThrows(IllegalArgumentException.class,
+			() -> CanonicalReader.decodeRoot(input, new CanonicalReader.Limits(128, 3, 16)),
+			"the compound inside the list is deeper than the caller allows");
+		assertDoesNotThrow(() -> CanonicalReader.decodeRoot(input, new CanonicalReader.Limits(128, 4, 16)),
+			"the same input is read one level deeper");
+	}
+
+	/** A list holds exactly the elements it declares, no more. */
+	@Test
+	void aListHoldsExactlyItsElements() {
+		byte[] input = new CanonicalWriter().rootCompound().beginList("l").addInt(1).addInt(2).end().end()
+			.toByteArray();
+
+		CompoundTag root = CanonicalReader.decodeRoot(input, LIMITS);
+
+		assertEquals(2, root.getList("l").orElseThrow().size());
 	}
 
 	@Test
