@@ -75,10 +75,15 @@ class ConsolidationWholeSetCompositionTest {
     }));
     private final ConsolidationDriver consolidation = new ConsolidationDriver(ledger, 4);
     /** Whether the west border's own cell holds a link across its seam. */
-    private boolean linked;
+    private boolean joined;
+    /** Whether the east border's own cell holds a link across its seam. */
+    private boolean settled = true;
+    /** The chunk whose side of a border this server cannot read, if any. */
+    private Chunk unreadable;
     private final BorderBandCaptureDriver driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
-            (server, request, tokens) -> Optional.of(new Summary(request.dimension(), request.boundary(),
-                    request.chunk(), request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT,
+            (server, request, tokens) -> request.chunk().equals(unreadable) ? Optional.empty()
+                : Optional.of(new Summary(request.dimension(), request.boundary(), request.chunk(),
+                    request.revision(), request.rules(), MIN_Y, MIN_Y + HEIGHT,
                     states(request.boundary(), request.chunk()))));
 
     @Test
@@ -86,16 +91,16 @@ class ConsolidationWholeSetCompositionTest {
         wire();
         // EAST is handed over before this server ever loads it, so its first revision is stamped with the generation
         // the ledger granted and the sample needs no re-stamp of a member this border does not touch.
-        offloadEastToAlice();
+        offload(EAST);
         track();
         driver.tick(null);
         assertEquals(Status.RESOLVED, topology.status(DIMENSION, JOIN), "the west border reads apart at first");
-        assertEquals(Status.RESOLVED, topology.status(DIMENSION, SET), "the east border reads as one set");
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, SET), "the east border reads connected, so MID and EAST are one set");
         assertTrue(consolidation.holds().isEmpty(), "a set of two that one session owns spans no owner");
 
         // The wire lands in WEST's band, which is a block change in that chunk: the trigger revises the chunk and
         // marks the boundaries it belongs to.
-        linked = true;
+        joined = true;
         driver.revise(DIMENSION, WEST);
         driver.markDirty(DIMENSION, WEST);
         driver.tick(null);
@@ -115,6 +120,61 @@ class ConsolidationWholeSetCompositionTest {
                 consolidation.boundaryChanged(topology, dimension, boundary, first, second, TICK));
     }
 
+    @Test
+    void aBorderThatSplitsASetOfThreeHoldsThePartThatSpansOwners() {
+        wire();
+        // MID and EAST are one session's before this server loads them, so both are stamped at the generation the
+        // ledger granted; WEST stays the real server's.
+        offload(MID, EAST);
+        track();
+        joined = true;
+        driver.tick(null);
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, JOIN), "the west border reads connected");
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, SET), "the east border reads connected");
+        assertTrue(consolidation.holds().isEmpty(), "one set of three, and nothing has split it");
+
+        // The link across the east border goes, which is a block change in MID's band: the set becomes WEST and MID
+        // together, EAST alone, and only the pair spans owners.
+        settled = false;
+        driver.revise(DIMENSION, MID);
+        driver.markDirty(DIMENSION, MID);
+        driver.tick(null);
+
+        assertEquals(1, consolidation.holds().size(), "the split leaves a pair spanning the real server and a session");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, MID).chunks()),
+            "the hold is on the part of the split that spans owners, not on the whole set it came from");
+    }
+
+    @Test
+    void aJoinBesideASetWhoseSeamIsNotProvenHoldsNothing() {
+        wire();
+        offload(MID, EAST);
+        track();
+        // EAST's side of the east border cannot be read, so that seam keeps no verdict and the set MID is in cannot be
+        // proven: a join beside it must not be classified on evidence this server does not hold.
+        unreadable = EAST;
+        driver.tick(null);
+        assertEquals(Status.MISSING, topology.status(DIMENSION, SET), "the unread side leaves the east border unproven");
+
+        joined = true;
+        driver.revise(DIMENSION, WEST);
+        driver.markDirty(DIMENSION, WEST);
+        driver.tick(null);
+
+        assertTrue(consolidation.holds().isEmpty(), "an unproven set beside the join is not classified as a set");
+    }
+
+    private void offload(Chunk... chunks) {
+        var unit = unit(chunks);
+        var offer = ledger.offer(unit, INSTANCE, ALICE, TICK).orElseThrow();
+        assertTrue(ledger.ready(offer, ALICE, boundary(unit, 0), TICK + 1));
+        assertTrue(ledger.requestStop(offer, true, TICK + 2));
+        var stopped = new FinalState(unit.chunks().stream().collect(Collectors.toMap(position -> position,
+            position -> 0L)), boundary(unit, 1), new UUID(0, offer.id()));
+        assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, TICK + 3));
+        ledger.destinationInstalled(offer, ALICE, stopped, TICK + 3).orElseThrow();
+    }
+
     private void track() {
         driver.observe(DIMENSION, MIN_Y, HEIGHT, WEST);
         driver.observe(DIMENSION, MIN_Y, HEIGHT, MID);
@@ -123,23 +183,13 @@ class ConsolidationWholeSetCompositionTest {
 
     /** What one side of one boundary holds: the pin cell where the seam link sits, and nothing else. */
     private Map<Position, String> states(Boundary boundary, Chunk chunk) {
-        if (boundary.equals(JOIN) && chunk.equals(WEST) && linked) {
+        if (boundary.equals(JOIN) && chunk.equals(WEST) && joined) {
             return Map.of(WEST_PIN, LINK);
         }
-        if (boundary.equals(SET) && chunk.equals(MID)) {
+        if (boundary.equals(SET) && chunk.equals(MID) && settled) {
             return Map.of(MID_PIN, LINK);
         }
         return Map.of();
-    }
-
-    private void offloadEastToAlice() {
-        var unit = unit(EAST);
-        var offer = ledger.offer(unit, INSTANCE, ALICE, TICK).orElseThrow();
-        assertTrue(ledger.ready(offer, ALICE, boundary(unit, 0), TICK + 1));
-        assertTrue(ledger.requestStop(offer, true, TICK + 2));
-        var stopped = new FinalState(Map.of(pos(EAST), 0L), boundary(unit, 1), new UUID(0, offer.id()));
-        assertTrue(ledger.sourceStopped(offer, INSTANCE, stopped, TICK + 3));
-        ledger.destinationInstalled(offer, ALICE, stopped, TICK + 3).orElseThrow();
     }
 
     private static OwnershipLedger.Boundary boundary(TransferUnit unit, long completed) {

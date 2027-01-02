@@ -248,9 +248,13 @@ public final class BorderBandCaptureDriver {
      * both bands holding summaries nobody will re-read.
      */
     public void recapture(String dimension, Boundary boundary) {
-        revise(dimension, boundary.first());
-        revise(dimension, boundary.second());
-        markDirty(dimension, boundary);
+        for (var chunk : new Chunk[]{boundary.first(), boundary.second()}) {
+            revise(dimension, chunk);
+            // A re-stamp drops this chunk's side of all four of its boundaries, and a boundary left with a dropped side
+            // and no mark never resolves again. Both chunks are marked, so every seam the re-read dropped is queued
+            // again instead of waiting for a block change to notice it.
+            markDirty(dimension, chunk);
+        }
     }
 
     /** How many boundaries are waiting; a debug counter for the tick line. */
