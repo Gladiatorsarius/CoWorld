@@ -278,24 +278,87 @@ if (pitestShardIndex < 0 || pitestShardIndex >= pitestShardCount) {
 // The first list read below fixes the package set every shard is cut from, so both lists are cut the same way
 // whatever order they name their packages in. A list that names a package the classes list does not is a mistake
 // that would silently drop its tests from every shard, so it stops the build instead.
-// The deal is by weight, not by name: the packages are ordered by how many gate entries name them, heaviest first,
-// ties by name so the order is the same on every run. A package gated by a wildcard counts once however many classes
-// it covers, so this is an improvement and not an even split: the longest shard carries 37% of the gate here against
-// 66% under the alphabetical three-way deal, and common.protocol, 20.5% of the gate on its own, is dealt as light.
+// The deal is by weight, and the weight is how much work a package is: the source lines of the classes its entries
+// cover. PIT's time tracks the mutants it has to run, and mutants track statements, so lines are the measure that costs
+// nothing to keep current - it is read from the source tree on every run, where a table of mutant counts would rot the
+// first time a class grew. Counting gate entries instead - which is what this did before - made a package gated by a
+// single wildcard look light however much it carried: common.protocol is a fifth of the gate behind one entry, and the
+// longest shard ran 22 to 31 minutes against 3 to 10 for the others.
+// A package's weight is the lines of the entries that sit in it, not of the entries under it: an entry is dealt with
+// its own package once, so counting a package's subtree as well would count those classes twice and sort a small
+// package with a large subtree above a large one.
+// The packages are dealt heaviest first, ties by name so the order is the same on every run, and each goes to the
+// shard carrying the least so far. Round-robin over the same weights cannot level them - it gives the first shard the
+// heaviest package plus a sixth of the rest - and this still puts every package, and so every gated class, in exactly
+// one shard.
 def pitestGatePackages = null
+def pitestShardOfPackage = null
+def pitestEntryLines = { String entry ->
+	def path = entry.replace('.', '/')
+	def files
+	if (entry.endsWith('*')) {
+		def dir = path.substring(0, path.lastIndexOf('/'))
+		def prefix = path.substring(path.lastIndexOf('/') + 1, path.length() - 1)
+		files = fileTree(dir: "src/main/java/${dir}", include: "${prefix}*.java").files
+	} else {
+		files = [file("src/main/java/${path}.java")]
+	}
+	def total = 0
+	files.each { file ->
+		if (!file.isFile()) {
+			return
+		}
+		def inComment = false
+		file.readLines().each { line ->
+			def trimmed = line.trim()
+			if (!trimmed) {
+				return
+			}
+			if (inComment) {
+				if (trimmed.contains('*/')) {
+					inComment = false
+				}
+				return
+			}
+			if (trimmed.startsWith('/*')) {
+				if (!trimmed.contains('*/')) {
+					inComment = true
+				}
+				return
+			}
+			if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
+				return
+			}
+			total++
+		}
+	}
+	return total
+}
 def pitestShard = { List list ->
 	def packages = list.collect { it.substring(0, it.lastIndexOf('.')) }.unique()
 	if (pitestGatePackages == null) {
-		def weight = packages.collectEntries { pkg -> [(pkg): list.count { it.startsWith(pkg + '.') }] }
+		def weight = packages.collectEntries { pkg -> [(pkg): 0] }
+		list.each { entry ->
+			def pkg = entry.substring(0, entry.lastIndexOf('.'))
+			weight[pkg] = weight[pkg] + pitestEntryLines(entry)
+		}
 		pitestGatePackages = packages.sort { a, b -> weight[a] == weight[b] ? a <=> b : weight[b] <=> weight[a] }
+		def load = new int[pitestShardCount]
+		pitestShardOfPackage = [:]
+		pitestGatePackages.each { pkg ->
+			def lightest = 0
+			for (int index = 1; index < pitestShardCount; index++) {
+				if (load[index] < load[lightest]) {
+					lightest = index
+				}
+			}
+			pitestShardOfPackage[pkg] = lightest
+			load[lightest] += weight[pkg]
+		}
 	} else if (!packages.every { pitestGatePackages.contains(it) }) {
 		throw new GradleException("the gate names a package the classes list does not: ${packages - pitestGatePackages}")
 	}
-	def wanted = []
-	for (int index = 0; index < pitestGatePackages.size(); index++) {
-		if (index % pitestShardCount == pitestShardIndex) wanted << pitestGatePackages[index]
-	}
-	return list.findAll { entry -> wanted.contains(entry.substring(0, entry.lastIndexOf('.'))) }
+	return list.findAll { entry -> pitestShardOfPackage[entry.substring(0, entry.lastIndexOf('.'))] == pitestShardIndex }
 }
 
 pitest {
