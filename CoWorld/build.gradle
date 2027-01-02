@@ -560,8 +560,8 @@ pitest {
 	// only decides how much room the private buffer has: it is only ever appended to, toByteArray copies exactly the
 	// root's own range, and a capacity that already holds the bytes is left alone, so no mutant of it can change a
 	// written value - the one that would refuse to grow throws in the next append instead of producing bytes.
-	// writeEmptyCompound writes an empty compound's zero count over bytes a fresh buffer already holds as zero, and the
-	// buffer is never rewound; its call stays gated, and the empty-compound test kills the call's removal.
+	// writeEmptyCompound is not excluded: closing a compound moves its bytes down and rewinds the write position, so an
+	// empty compound can land on bytes an earlier one left behind, and its own count write is observable.
 	// rememberKeys bounds the encoded-key cache at four thousand and ninety-six distinct keys, which is only ever a
 	// saving: an unremembered key is rebuilt, duplicate keys are still refused by comparing the bytes, and ordering
 	// reads the bytes too. Two writer decisions were deleted rather than excluded, because they were dead: a list's
@@ -642,7 +642,7 @@ pitest {
 	// the publication claim handed to finishIf: publication leaves ACTIVE only in retire(), which sets RETIRED and then
 	// the closed flag that makes partOnWriteThread return before finishIf, so the mutant differs only inside retire()'s
 	// own window between its two compares, which the single-threaded write queue cannot hold open for a test.
-	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers', 'insideRoundingEnvelope', 'standing', 'aboveBand', 'steppedY', 'neitherStepCrosses', 'hasRegisteredBlockContainer', 'requireScheduledTickBoundary', 'fits', 'hasCompoundRoom', 'hasRootRoom', 'needsWidePalette', 'isRefusedPair', 'restoreFlagAtPausedTickTail', 'publication', 'layerBytes', 'throughGate', 'lambda$throughGate$0', 'publicationSwapped', 'insideLightRange', 'timeElapsed', 'nothingGranted', 'moreBytes', 'claimPreparation', 'takePendingPreparations', 'reportCacheStatus', 'lambda$partOnWriteThread$0', 'readRecordAnotherWriterWon', 'forceToDisk', 'spaceBelow', 'deleteContainerQuietly', 'ensureCapacity', 'writeEmptyCompound', 'installContext']
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers', 'insideRoundingEnvelope', 'standing', 'aboveBand', 'steppedY', 'neitherStepCrosses', 'hasRegisteredBlockContainer', 'requireScheduledTickBoundary', 'fits', 'hasCompoundRoom', 'hasRootRoom', 'needsWidePalette', 'isRefusedPair', 'restoreFlagAtPausedTickTail', 'publication', 'layerBytes', 'throughGate', 'lambda$throughGate$0', 'publicationSwapped', 'insideLightRange', 'timeElapsed', 'nothingGranted', 'moreBytes', 'claimPreparation', 'takePendingPreparations', 'reportCacheStatus', 'lambda$partOnWriteThread$0', 'readRecordAnotherWriterWon', 'forceToDisk', 'spaceBelow', 'deleteContainerQuietly', 'ensureCapacity', 'installContext']
 	// installContext is the live seam of the prune: it reads a ServerLevel and builds the context the walk asks, and
 	// its only logic - which identities the handover carries - is the extracted rule carried(...), tested directly.
 	// A unit test cannot build a level, so the factory is excluded rather than left to survive as a mutant.

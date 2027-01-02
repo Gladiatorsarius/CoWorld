@@ -14,6 +14,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CanonicalWriterTest {
+	/**
+	 * An empty compound that closes over bytes an earlier one left behind still states its own count: closing moves a
+	 * compound's bytes down and rewinds the write position, so the bytes it lands on are not necessarily zero.
+	 */
+	@Test
+	void anEmptyCompoundAfterAMovedOneStatesItsOwnCount() {
+		assertEncodes("0a00000002" + "0000000161"
+			+ "0a000000020000000178030000000100000001790300000002"
+			+ "0000000162" + "0a00000000", writer -> {
+			writer.beginCompound("a");
+			writer.putInt("x", 1);
+			writer.putInt("y", 2);
+			writer.end();
+			writer.beginCompound("b");
+			writer.end();
+		});
+	}
+
 	@Test
 	void writesByteTagAndValue() {
 		assertEncodes("0a000000010000000176017f", writer -> writer.putByte("v", (byte) 0x7f));

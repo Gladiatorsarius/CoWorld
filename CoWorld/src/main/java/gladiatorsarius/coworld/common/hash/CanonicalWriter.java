@@ -458,9 +458,10 @@ public final class CanonicalWriter {
 	}
 
 	/**
-	 * Makes room for {@code end} bytes. Only the buffer's capacity changes: the array is private, nothing reads past
-	 * the value's own range, and a capacity that already holds {@code end} bytes is left alone, so how the capacity
-	 * gets there is invisible to the bytes written.
+	 * Makes room for {@code end} bytes. Only the array's capacity changes: it is private, nothing reads past the value
+	 * being written, and a capacity that already holds {@code end} bytes is left alone, so how the capacity gets there
+	 * is invisible to the bytes written. Closing a compound moves its bytes down and rewinds the write position, so
+	 * the bytes a later value lands on may be anything; capacity says nothing about them.
 	 */
 	private void ensureCapacity(int end) {
 		if (end <= buffer.length) {
