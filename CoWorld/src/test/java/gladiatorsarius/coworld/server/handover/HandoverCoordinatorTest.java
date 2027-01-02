@@ -565,6 +565,105 @@ class HandoverCoordinatorTest {
 		}
 	}
 
+	/** An abort still waiting for a source that then goes away is dropped and said out loud. */
+	@Test
+	void anAbandonedAbortIsSaidOutLoud() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.expire(TIMEOUT);
+		assertEquals(1, coordinator.pendingAborts().size());
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.abandon(SERVER, TIMEOUT + 1L);
+
+			assertEquals("INFO", log.only("[handover] abort abandoned attempt=" + offer.id() + " source="),
+				"the abandoned confirmation is said out loud");
+			assertTrue(coordinator.pendingAborts().isEmpty(), "and it is no longer retried");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** An attempt whose destination session is gone is announced with the role that went away. */
+	@Test
+	void anAbandonedDestinationIsSaidOutLoud() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			coordinator.abandon(CLIENT, 2L);
+
+			assertEquals("INFO", log.only("[handover] attempt abandoned because its destination session is gone"
+				+ " attempt=" + offer.id() + " destination="), "the abandonment names the attempt and the role");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A confirmed abort is said out loud and stops being retried. */
+	@Test
+	void aConfirmedAbortIsSaidOutLoud() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.expire(TIMEOUT);
+		assertEquals(1, coordinator.pendingAborts().size());
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(SERVER, new HandoverPackets.AbortApplied(offer.id()), TIMEOUT + 1L);
+
+			assertTrue(log.has("INFO", "[handover] abort applied attempt=" + offer.id() + " tick=" + (TIMEOUT + 1L)),
+				"the confirmation is said out loud");
+			assertTrue(coordinator.pendingAborts().isEmpty(), "and nothing is retried any more");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A confirmation that never comes is retried and, after enough tries, reported once with its cause. */
+	@Test
+	void anAbortThatNeverConfirmsIsReportedOnce() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.expire(TIMEOUT);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			long now = TIMEOUT;
+			for (int i = 0; i < HandoverCoordinator.ABORT_REPORT_AFTER_RETRIES; i++) {
+				now += HandoverCoordinator.ABORT_RETRY_TICKS;
+				coordinator.expire(now);
+			}
+
+			assertFalse(log.has("INFO", "[handover] abort unconfirmed attempt=" + offer.id()),
+				"nothing is reported before enough tries have failed");
+			assertTrue(log.has("INFO", "[handover] abort retry attempt=" + offer.id() + " tick=" + now),
+				"every try is said at debug");
+
+			now += HandoverCoordinator.ABORT_RETRY_TICKS;
+			coordinator.expire(now);
+
+			assertEquals("INFO", log.only("[handover] abort unconfirmed attempt=" + offer.id()),
+				"the retry is reported once it has failed enough times");
+
+			now += HandoverCoordinator.ABORT_RETRY_TICKS;
+			coordinator.expire(now);
+			assertEquals("INFO", log.only("[handover] abort unconfirmed attempt=" + offer.id()),
+				"and it is not reported again on the next tick");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
 	/** A stop that is sent is announced with the role it went to and the tick it went at. */
 	@Test
 	void aSentStopIsAnnounced() {
