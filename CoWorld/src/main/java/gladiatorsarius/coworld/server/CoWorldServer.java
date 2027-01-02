@@ -2614,11 +2614,12 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			var level = server.getLevel(net.minecraft.resources.ResourceKey.create(
 				net.minecraft.core.registries.Registries.DIMENSION, dimension));
 			if (level == null) return java.util.List.of();
+			// The chunk-scoped reader the capture already uses: a full-height box around the chunk, then exact chunk
+			// membership, which is cheaper than a level-wide predicate scan and is the shape this codebase already
+			// trusts for "the entities of this chunk".
 			var identities = new java.util.ArrayList<UUID>();
-			for (var entity : level.getEntities(
-					net.minecraft.world.level.entity.EntityTypeTest.forClass(net.minecraft.world.entity.Entity.class),
-					candidate -> !candidate.isRemoved() && candidate.chunkPosition().equals(chunk)
-						&& !(candidate instanceof net.minecraft.world.entity.player.Player))) {
+			for (var entity : new gladiatorsarius.coworld.server.sync.ServerChunkEntities().entities(level, chunk)) {
+				if (entity.isRemoved()) continue;
 				identities.add(entity.getUUID());
 			}
 			return java.util.List.copyOf(identities);

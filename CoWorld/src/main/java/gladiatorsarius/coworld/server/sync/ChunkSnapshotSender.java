@@ -371,6 +371,15 @@ public final class ChunkSnapshotSender {
 				if (member == null) continue;
 				var identities = identitiesOf.apply(member);
 				if (identities != null) members.addAll(identities);
+				// A unit that has grown past the bound is not named at all: the snapshot then says nothing about its
+				// members, which is the behaviour of a sender that knows none, and the install keeps the refusal it had
+				// rather than throwing inside the tick. Dropped items, experience orbs and arrows count towards this,
+				// so the bound is a real one and not a mob count.
+				if (members.size() > SnapshotPackets.MAX_UNIT_MEMBERS) {
+					CoWorldLog.info("[sync] unit names more members than a snapshot may carry members={} bound={}"
+						+ " chunk={},{}", members.size(), SnapshotPackets.MAX_UNIT_MEMBERS, chunk.x(), chunk.z());
+					return List.of();
+				}
 			}
 			return List.copyOf(members);
 		}

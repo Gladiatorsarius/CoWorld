@@ -507,10 +507,6 @@ public final class SnapshotEntityRestore {
 	}
 
 	/**
-	 * How many entities this chunk's own lookup holds that this snapshot does not carry. A player is not part of a
-	 * chunk's entity set, the same rule the removal set and the comparison apply.
-	 */
-	/**
 	 * One identity a member's saved state names, resolved the way the adapter requires: against the members this restore
 	 * has already staged, and against destination entities that are staying.
 	 *
@@ -531,6 +527,10 @@ public final class SnapshotEntityRestore {
 		return inLevel;
 	}
 
+	/**
+	 * How many entities this chunk's own lookup holds that this snapshot does not carry. A player is not part of a
+	 * chunk's entity set, the same rule the removal set and the comparison apply.
+	 */
 	private static int uncarried(ServerLevel level, ChunkPos position, java.util.Set<UUID> memberIds) {
 		var count = 0;
 		for (Entity candidate : level.getEntities(EntityTypeTest.forClass(Entity.class),

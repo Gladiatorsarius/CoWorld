@@ -76,10 +76,6 @@ public final class ServerChunkSnapshotChain {
 		BackgroundSyncQueue.PlayerSample sampleOf(UUID session, long completedTick);
 
 		/**
-		 * The chunks this session holds an active offer for in one dimension: the unit it is preparing. Those come
-		 * first in its plan, because nothing can be prepared before their snapshots arrive.
-		 */
-		/**
 		 * The chunk set of each unit this session is preparing in one dimension, which a snapshot names as its unit's
 		 * members. A session that tracks no units answers empty, and its snapshots then say nothing about their unit.
 		 */
@@ -96,6 +92,10 @@ public final class ServerChunkSnapshotChain {
 			return List.of();
 		}
 
+		/**
+		 * The chunks this session holds an active offer for in one dimension: the unit it is preparing. Those come
+		 * first in its plan, because nothing can be prepared before their snapshots arrive.
+		 */
 		default List<ChunkPos> preparing(UUID session, Identifier dimension) {
 			return List.of();
 		}
