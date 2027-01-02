@@ -115,6 +115,40 @@ class WorldRootsTest {
 			WorldRoot.whole(WorldRoot.STATISTICS, save.resolve("stats"), true))));
 	}
 
+
+	@Test
+	void rejectsAMissingLastWorldRootKind() throws Exception {
+		Path save = save();
+
+		assertThrows(IllegalArgumentException.class, () -> new WorldRoots(List.of(
+			WorldRoot.entries(WorldRoot.WORLD, save, List.of("level.dat"), true),
+			WorldRoot.whole(WorldRoot.DATAPACKS, save.resolve("datapacks"), true),
+			WorldRoot.whole(WorldRoot.PLAYERS, save.resolve("players"), true),
+			WorldRoot.whole(WorldRoot.ADVANCEMENTS, save.resolve("advancements"), true))),
+			"the statistics root is required like every other kind");
+	}
+
+	@Test
+	void forSaveRefusesAWorldSaveThatIsAFile() throws Exception {
+		Path file = temp.resolve("world-file");
+		Files.writeString(file, "not a directory");
+
+		var refusal = assertThrows(SyncFailure.class, () -> WorldRoots.forSave(file));
+		assertEquals("world save is not a plain directory: " + file,
+			refusal.getMessage(), "a save that is a file is refused before its level.dat is looked for");
+	}
+
+	@Test
+	void forSaveRefusesAPlayerDataDirectoryThatIsAFile() throws Exception {
+		Path save = save();
+		Files.delete(save.resolve("players"));
+		Files.writeString(save.resolve("players"), "not a directory");
+
+		var refusal = assertThrows(SyncFailure.class, () -> WorldRoots.forSave(save));
+		assertEquals("player data is not a plain directory: " + save.resolve("players"),
+			refusal.getMessage(), "a player data file is refused as a directory");
+	}
+
 	@Test
 	void rejectsADuplicateWorldRoot() throws Exception {
 		Path save = save();
