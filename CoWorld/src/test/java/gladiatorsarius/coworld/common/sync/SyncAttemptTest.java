@@ -1173,9 +1173,11 @@ class SyncAttemptTest {
 	}
 
 	/** Whether the write thread is parked inside the pin registry, which is the window this test needs to hold open. */
-	private static boolean awaitParkedInPinRegistry() throws InterruptedException {
-		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-		while (System.nanoTime() < deadline) {
+	private static boolean awaitParkedInPinRegistry() {
+		// A bounded spin on a thread state, not a wait on the clock: the writer is already past its receipt check when
+		// this is called, so it is on its way into the registry and the observation lands in the first few dumps. A
+		// timed wait here is what let the window close unfelt under load, and a test may not sleep (TestingRulesTest).
+		for (int attempt = 0; attempt < 1_000; attempt++) {
 			for (var entry : Thread.getAllStackTraces().entrySet()) {
 				if (entry.getKey().getState() != Thread.State.BLOCKED) {
 					continue;
@@ -1187,7 +1189,7 @@ class SyncAttemptTest {
 					}
 				}
 			}
-			Thread.sleep(5);
+			Thread.onSpinWait();
 		}
 		return false;
 	}
