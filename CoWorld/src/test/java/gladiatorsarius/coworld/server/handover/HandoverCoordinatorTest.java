@@ -171,6 +171,81 @@ class HandoverCoordinatorTest {
 		assertEquals(0, coordinator.inFlight(null));
 	}
 
+	/** A delivery that finds no peer says so, and the line names the role it could not reach. */
+	@Test
+	void aDeliveryWithNoPeerSaysWhy() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		peers.remove(SERVER);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+			assertTrue(log.has("INFO", "[handover] refused attempt=" + offer.id()
+				+ " reason=no peer for the target role target=INSTANCE"), "the line names the role it could not reach");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A peer that throws on delivery says so too, rather than the failure passing silently. */
+	@Test
+	void aPeerThatThrowsSaysWhy() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		peers.put(SERVER, payload -> {
+			throw new IllegalStateException("peer failed");
+		});
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+			assertTrue(log.has("INFO", "[handover] refused attempt=" + offer.id() + " reason=delivery failed"),
+				"the failure is said out loud, not swallowed");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** An offer that is skipped because the destination already refused the unit says so, and says why. */
+	@Test
+	void aSkippedOfferSaysWhy() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.InstallRefused(offer.id(), OVERWORLD, CHUNK.x(), CHUNK.z(),
+			0L, "install REFUSED_ENTITIES"), 1L);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			assertTrue(coordinator.begin(UNIT, SERVER, CLIENT, 2L).isEmpty());
+
+			assertEquals("INFO", log.only("[handover] offer skipped unit="));
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** An attempt abandoned because its destination is gone is announced, so an operator sees why it stopped. */
+	@Test
+	void anAbandonedAttemptSaysWhy() {
+		connect(SERVER);
+		connect(CLIENT);
+		coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			coordinator.abandon(CLIENT, 1L);
+
+			assertEquals("INFO", log.only("[handover] attempt abandoned because its destination session is gone"));
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
 	/** A delivery with no peer for the role it must reach ends the attempt instead of waiting for a stop it cannot send. */
 	@Test
 	void aDeliveryWithNoPeerEndsTheAttempt() {
