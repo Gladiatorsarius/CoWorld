@@ -973,8 +973,13 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          for _ in $(seq 1 55); do
-            sleep 60
+          # Twenty seconds, not sixty: the job exits on the first poll that finds every sibling finished, so a
+          # one-minute poll keeps this runner alive up to a minute after the run's real work ended. Measured
+          # 2026-01-02: on a compile_only dispatch the run is build (91s) plus this job, and with the minute poll
+          # it was still holding a runner at 128s. The window is unchanged - 165 polls of twenty seconds is the
+          # same fifty-five minutes - and three API reads a minute instead of one costs nothing.
+          for _ in $(seq 1 165); do
+            sleep 20
             gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
               --jq '.jobs[] | [.name, .status, (.started_at // "-")] | @tsv' > /tmp/jobs.tsv
             now=$(date +%s)
