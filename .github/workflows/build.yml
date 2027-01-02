@@ -963,7 +963,11 @@ jobs:
     # client-gametest and gametest 1800, everything else 900 - so a healthy job is never touched. Its own ceiling has
     # to outlast the longest job it watches, so it is seventy against the mutation job's sixty-five. This job lives
     # exactly as long as the run and exits as soon as every sibling has finished.
-    if: ${{ always() }}
+    # Push events only: a stalled push blocks a release, which is the path that matters, while a stalled pull request
+    # reads pending and is superseded by the next push within minutes - which is what every long PR run tonight did.
+    # The one real stall of the night was a job-level rerun, which this job never covered anyway. Scoping it to pushes
+    # also stops it from inheriting mutation's length on every PR run.
+    if: ${{ always() && github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     permissions:
