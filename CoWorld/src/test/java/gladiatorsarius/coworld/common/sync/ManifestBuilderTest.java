@@ -56,6 +56,32 @@ class ManifestBuilderTest {
 		assertEquals(4, snapshot.manifest().get(1).rootKind());
 	}
 
+
+	@Test
+	void rootKindOrderWinsOverPathOrder() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp);
+		Fixtures.write(roots.root(4).base(), "a.jar", "a");
+		Fixtures.write(roots.root(2).base(), "z.txt", "z");
+
+		ExecutionSnapshot snapshot = new ManifestBuilder().build(roots);
+
+		assertEquals(List.of("z.txt", "a.jar"), paths(snapshot), "the root kind decides before the path does");
+	}
+
+	@Test
+	void aSecondBuildReusesTheRememberedDigest() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp);
+		Fixtures.write(roots.root(2).base(), "a.txt", "a");
+		var cache = new ManifestHashCache();
+		var first = new ManifestBuilder(cache).build(roots);
+
+		var second = new ManifestBuilder(cache).build(roots);
+
+		assertTrue(cache.size() >= 1, "the first build remembered the file's digest");
+		assertArrayEquals(first.manifest().getFirst().sha256(), second.manifest().getFirst().sha256(),
+			"the remembered digest is the one the manifest carries");
+	}
+
 	@Test
 	void allowsTheSameRelativePathInDifferentRoots() throws Exception {
 		SelectedRoots roots = Fixtures.roots(temp);

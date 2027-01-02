@@ -151,19 +151,21 @@ class WorldPartStreamTest {
 	void aPlanRefusesAHeldListItCouldNotHaveReceived() throws Exception {
 		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "level.dat", 10L));
 
+		assertEquals("invalid held entry index", assertThrows(IllegalArgumentException.class,
+			() -> WorldPartStream.plan(manifest, new WorldHave(new int[] {1}, new long[] {0L}), 32)).getMessage());
 		assertThrows(IllegalArgumentException.class,
-			() -> WorldPartStream.plan(manifest, new WorldHave(new int[] {1}, new long[] {0L}), 32));
-		assertThrows(IllegalArgumentException.class, () -> WorldPartStream.plan(manifest, new WorldHave(new int[] {-1}, new long[] {0L}), 32));
+			() -> WorldPartStream.plan(manifest, new WorldHave(new int[] {-1}, new long[] {0L}), 32));
 	}
 
 	@Test
 	void aPlanRefusesAPartSizeTheWireCannotCarry() throws Exception {
 		WorldManifest manifest = manifest(entry(WorldRoot.WORLD, "level.dat", 10L));
 
-		assertThrows(IllegalArgumentException.class, () -> WorldPartStream.plan(manifest, WorldHave.none(), 0));
-		assertThrows(IllegalArgumentException.class,
+		assertEquals("invalid part size", assertThrows(IllegalArgumentException.class,
+			() -> WorldPartStream.plan(manifest, WorldHave.none(), 0)).getMessage());
+		assertEquals("invalid part size", assertThrows(IllegalArgumentException.class,
 			() -> WorldPartStream.plan(manifest, WorldHave.none(),
-				gladiatorsarius.coworld.common.protocol.SyncPackets.MAX_PART_BYTES + 1));
+				gladiatorsarius.coworld.common.protocol.SyncPackets.MAX_PART_BYTES + 1)).getMessage());
 	}
 
 	@Test

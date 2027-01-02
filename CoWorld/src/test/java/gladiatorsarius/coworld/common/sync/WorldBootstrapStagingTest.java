@@ -123,6 +123,38 @@ class WorldBootstrapStagingTest {
 			() -> WorldBootstrapStaging.capture(roots, IDENTITY, () -> 42L, store(), -1L));
 	}
 
+
+	@Test
+	void aZeroAllowanceIsRefusedByTheAllowanceRuleNotTheArgumentRule() throws Exception {
+		WorldRoots roots = WorldRoots.forSave(save());
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> WorldBootstrapStaging.capture(roots, IDENTITY, () -> 42L, store(), 0L));
+
+		assertEquals(SyncPackets.REJECT_INSUFFICIENT_ALLOWANCE, failure.reason(),
+			"a zero allowance is a valid argument that the data does not fit");
+	}
+
+	@Test
+	void aZeroSaveGenerationIsACompletedOne() throws Exception {
+		try (WorldBootstrapStaging staging = WorldBootstrapStaging.capture(
+				WorldRoots.forSave(save()), IDENTITY, () -> 0L, store(), LIMIT)) {
+			assertEquals(0L, staging.generation(), "generation zero is completed like any other");
+		}
+	}
+
+	@Test
+	void anAllowanceEqualToTheStoredBytesIsEnough() throws Exception {
+		Path save = save();
+		long bytes = new ManifestBuilder().buildWorld(WorldRoots.forSave(save)).totalStoredBytes();
+
+		try (WorldBootstrapStaging staging = WorldBootstrapStaging.capture(
+				WorldRoots.forSave(save), IDENTITY, () -> 42L, store(), bytes)) {
+			assertEquals(bytes, staging.manifest().totalStoredBytes(),
+				"an allowance exactly equal to the stored bytes is enough");
+		}
+	}
+
 	@Test
 	void refusesACaptureWithoutACompletedSaveGeneration() throws Exception {
 		Path store = store();

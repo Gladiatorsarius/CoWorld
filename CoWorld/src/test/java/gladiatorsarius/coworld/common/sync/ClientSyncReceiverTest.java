@@ -15,6 +15,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -36,12 +37,17 @@ class ClientSyncReceiverTest {
 		SyncAdmission admission = new SyncAdmission(manifest.sessionId(),
 			new ExecutionSource(roots));
 
+		assertNull(receiver.manifest(), "no manifest is held before one arrives");
+		assertFalse(receiver.isComplete(), "and nothing is complete before one arrives");
 		receiver.onManifest(manifest);
+		assertEquals(manifest, receiver.manifest());
+		assertFalse(receiver.isComplete(), "a manifest alone does not complete the transfer");
 		admission.begin(manifest);
 		SyncFilePart part;
 		while ((part = admission.nextPart()) != null) {
 			receiver.onPart(part);
 		}
+		assertTrue(receiver.isComplete(), "every part has arrived");
 		Path published = receiver.finish();
 
 		assertTrue(admission.sendingComplete());
