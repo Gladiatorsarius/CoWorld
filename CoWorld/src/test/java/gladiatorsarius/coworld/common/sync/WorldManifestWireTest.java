@@ -53,6 +53,20 @@ class WorldManifestWireTest {
 			wire.manifest().stream().map(SyncPackets.WorldManifestEntry::rootKind).toList());
 	}
 
+
+	@Test
+	void entriesOfOneRootKindAreSortedByTheirUnsignedPathBytes() {
+		var unsorted = new WorldManifest(List.of(
+			entry(WorldRoot.WORLD, "region/r.0.0.mca", 1L, (byte) 1),
+			entry(WorldRoot.WORLD, "level.dat", 1L, (byte) 2)), List.of(), 2L);
+
+		var wire = WorldManifestWire.forSession(unsorted, SESSION, SERVER, WORLD, 1L);
+
+		assertEquals(List.of("level.dat", "region/r.0.0.mca"),
+			wire.manifest().stream().map(SyncPackets.WorldManifestEntry::path).toList(),
+			"two entries of one root kind are ordered by their path bytes");
+	}
+
 	@Test
 	void aDifferentSaveGenerationIsADifferentRevision() {
 		var captured = new WorldManifest(List.of(entry(WorldRoot.WORLD, "level.dat", 1L, (byte) 1)), List.of(), 1L);
