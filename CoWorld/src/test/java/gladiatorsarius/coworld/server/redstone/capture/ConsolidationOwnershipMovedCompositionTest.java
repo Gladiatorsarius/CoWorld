@@ -226,6 +226,32 @@ class ConsolidationOwnershipMovedCompositionTest {
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
     }
 
+    @Test
+    void aRefusedReservationIsNotADecision() {
+        wire();
+        track();
+        driver.tick(null);
+
+        // The chunk moves, and another unit's ordinary attempt already reserves it: the reservation for the moved set
+        // cannot be granted, which is a refusal, not a decision - a hold over a different set leaves this one split.
+        offload(EAST);
+        ledger.offer(unit(EAST), ALICE, INSTANCE, TICK + 30).orElseThrow();
+        driver.tick(null);
+
+        assertEquals(0, setChanges, "the handover changed no connectivity, so the topology reported no change");
+        assertTrue(consolidation.holds().isEmpty(), "a refused reservation is not a hold");
+
+        // The competing attempt ends, and the entry the refused report left behind reports again.
+        ledger.expire(TICK + 41);
+        driver.markDirty(DIMENSION, BORDER);
+        for (int tick = 0; tick < 4 && consolidation.holds().isEmpty(); tick++) {
+            driver.tick(null);
+        }
+
+        assertEquals(1, consolidation.holds().size(), "the set is held once the member is free");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
+    }
+
     /** Hands a chunk back to the real server, which is a second committed move of the same chunk. */
     private void handBack(Chunk... chunks) {
         move(ALICE, INSTANCE, 2, chunks);
