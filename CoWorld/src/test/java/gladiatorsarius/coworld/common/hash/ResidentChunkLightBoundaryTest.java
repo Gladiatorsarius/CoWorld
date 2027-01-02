@@ -256,6 +256,25 @@ class ResidentChunkLightBoundaryTest {
 			"the published layer is captured under its section and light type: " + named);
 	}
 
+
+	@Test
+	void aPublishedLayerWithOtherBytesIsNoTailToWaitFor() {
+		var engine = engine();
+		var chunk = new ChunkPos(3, -4);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var published = new DataLayer();
+		published.set(1, 2, 3, 12);
+		var other = new DataLayer();
+		other.set(1, 2, 3, 11);
+		engine.updateSectionStatus(section, false);
+		engine.queueSectionData(LightLayer.BLOCK, section, published);
+		engine.runLightUpdates();
+
+		assertEquals(ResidentChunkLightBoundary.Publication.BYTES_DIFFER,
+			ResidentChunkLightBoundary.publication(engine, chunk, rows(section, LightLayer.BLOCK, other)),
+			"the engine published other bytes: no later tail changes that");
+	}
+
 	private static ListTag rows(SectionPos section, LightLayer layer, DataLayer data) {
 		var row = new CompoundTag();
 		row.putInt("y", section.y() * 16);
