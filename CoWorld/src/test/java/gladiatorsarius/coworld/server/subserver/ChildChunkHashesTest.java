@@ -1,6 +1,8 @@
 package gladiatorsarius.coworld.server.subserver;
 
 import gladiatorsarius.coworld.common.handover.HashRelay;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import gladiatorsarius.coworld.common.protocol.RejoinPackets;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -93,6 +95,7 @@ class ChildChunkHashesTest {
 	 */
 	@Test
 	void anAnswerAskedForInSeveralMessagesClosesAtTheReplyBoundInsteadOfThrowing() {
+		final int ASKED = HashRelay.MAX_CHUNKS + 5;
 		var first = new ArrayList<HashRelay.Ask>();
 		for (int i = 0; i < HashRelay.MAX_CHUNKS; i++) {
 			var position = new ChunkPos(i, 0);
@@ -110,14 +113,31 @@ class ChildChunkHashesTest {
 		hashes.accept(new HashRelay.Request(OVERWORLD, first), 1, () -> 0L);
 		hashes.accept(new HashRelay.Request(OVERWORLD, second), 1, () -> 0L);
 
-		for (int tick = 0; tick < 400 && replies.isEmpty(); tick++) {
-			hashes.tick(tick, replies::add, Long.MAX_VALUE, () -> 0L);
-		}
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			for (int tick = 0; tick < 400 && replies.isEmpty(); tick++) {
+				hashes.tick(tick, replies::add, Long.MAX_VALUE, () -> 0L);
+			}
 
-		assertEquals(1, replies.size(), "the answer closes once at the bound instead of throwing: " + replies);
-		assertEquals(HashRelay.MAX_CHUNKS, replies.getFirst().chunks().size(),
-			"the reply carries the bound and no more; the chunks left out are the real server's to send");
-		assertEquals(0, hashes.held(), "nothing stays held for chunks the reply left out");
+			assertEquals(1, replies.size(), "the answer closes once at the bound instead of throwing: " + replies);
+			assertEquals(HashRelay.MAX_CHUNKS, replies.getFirst().chunks().size(),
+				"the reply carries the bound and no more; the chunks left out are the real server's to send");
+			assertEquals(0, hashes.held(), "nothing stays held for chunks the reply left out");
+
+			// The count on the line is what tells an operator how much the bound cost, so it has to be the chunks the
+			// reply leaves out. Counted from everything still waiting and unprobed, it included the chunk that reached
+			// the bound - which the reply does carry - and overstated the loss by one to two chunks.
+			var closed = capture.lines().stream()
+				.filter(line -> line.message().contains("reason=full"))
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("the close at the bound was not logged: " + capture.lines()));
+			int dropped = Integer.parseInt(closed.message().replaceAll(".*dropped=(\\d+).*", "$1"));
+			assertEquals(ASKED - HashRelay.MAX_CHUNKS, dropped,
+				"the line counts the chunks the reply leaves out, not the one that reached the bound: "
+					+ closed.message());
+		} finally {
+			CoWorldLog.configure("normal");
+		}
 	}
 
 	@Test

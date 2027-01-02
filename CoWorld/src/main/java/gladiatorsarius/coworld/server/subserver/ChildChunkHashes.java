@@ -309,6 +309,7 @@ public final class ChildChunkHashes {
 		// A copy of the key set, because a dimension that finishes inside this loop is removed from the map: iterating
 		// the live entry set and removing from it throws, and with two dimensions in flight that is the child's tick
 		// down rather than one dimension finishing.
+		dimensions:
 		for (Identifier dimension : new java.util.ArrayList<>(answers.keySet())) {
 			Answer answer = answers.get(dimension);
 			if (answer == null) continue;
@@ -355,7 +356,6 @@ public final class ChildChunkHashes {
 					}
 				}
 			}
-			boolean closed = false;
 			var still = new java.util.ArrayDeque<ChunkPos>(answer.waiting.size());
 			var unexamined = new ArrayList<ChunkPos>();
 			for (ChunkPos position : answer.waiting) {
@@ -400,9 +400,10 @@ public final class ChildChunkHashes {
 					// HashRelay.java:114 from this method, the child dead, and the client's way-out answer never
 					// arriving. The chunks still waiting are released and left out, which is what an absent chunk gets:
 					// the real server sends them.
+					// The answer and its holds are gone from both maps, so the tail's own bookkeeping must not run on
+					// them: leave the dimension the way the deadline path does.
 					closeAnswer(dimension, answer, holding, "full", sends);
-					closed = true;
-					break;
+					continue dimensions;
 				}
 			}
 			answer.waiting.clear();
@@ -410,7 +411,7 @@ public final class ChildChunkHashes {
 			// allowance on chunks that have not been tried instead of on the same head again.
 			unexamined.addAll(still);
 			answer.waiting.addAll(unexamined);
-			if (!closed && answer.waiting.isEmpty() && answer.unprobed.isEmpty()) {
+			if (answer.waiting.isEmpty() && answer.unprobed.isEmpty()) {
 				// Everything asked for is answered: one reply, and this dimension is done. The proven chunks are released
 				// only now, with the reply in the sender's hands.
 				releaseProven(dimension, answer, holding);
@@ -432,14 +433,23 @@ public final class ChildChunkHashes {
 	 */
 	private void closeAnswer(Identifier dimension, Answer answer, Map<ChunkPos, Held> holding, String reason,
 			Sends sends) {
+		// A position the reply already carries is not one this close drops: its digest was taken at an earlier tail and
+		// its hold ends with the reply, in releaseProven. Counted as dropped, the line overstated the cost by the chunk
+		// the bound was reached on - and on the full path the chunk that reached the bound is always still in waiting.
+		var carried = new java.util.HashSet<ChunkPos>();
+		for (HashRelay.Held proven : answer.chunks) {
+			carried.add(new ChunkPos(proven.x(), proven.z()));
+		}
 		int dropped = 0;
 		for (ChunkPos position : new ArrayList<>(answer.waiting)) {
+			if (carried.contains(position)) continue;
 			source.release(dimension, position);
 			holding.remove(position);
 			dropped++;
 		}
 		answer.waiting.clear();
 		for (ChunkPos position : new ArrayList<>(answer.unprobed.keySet())) {
+			if (carried.contains(position)) continue;
 			source.forget(dimension, position);
 			dropped++;
 		}
