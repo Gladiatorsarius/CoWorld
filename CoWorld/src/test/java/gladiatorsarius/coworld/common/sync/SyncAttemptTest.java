@@ -52,6 +52,16 @@ class SyncAttemptTest {
 		writes.shutdownNow();
 	}
 
+	/** The attempt carries the generation and the session it was built for; both are what a callback is checked against. */
+	@Test
+	void anAttemptReportsTheGenerationAndSessionItWasBuiltWith() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt attempt = attempt(manifest, 7L, true);
+
+		assertEquals(7L, attempt.generation());
+		assertEquals(manifest.sessionId(), attempt.sessionId());
+	}
+
 	@Test
 	void ignoresEverythingFromAnOldGeneration() throws Exception {
 		SyncManifest manifest = manifest();
