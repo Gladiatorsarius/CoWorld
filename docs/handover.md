@@ -120,7 +120,12 @@ re-send path when it cannot state a tick. And a destination that drops a snapsho
 its intake full, or a chunk it could not read - says so with `coworld:handover_snapshot_refused`, and the
 real server clears that one chunk's delivery record so it goes out again on the next tick. The report is
 advisory: it clears nothing unless the session was actually sent that chunk, one report clears one record,
-and two reports for the same chunk inside the resend window clear one between them.
+and two reports for the same chunk inside the resend window clear one between them. The spacing bounds one
+chunk; a session is bounded as well, because a child that refuses every chunk it is sent would otherwise
+drive a capture for each of them and spend the capture budget the other sessions' snapshots come out of:
+one resend window's worth of reports per session is the cap, four refusal-driven captures, and a report past
+it clears nothing and waits for the next window, so the chunk it named keeps its delivery record and is
+offered again on the ordinary resend path.
 
 The real server sends the offer to both roles, the destination answers with readiness, readiness is
 answered with the stop, the source's final marker is relayed to the destination, the destination

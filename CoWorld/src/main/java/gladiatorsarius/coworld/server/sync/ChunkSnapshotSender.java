@@ -583,6 +583,9 @@ public final class ChunkSnapshotSender {
 		queues.remove(Objects.requireNonNull(sessionId, "session"));
 		delivered.remove(sessionId);
 		refusedResent.remove(sessionId);
+		// The window goes with the session: a session id that comes back must not inherit the count of the one that
+		// retired, or it would start its first window with captures already spent.
+		refusalWindow.remove(sessionId);
 		planned.remove(Objects.requireNonNull(sessionId, "session"));
 		streamed.remove(Objects.requireNonNull(sessionId, "session"));
 		streamedMembers.remove(sessionId);

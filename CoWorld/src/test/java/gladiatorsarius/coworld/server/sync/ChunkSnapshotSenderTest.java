@@ -187,6 +187,35 @@ class ChunkSnapshotSenderTest {
 			"one window's worth of reports is the cap, however many chunks the child refuses");
 	}
 
+	/**
+	 * A retired session's window goes with it: a session id that comes back must start with nothing spent, or its first
+	 * window would refuse reports the child is entitled to have acted on.
+	 */
+	@Test
+	void retiringASessionDropsItsRefusalWindow() {
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+		var offered = new java.util.ArrayList<ChunkPos>();
+		for (int i = 0; i < ChunkSnapshotSender.MAX_REFUSAL_RESENDS_PER_WINDOW + 3; i++) {
+			offered.add(new ChunkPos(30 + i, -30));
+		}
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of(), offered);
+		for (var chunk : offered) {
+			sender.resendOnRefusal(SESSION, SAMPLE.dimension(), chunk);
+		}
+
+		sender.retire(SESSION);
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of(), offered);
+
+		int cleared = 0;
+		for (var chunk : offered) {
+			if (sender.resendOnRefusal(SESSION, SAMPLE.dimension(), chunk)) cleared++;
+		}
+
+		assertEquals(ChunkSnapshotSender.MAX_REFUSAL_RESENDS_PER_WINDOW, cleared,
+			"the retired session's spent window came back with the session id");
+	}
+
 	/** A report about a chunk this session was never sent has nothing to clear and is dropped. */
 	@Test
 	void aReportForAChunkThisSessionWasNeverSentIsIgnored() {

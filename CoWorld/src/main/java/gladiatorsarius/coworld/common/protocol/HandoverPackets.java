@@ -549,8 +549,10 @@ public final class HandoverPackets {
 				int x = buf.readVarInt();
 				int z = buf.readVarInt();
 				long completedTick = buf.readVarLong();
-				return new SnapshotRefused(dimension, new ChunkPos(x, z), completedTick,
+				var refused = new SnapshotRefused(dimension, new ChunkPos(x, z), completedTick,
 					CoWorldPackets.readIntLengthUtf(buf, MAX_REASON_BYTES));
+				requireFullyRead(buf, "handover snapshot refusal");
+				return refused;
 			} catch (CharacterCodingException exception) {
 				throw new IllegalArgumentException("invalid snapshot refusal", exception);
 			}
