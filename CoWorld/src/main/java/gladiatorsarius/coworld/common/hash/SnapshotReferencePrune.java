@@ -68,8 +68,8 @@ public final class SnapshotReferencePrune {
 		var rows = root.getList("entities").orElse(null);
 		if (rows == null) return false;
 		var counter = new Counting(context);
-		for (int index = 0; index < rows.size(); index++) {
-			rows.getCompound(index).ifPresent(row -> pruneRow(position, row, counter));
+		for (var element : rows) {
+			if (element instanceof CompoundTag row) pruneRow(position, row, counter);
 		}
 		return counter.count > 0;
 	}
@@ -105,7 +105,7 @@ public final class SnapshotReferencePrune {
 	public static Context installContext(ServerLevel level, ChunkPos installing, java.util.Set<UUID> unitMembers) {
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(installing, "installing");
-		var members = unitMembers == null ? java.util.Set.<UUID>of() : java.util.Set.copyOf(unitMembers);
+		var members = members(unitMembers);
 		return new Context() {
 			@Override
 			public boolean carried(UUID id) {
@@ -126,6 +126,11 @@ public final class SnapshotReferencePrune {
 					player == null ? "absent" : "present");
 			}
 		};
+	}
+
+	/** The unit's members, with a sender that named none answered as an empty set rather than null. */
+	static java.util.Set<UUID> members(java.util.Set<UUID> unitMembers) {
+		return unitMembers == null ? java.util.Set.of() : java.util.Set.copyOf(unitMembers);
 	}
 
 	/**

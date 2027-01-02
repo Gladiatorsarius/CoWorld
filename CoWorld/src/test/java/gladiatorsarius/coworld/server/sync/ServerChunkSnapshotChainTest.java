@@ -52,6 +52,13 @@ class ServerChunkSnapshotChainTest {
 			"the plan's units are the sessions' answer, not an empty list: a snapshot's member list comes from here");
 		assertEquals(List.of(identity), fixture.chain.identitiesOf(DIMENSION, CENTER),
 			"the reader asks the sessions for the chunk it was given");
+		// And through the object the sender is actually handed: an empty-return mutant there is invisible to the
+		// assertions above, because those call the chain's own methods.
+		var handed = fixture.chain.chunks();
+		assertEquals(List.of(unit), handed.preparingUnits(SESSION, DIMENSION),
+			"the plan the sender is handed answers the sessions' units, not an empty list");
+		assertEquals(List.of(identity), handed.identitiesOf(DIMENSION, CENTER),
+			"and it answers the sessions' identities for the chunk it was asked about");
 	}
 
 	@Test

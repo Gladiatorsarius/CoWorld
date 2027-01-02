@@ -97,6 +97,7 @@ class SnapshotReferencePruneTest {
 	private static final class Recorder implements SnapshotReferencePrune.Context {
 		private final Set<UUID> members;
 		private final java.util.List<UUID> reported = new java.util.ArrayList<>();
+		private final java.util.List<String> fields = new java.util.ArrayList<>();
 
 		private Recorder(Set<UUID> members) {
 			this.members = members;
@@ -110,6 +111,7 @@ class SnapshotReferencePruneTest {
 		@Override
 		public void notCarried(ChunkPos chunk, UUID member, String type, String field, UUID id) {
 			reported.add(id);
+			fields.add(field);
 		}
 	}
 
@@ -209,5 +211,31 @@ class SnapshotReferencePruneTest {
 		var value = new CompoundTag();
 		value.putDouble("x", 1.0);
 		return value;
+	}
+
+	@Test
+	void theUnitMembersAreNormalisedOnceSoANullListNeverReachesTheRule() {
+		assertEquals(Set.of(), SnapshotReferencePrune.members(null), "a sender that named none answers empty");
+		assertEquals(Set.of(MEMBER), SnapshotReferencePrune.members(Set.of(MEMBER)), "and a named set is kept");
+	}
+
+	@Test
+	void aReferenceInsideAListEntryIsPrunedAndTheFieldNameCarriesItsPath() {
+		var row = row(MEMBER, MEMBER);
+		var data = row.getCompound("data").orElseThrow();
+		var brain = new CompoundTag();
+		var inner = new CompoundTag();
+		inner.put("target", EntityCapture.uuidTag(OUTSIDE));
+		var entries = new ListTag();
+		entries.add(inner);
+		brain.put("behaviors", entries);
+		data.put("brain_overlay", brain);
+		var root = root(row);
+		var context = context(Set.of(MEMBER));
+
+		assertTrue(SnapshotReferencePrune.pruneRoot(root, new ChunkPos(0, 0), context));
+		assertTrue(context.fields.contains("brain_overlay.behaviors.target"),
+			"the line names where the reference was, so the path is part of the field: " + context.fields);
+		assertFalse(inner.contains("target"), "a reference inside a list entry is pruned, not only the entries themselves");
 	}
 }

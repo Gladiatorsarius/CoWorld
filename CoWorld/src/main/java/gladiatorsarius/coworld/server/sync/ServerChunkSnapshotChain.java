@@ -187,6 +187,11 @@ public final class ServerChunkSnapshotChain {
 		}, this::trackSent);
 	}
 
+	/** The plan the stepper uses, which is what the sender is handed: a test drives the same object. */
+	SessionSnapshots.Chunks chunks() {
+		return stepper.chunks();
+	}
+
 	/** The unit chunk sets this session is preparing, which the plan hands to the sender for a snapshot's members. */
 	java.util.List<? extends java.util.Collection<ChunkPos>> preparingUnits(UUID session, Identifier dimension) {
 		return sessions.preparingUnits(session, dimension);

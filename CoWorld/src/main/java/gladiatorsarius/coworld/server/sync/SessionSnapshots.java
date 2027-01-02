@@ -92,6 +92,11 @@ public final class SessionSnapshots {
 	private final Tracking tracking;
 	private final Map<UUID, BackgroundSyncQueue.PlayerSample> last = new HashMap<>();
 
+	/** The plan this stepper reads, which is the object the sender is handed. */
+	Chunks chunks() {
+		return chunks;
+	}
+
 	public SessionSnapshots(ChunkSnapshotSender sender, Chunks chunks, Tracking tracking) {
 		this.sender = Objects.requireNonNull(sender, "sender");
 		this.chunks = Objects.requireNonNull(chunks, "chunks");
