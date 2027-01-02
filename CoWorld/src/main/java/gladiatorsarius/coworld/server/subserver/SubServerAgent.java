@@ -69,6 +69,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -146,6 +147,24 @@ public final class SubServerAgent {
 	private final SubServerInputChannel inputs = new SubServerInputChannel(lanes);
 	/** The offers this child is preparing a unit under, which authorize an install before the commit. */
 	private final SubServerOffers offers = new SubServerOffers();
+	/**
+	 * The chunks this child holds loaded while it prepares a unit. An install loads the chunk it anchors, but nothing
+	 * kept it loaded: the child has no player, so the chunk went at the next unload and the tail a tick later found a
+	 * different instance at that position and dropped it as "the chunk is not loaded or was replaced". The unit then
+	 * never produced a cycle and never answered readiness (client-gametest, run 53335280439: the same snapshot of the
+	 * same chunk installed and dropped ten times, and every offer of that unit abandoned at the end).
+	 */
+	private final PreparedChunkTickets preparations = new PreparedChunkTickets(new PreparedChunkTickets.Tickets() {
+		@Override
+		public void take(Identifier dimension, net.minecraft.world.level.ChunkPos position) {
+			applyTicket(dimension, position, true);
+		}
+
+		@Override
+		public void give(Identifier dimension, net.minecraft.world.level.ChunkPos position) {
+			applyTicket(dimension, position, false);
+		}
+	});
 	/**
 	 * The destination half of those offers: the boundary each member of a unit was installed at, and the readiness
 	 * that goes out once every member has one. The offer is held twice on purpose - this answers "is the state here",
@@ -577,6 +596,9 @@ public final class SubServerAgent {
 					}
 					return;
 				}
+				// A stop ends the attempt on the source side; a release here is a no-op unless the unit was also
+				// preparing chunks under this attempt, and every retire path releasing is what keeps one from being missed.
+				deferRelease(stop.attemptId());
 				offers.retire(stop.attemptId());
 				// The unit is handed back, so nothing installed under it is still this child's to verify.
 				for (var chunk : stop.unit().chunks()) {
@@ -607,6 +629,9 @@ public final class SubServerAgent {
 				// the anchor its install named, or the child owns the unit and never simulates it. The levels are only
 				// touched at a tail, so the work is queued for the next one.
 				if (committed != null) committedUnits.add(new Committed(committed, commit.generation()));
+				// The unit is owned from here, and the forced ticket an owned chunk gets takes over the hold - but only
+				// from the end of this tick, so the hold is given back at the next tail rather than now.
+				deferRelease(commit.attemptId());
 				offers.retire(commit.attemptId());
 				destination.forget(commit.attemptId());
 				stops.commit(commit.attemptId());
@@ -635,6 +660,9 @@ public final class SubServerAgent {
 				// generation for the unit. The unit is dropped the way a commit naming the real server drops it, so
 				// nothing here publishes a result for chunks the real server simulates again.
 				boolean dropped = ownership.revoked(recovery.unit(), recovery.revokedGeneration());
+				// The revocation ends the attempt as surely as an abort does, so the tickets its chunks were held with
+				// go back here; left in, they stay on for the rest of this child's life.
+				deferRelease(recovery.attemptId());
 				offers.retire(recovery.attemptId());
 				stops.commit(recovery.attemptId());
 				handBackStates.forget(recovery.attemptId());
@@ -647,6 +675,9 @@ public final class SubServerAgent {
 			}
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
+				// Nothing this unit prepared can be attested after an abort, so its chunks stop being held - at the next
+				// tail, on the server thread, because this handler runs on the link's reader.
+				deferRelease(abort.attemptId());
 				offers.retire(abort.attemptId());
 				handBackStates.forget(abort.attemptId());
 				// An aborted attempt is what an offer timeout produces, so this is the release: nothing it prepared can
@@ -940,6 +971,9 @@ public final class SubServerAgent {
 			// that refuses a tick the level has not completed. From the next tail on they produce like any other.
 			retrackCommitted();
 			rebaselineRefused();
+			// The prepared-chunk tickets: releases queued by a commit, an abort or a refusal are applied here, on the
+			// server thread, and only once their tick has passed so the owned ticket exists first.
+			drainPreparedTickets();
 			// A chunk installed at an earlier tail is verified here, before this tail's snapshots: the engine has
 			// had a tick to publish the light it queued, so the verdict is the chunk's own state, and a chunk that
 			// fails is dropped rather than advertised as caught up.
@@ -1152,11 +1186,27 @@ public final class SubServerAgent {
 		} else {
 			if (attempt.refusal() != null && terminalRefusal(attempt.refusal())) {
 				reportInstallRefused(attempt.snapshot(), attempt.refusal());
+				releaseRefused(attempt.snapshot());
 			}
 			if (attempt.untrustworthy()) {
 				abandon(attempt.snapshot());
+				releaseRefused(attempt.snapshot());
 			}
 		}
+	}
+
+	/**
+	 * Gives back the tickets a refused attempt's unit already took. Only the paths that end the attempt here call this:
+	 * an ordinary refusal leaves the unit preparing, and releasing then would put its installed chunks back on the
+	 * unload path that drops their captures. The unit is found through the offer that authorized the chunk, because the
+	 * attempt itself carries no id.
+	 */
+	private void releaseRefused(SnapshotPackets.Snapshot snapshot) {
+		long holder = holderFor(snapshot);
+		if (holder < 0) return;
+		// Only the attempt that installed the chunk gives its ticket back: a unit's other chunks may belong to an
+		// attempt that is still preparing them, and releasing those would unload a chunk something is still using.
+		deferRelease(holder);
 	}
 
 	/**
@@ -1431,10 +1481,111 @@ public final class SubServerAgent {
 
 	private final Map<ChunkPos, Rebaseline> lastRebaseline = new HashMap<>();
 
+	/**
+	 * The ticket a prepared chunk is held with: loading, no timeout, so the chunk stays and does not simulate. Built on
+	 * first use because a ticket type touches the game's registries, which a unit test has none of.
+	 */
+	private static final class PreparedHold {
+		private static final TicketType TICKET = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
+	}
+
+	/**
+	 * Holds one chunk for the attempt that installed it, so a stale attempt's release cannot strip a live retry's
+	 * ticket. The hold only queues: the ticket is applied by {@link PreparedChunkTickets#drain()} at the tail.
+	 */
+	private void holdPrepared(long holder, Identifier dimension, net.minecraft.world.level.ChunkPos position) {
+		if (holder < 0) return;
+		preparations.hold(holder, dimension, position);
+	}
+
+	/**
+	 * The attempt a snapshot's chunk belongs to, from the offer that authorized it, or -1 when no offer names it. An
+	 * install that cannot be named is not held: a hold with no holder could only be released by guessing which attempt
+	 * it belonged to, which is what lets a stale attempt strip a live one's ticket.
+	 */
+	private long holderFor(SnapshotPackets.Snapshot snapshot) {
+		UUID session = ownership.session().orElse(null);
+		long holder = holderFor(session, offers, snapshot);
+		if (holder < 0) {
+			CoWorldLog.debug("[subserver] prepared chunk not held chunk={} reason={}",
+				snapshot.x() + "," + snapshot.z(),
+				session == null ? "this child has no session"
+					: "no offer of this child names the chunk at that generation");
+		}
+		return holder;
+	}
+
+	/**
+	 * The attempt a snapshot's chunk belongs to, from the offer that authorized it, or -1 when nothing names it. Its own
+	 * method so the composition - which snapshot is held, and which attempt a refusal releases - is driven without a
+	 * level: an install that cannot be named is not held at all, because a hold with no holder can only be released by
+	 * guessing which attempt took it.
+	 */
+	static long holderFor(UUID session, SubServerOffers offers, SnapshotPackets.Snapshot snapshot) {
+		if (session == null || offers == null || snapshot == null) return -1L;
+		var position = new net.minecraft.world.level.ChunkPos(snapshot.x(), snapshot.z());
+		var attemptId = offers.authorizedAttempt(session, position, snapshot.generation());
+		return attemptId.isEmpty() ? -1L : attemptId.getAsLong();
+	}
+
+	/** Queues the release of one attempt's chunks. Applied at the tail, and never on the thread that called this. */
+	private void releasePrepared(long holder) {
+		if (holder < 0) return;
+		preparations.release(holder);
+	}
+
+	/**
+	 * Releases queued by whatever ended an attempt - a commit, an abort, a revocation, a refusal - from whichever
+	 * thread ended it. Concurrent, because the link's reader queues and the tail drains, and the queue carries only the
+	 * holder: a tick read on the reader thread would be a tick read off the thread that owns the clock.
+	 */
+	private final java.util.concurrent.ConcurrentLinkedQueue<Long> queuedReleases =
+		new java.util.concurrent.ConcurrentLinkedQueue<>();
+	/** The holders the last tail took from the queue, given back by the next one. Server thread only. */
+	private final java.util.Set<Long> stagedReleases = new java.util.LinkedHashSet<>();
+
+	/**
+	 * Queues one attempt's release for a later tail. A commit's chunk is forced at the end of the tick the commit
+	 * arrived in, so releasing in that same tick would leave a window with no ticket at all, and the chunk would unload
+	 * before the next tail could track it - "committed chunk is not loaded", with nothing to retry it.
+	 */
+	private void deferRelease(long holder) {
+		if (holder < 0) return;
+		queuedReleases.add(holder);
+	}
+
+	/**
+	 * Gives back what the last tail staged, stages what this one found queued, then applies every queued ticket. The
+	 * one-tail delay is what puts the owned ticket before the hold's release, and it costs no clock reading anywhere.
+	 */
+	private void drainPreparedTickets() {
+		for (Long holder : stagedReleases) {
+			releasePrepared(holder);
+		}
+		stagedReleases.clear();
+		Long queued;
+		while ((queued = queuedReleases.poll()) != null) {
+			stagedReleases.add(queued);
+		}
+		preparations.drain();
+	}
+
+	/** Applies or gives back the one ticket that keeps a prepared chunk loaded. */
+	private void applyTicket(Identifier dimension, net.minecraft.world.level.ChunkPos position, boolean take) {
+		ServerLevel level = levelFor(dimension);
+		if (level == null) return;
+		if (take) {
+			level.getChunkSource().addTicketWithRadius(PreparedHold.TICKET, position, 0);
+		} else {
+			level.getChunkSource().removeTicketWithRadius(PreparedHold.TICKET, position, 0);
+		}
+	}
+
 	/** Starts producing one installed chunk from the boundary its install anchored it to. */
 	private void trackInstalled(SubServerSnapshotInstall.Intake.Installed installed) {
 		var snapshot = installed.snapshot();
 		var anchor = installed.anchor();
+		holdPrepared(holderFor(snapshot), snapshot.dimension(), anchor.position());
 		trackAt(levelFor(snapshot.dimension()), snapshot.dimension(), anchor.position(), anchor.completedTick(),
 			anchor.version(), anchor.generation(), anchor.selected());
 	}

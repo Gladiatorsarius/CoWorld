@@ -5,6 +5,7 @@ import gladiatorsarius.coworld.common.protocol.SnapshotPackets.Snapshot;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUp;
 import gladiatorsarius.coworld.common.sync.ChunkCatchUpSession;
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
@@ -65,6 +66,36 @@ class SubServerSnapshotIntakeTest {
 
 	private static Snapshot snapshot(ChunkPos chunk) {
 		return snapshot(SESSION, chunk, TICK, VERSION, GENERATION);
+	}
+
+	/**
+	 * A view snapshot refused for room is a skip, not a refusal, and the difference is load-bearing: the client's
+	 * forwarded-action test waits on the refusal line as the reason a unit never commits, so a view chunk turned away
+	 * while the room is kept for the unit stopped that wait two seconds before the child answered ready for the same
+	 * unit (run 53339990087). Nothing about the snapshot itself changes; what changes is that the line says which of
+	 * the two happened.
+	 */
+	@Test
+	void aViewSnapshotRefusedForRoomIsLoggedAsASkip() {
+		// The one slot is the unit's own snapshot: makeRoomFor can only evict a snapshot no offer covers, so a queue
+		// holding the unit leaves a view chunk nowhere to go but the skip.
+		offer(CHUNK, OTHER_CHUNK);
+		var intake = intake(1);
+		assertTrue(intake.accept(snapshot(CHUNK)), "the unit's snapshot takes the one slot");
+
+		CoWorldLog.configure("debug");
+		try (var capture = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			assertFalse(intake.accept(snapshot(new ChunkPos(9, 9))),
+				"a view snapshot does not fit and does not get the unit's room");
+
+			var lines = capture.lines().stream().map(line -> line.message()).toList();
+			assertTrue(lines.stream().anyMatch(line -> line.contains("[subserver] snapshot skipped chunk=9,9")),
+				"a view snapshot turned away for room is logged as the skip it is: " + lines);
+			assertFalse(lines.stream().anyMatch(line -> line.contains("[subserver] snapshot refused chunk=9,9")),
+				"and never as a refusal, which is what a wait for a unit's commit stops on: " + lines);
+		} finally {
+			CoWorldLog.configure("normal");
+		}
 	}
 
 	/** Owns one unit at this generation, as a commit would. */
