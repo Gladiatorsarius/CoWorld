@@ -89,11 +89,12 @@ class ChildPreparedObservationTest {
         var versions = new SubServerChunkVersions();
         var unit = own(ownership, 1, Set.of(A, B));
         // The member read first carries tick zero, which is the value the running tick starts at, so a history that
-        // read that start as a real tick would compare the second member against nothing and accept the pair.
-        assertEquals(java.util.List.of(B, A), java.util.List.copyOf(unit.chunks()),
-            "the fixture reads its members in this order");
-        versions.produced(WORLD, B, 0, 1);
-        versions.produced(WORLD, A, 5, 1);
+        // read that start as a real tick would compare the second member against nothing and accept the pair. Which
+        // member comes first is the unit's own order and not something a set literal promises, so it is read here.
+        var first = unit.chunks().iterator().next();
+        var second = first.equals(A) ? B : A;
+        versions.produced(WORLD, first, 0, 1);
+        versions.produced(WORLD, second, 5, 1);
 
         assertTrue(ChildPreparedObservation.of(WORLD, Set.of(A, B), ownership, versions).isEmpty());
     }
