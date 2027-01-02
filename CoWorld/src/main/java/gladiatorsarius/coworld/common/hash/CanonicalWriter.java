@@ -42,7 +42,7 @@ public final class CanonicalWriter {
 	/** Past this many distinct keys a writer stops remembering them, so a pathological key set cannot grow without end. */
 	private static final int KEY_CACHE_LIMIT = 4096;
 
-	private final Map<String, Key> keys = new java.util.IdentityHashMap<>();
+	private final KeyCache keys = new KeyCache();
 	private Frame[] stack = new Frame[8];
 	private byte[] buffer = new byte[8 * 1024];
 	private int size;
@@ -359,9 +359,7 @@ public final class CanonicalWriter {
 		int start = frame.start;
 		if (count == 0) {
 			reserve(HEADER);
-			byte[] out = buffer;
-			out[start] = TAG_COMPOUND;
-			writeInt(out, start + 1, 0);
+			writeEmptyCompound(start);
 			return start;
 		}
 		Key[] memberKeys = frame.memberKeys;
@@ -447,15 +445,32 @@ public final class CanonicalWriter {
 	private int reserve(int length) {
 		int start = size;
 		int end = Math.addExact(start, length);
-		if (end > buffer.length) {
-			int capacity = buffer.length;
-			while (capacity < end) {
-				capacity = capacity > Integer.MAX_VALUE / 2 ? Integer.MAX_VALUE : capacity * 2;
-			}
-			buffer = Arrays.copyOf(buffer, capacity);
-		}
+		ensureCapacity(end);
 		size = end;
 		return start;
+	}
+
+	/** The empty compound's header, which is its tag and a count of zero. */
+	private void writeEmptyCompound(int start) {
+		byte[] out = buffer;
+		out[start] = TAG_COMPOUND;
+		writeInt(out, start + 1, 0);
+	}
+
+	/**
+	 * Makes room for {@code end} bytes. Only the buffer's capacity changes: the array is private, nothing reads past
+	 * the value's own range, and a capacity that already holds {@code end} bytes is left alone, so how the capacity
+	 * gets there is invisible to the bytes written.
+	 */
+	private void ensureCapacity(int end) {
+		if (end <= buffer.length) {
+			return;
+		}
+		int capacity = buffer.length;
+		while (capacity < end) {
+			capacity = capacity > Integer.MAX_VALUE / 2 ? Integer.MAX_VALUE : capacity * 2;
+		}
+		buffer = Arrays.copyOf(buffer, capacity);
 	}
 
 	private void push(boolean compound, Key key) {
@@ -471,7 +486,6 @@ public final class CanonicalWriter {
 		frame.start = size;
 		if (!compound) {
 			frame.start = append(TAG_LIST, HEADER);
-			writeInt(frame.start + 1, 0);
 		}
 		depth++;
 	}
@@ -513,7 +527,9 @@ public final class CanonicalWriter {
 			// An element of a list counts in `members` without passing through here, so a list that already holds
 			// more members than the array was sized for arrives with `members` past its length.
 			if (members >= memberKeys.length) {
-				int capacity = Math.max(members + 1, members * 2);
+				// Doubling always covers the member about to be written: a compound adds one at a time, and a list
+				// arrives with `members` already past the length, where doubling is still the larger of the two.
+				int capacity = members * 2;
 				memberKeys = Arrays.copyOf(memberKeys, capacity);
 				memberStarts = Arrays.copyOf(memberStarts, capacity);
 				memberLengths = Arrays.copyOf(memberLengths, capacity);
@@ -534,8 +550,8 @@ public final class CanonicalWriter {
 		private Key(byte[] bytes) {
 			this.bytes = bytes;
 			long prefix = 0;
-			for (int index = 0; index < SORT_BYTES; index++) {
-				prefix = (prefix << 8) | (index < bytes.length ? bytes[index] & 0xFF : 0);
+			for (byte next : Arrays.copyOf(bytes, SORT_BYTES)) {
+				prefix = prefix * 256 + Byte.toUnsignedInt(next);
 			}
 			this.sort = prefix;
 		}
@@ -548,8 +564,29 @@ public final class CanonicalWriter {
 		Key cached = keys.get(key);
 		if (cached != null) return cached;
 		Key encoded = new Key(utf8(key));
-		if (keys.size() < KEY_CACHE_LIMIT) keys.put(key, encoded);
+		keys.put(key, encoded);
 		return encoded;
+	}
+
+	/**
+	 * The encoded-key cache: one key per distinct key string, remembered only until the cache is full, so a
+	 * pathological key set cannot grow the writer without end. A key past the limit is simply not remembered - it is
+	 * rebuilt on its next use, with the same bytes and the same sort value, so nothing a value is written as changes.
+	 */
+	private static final class KeyCache {
+		private final Map<String, Key> keys = new java.util.IdentityHashMap<>();
+
+		private Key get(String key) {
+			return keys.get(key);
+		}
+
+		/** Remembers the key unless the cache is full, and answers the key it replaced, as a map's put does. */
+		private Key put(String key, Key value) {
+			if (keys.size() >= KEY_CACHE_LIMIT) {
+				return null;
+			}
+			return keys.put(key, value);
+		}
 	}
 
 	private static byte[] utf8(String value) {

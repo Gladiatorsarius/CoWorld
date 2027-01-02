@@ -13,6 +13,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The byte comparison a per-tick chunk delta answers from, and the decode a chunk that moved still owes.
@@ -107,6 +108,49 @@ class CanonicalBlocksMemberTest {
 		assertFalse(CanonicalBlocksMember.identical(notARoot, notARoot));
 		assertThrows(IllegalArgumentException.class,
 			() -> CanonicalChunkDelta.between(LEVEL, CHUNK, notARoot, notARoot, DIMENSION, LIMITS));
+	}
+
+	/**
+	 * The walk skips values by their own tag and length, so a member of every tag type ahead of the one it compares
+	 * must not shift it: the same section list under a decorated root compares equal to the plain one.
+	 */
+	@Test
+	void everyTagTypeAheadOfTheMemberIsSkipped() {
+		var decorated = envelope(blocks(section(5, STONE)));
+		decorated.putByte("a1", (byte) 1);
+		decorated.putShort("a2", (short) 2);
+		decorated.putInt("a3", 3);
+		decorated.putLong("a4", 4L);
+		decorated.putFloat("a5", 5f);
+		decorated.putDouble("a6", 6d);
+		decorated.putByteArray("a7", new byte[]{1, 2});
+		decorated.putString("a8", "text");
+		decorated.putIntArray("a9", new int[]{3});
+		decorated.putLongArray("b0", new long[]{4L});
+		decorated.put("b1", new ListTag());
+		decorated.put("b2", new CompoundTag());
+		var plain = envelope(blocks(section(5, STONE)));
+
+		assertTrue(CanonicalBlocksMember.identical(encode(decorated), encode(plain)),
+			"the walk skips every tag type before the member it compares");
+	}
+
+	/** A value nested deeper than the reader's own limit is not walked, so nothing is claimed for it. */
+	@Test
+	void aValueNestedPastTheWalkLimitIsNotCompared() {
+		var deep = new CompoundTag();
+		var current = deep;
+		for (int level = 0; level < 130; level++) {
+			var next = new CompoundTag();
+			current.put("n", next);
+			current = next;
+		}
+		var decorated = envelope(blocks(section(5, STONE)));
+		decorated.put("a0", deep);
+		byte[] encoded = encode(decorated);
+
+		assertFalse(CanonicalBlocksMember.identical(encoded, encoded),
+			"a member this walk cannot skip is reported as unknown");
 	}
 
 	private static ListTag blocks(CompoundTag... sections) {

@@ -2,11 +2,14 @@ package gladiatorsarius.coworld.common.hash;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -326,6 +329,201 @@ class CanonicalWriterTest {
 
 		assertArrayEquals(hex("0a0000000200000001610a000000010000000178030000000100000001620a0000000200000001790300000002000000017a0300000003"),
 			writer.toByteArray());
+	}
+
+	/**
+	 * A compound that closes with one member moves that member's bytes up behind its own header, so the shift, the
+	 * length it moves and where the closed value starts all come from a non-zero start.
+	 */
+	@Test
+	void aSingleMemberCompoundIsShiftedBehindItsHeader() {
+		assertEncodes("0a000000020000000161030000000700000001620a0000000100000001780300000001",
+			writer -> {
+				writer.putInt("a", 7);
+				writer.beginCompound("b");
+				writer.putInt("x", 1);
+				writer.end();
+			});
+	}
+
+	/** A nested compound with two members is ordered and moved down over its originals, with a member after it. */
+	@Test
+	void aTwoMemberCompoundIsMovedDownAndAnotherMemberFollowsIt() {
+		assertEncodes("0a0000000200000001610a000000020000000178030000000100000001790300000002"
+			+ "000000017a0300000003", writer -> {
+			writer.putInt("z", 3);
+			writer.beginCompound("a");
+			writer.putInt("y", 2);
+			writer.putInt("x", 1);
+			writer.end();
+		});
+	}
+
+	/** Eight members is the tally's own length, so the ninth slot is what grows every array of the frame. */
+	@Test
+	void writesACompoundOfEightMembers() {
+		assertEncodes("0a00000008"
+			+ "00000001610300000001"
+			+ "00000001620300000002"
+			+ "00000001630300000003"
+			+ "00000001640300000004"
+			+ "00000001650300000005"
+			+ "00000001660300000006"
+			+ "00000001670300000007"
+			+ "00000001680300000008", writer -> {
+			for (int value = 1; value <= 8; value++) {
+				writer.putInt(String.valueOf((char) ('a' + value - 1)), value);
+			}
+		});
+	}
+
+	/** Past the stack's first eight levels a nested compound opens on a grown stack. */
+	@Test
+	void writesTwelveLevelsOfNesting() {
+		CanonicalWriter writer = writer();
+		for (int level = 0; level < 12; level++) {
+			writer.beginCompound("k");
+		}
+		for (int level = 0; level < 12; level++) {
+			writer.end();
+		}
+		writer.end();
+
+		byte[] bytes = writer.toByteArray();
+		assertEquals(125, bytes.length);
+		assertArrayEquals(hex("0a00000001000000016b"),
+			Arrays.copyOfRange(bytes, 0, 10));
+	}
+
+	/** Members written out of order are placed by their key, not by the order they were written in. */
+	@Test
+	void placesEveryMemberByItsKey() {
+		assertEncodes("0a00000004"
+			+ "00000001610300000001"
+			+ "00000001620300000002"
+			+ "00000001630300000003"
+			+ "00000001640300000004", writer -> {
+			writer.putInt("d", 4);
+			writer.putInt("b", 2);
+			writer.putInt("c", 3);
+			writer.putInt("a", 1);
+		});
+	}
+
+	/** Keys that share their first eight bytes order by the bytes past them, where the sort value cannot decide. */
+	@Test
+	void ordersKeysThatShareTheirFirstEightBytes() {
+		assertEncodes("0a00000002"
+			+ "000000096162636465666768310300000001"
+			+ "000000096162636465666768320300000002", writer -> {
+			writer.putInt("abcdefgh2", 2);
+			writer.putInt("abcdefgh1", 1);
+		});
+	}
+
+	/** A short key orders by its whole encoding, against a longer key that shares its first byte. */
+	@Test
+	void ordersKeysOfDifferentLengths() {
+		assertEncodes("0a00000003"
+			+ "0000000261620300000001"
+			+ "00000001620300000002"
+			+ "0000000262610300000003", writer -> {
+			writer.putInt("ba", 3);
+			writer.putInt("b", 2);
+			writer.putInt("ab", 1);
+		});
+	}
+
+	/** A member's length covers every element of an array, not one of them. */
+	@Test
+	void writesArraysOfMoreThanOneElement() {
+		assertEncodes("0a0000000100000001760c0000000200000000000000010000000000000002",
+			writer -> writer.putLongArray("v", new long[] {1, 2}));
+		assertEncodes("0a00000001000000016c09000000010b000000020000000100000002", writer -> {
+			writer.beginList("l");
+			writer.addIntArray(new int[] {1, 2});
+			writer.end();
+		});
+		assertEncodes("0a00000001000000016c09000000010c0000000200000000000000010000000000000002",
+			writer -> {
+				writer.beginList("l");
+				writer.addLongArray(new long[] {1, 2});
+				writer.end();
+			});
+	}
+
+	/** Every write hands the writer back, so a value can be built in one chain. */
+	@Test
+	void everyWriteHandsTheWriterBack() {
+		CanonicalWriter writer = writer();
+
+		assertSame(writer, writer.putUuid("u", new UUID(1L, 2L)));
+		assertSame(writer, writer.beginList("l"));
+		assertSame(writer, writer.addList());
+		assertSame(writer, writer.end());
+		assertSame(writer, writer.end());
+		assertSame(writer, writer.end());
+	}
+
+	/** A root that closed with nothing in it starts at zero, which is still a root that has been written. */
+	@Test
+	void rejectsASecondRootAfterAnEmptyOne() {
+		CanonicalWriter writer = new CanonicalWriter();
+		writer.rootCompound();
+		writer.end();
+
+		assertThrows(IllegalStateException.class, writer::rootCompound);
+	}
+
+	/** A pre-encoded element belongs to a list, and one byte is a whole element. */
+	@Test
+	void aPreEncodedElementBelongsToAList() {
+		assertThrows(IllegalStateException.class, () -> writer().addEntry(new byte[] {1, 2}, 2));
+
+		CanonicalWriter writer = writer().beginList("l");
+		writer.addEntry(new byte[] {1}, 1);
+		writer.end().end();
+
+		assertArrayEquals(hex("0a00000001000000016c090000000101"), writer.toByteArray());
+	}
+
+	/** A value past the buffer's first capacity grows it, and the value is written whole. */
+	@Test
+	void aValuePastTheBuffersCapacityGrowsIt() {
+		CanonicalWriter writer = writer();
+		writer.putByteArray("v", new byte[20_000]);
+		writer.end();
+
+		byte[] bytes = writer.toByteArray();
+		assertEquals(20_015, bytes.length);
+		assertArrayEquals(hex("0a0000000100000001760700004e20"), Arrays.copyOfRange(bytes, 0, 15));
+	}
+
+	/** A single-member compound is shifted up where it stands, with a member written after it. */
+	@Test
+	void aSingleMemberCompoundWithAMemberAfterIt() {
+		assertEncodes("0a0000000200000001610a0000000100000001780300000001"
+			+ "00000001630300000009", writer -> {
+			writer.beginCompound("a");
+			writer.putInt("x", 1);
+			writer.end();
+			writer.putInt("c", 9);
+		});
+	}
+
+	/** The shift of a single-member compound past a large value moves only that member's own bytes. */
+	@Test
+	void aSingleMemberCompoundAfterALargeValueIsShifted() {
+		byte[] big = new byte[9000];
+		big[0] = 1;
+		CanonicalWriter writer = writer();
+		writer.putByteArray("a", big);
+		writer.beginCompound("b");
+		writer.putInt("x", 1);
+		writer.end();
+		writer.end();
+
+		assertEquals(9035, writer.toByteArray().length);
 	}
 
 	private static void assertEncodes(String expectedHex, Consumer<CanonicalWriter> body) {
