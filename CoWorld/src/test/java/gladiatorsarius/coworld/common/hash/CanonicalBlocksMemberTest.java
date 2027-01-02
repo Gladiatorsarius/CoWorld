@@ -255,6 +255,23 @@ class CanonicalBlocksMemberTest {
 		assertFalse(CanonicalBlocksMember.identical(root, root));
 	}
 
+	/** A value that ends exactly at the root's last byte is a complete value, not one that runs past it. */
+	@Test
+	void aValueEndingAtTheRootsLastByteCompares() {
+		byte[] root = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000002"
+			+ "0a00000000" + "07" + "00000002" + "0102");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
+	/** A root whose only member is the one compared still finds it. */
+	@Test
+	void aRootWithOnlyTheMemberCompares() {
+		byte[] root = hex("0a00000001" + "00000006626c6f636b73" + "09" + "00000001" + "0a00000000");
+
+		assertTrue(CanonicalBlocksMember.identical(root, root));
+	}
+
 	/** A root that is not a compound is declined, and the member inside it is never claimed as the one compared. */
 	@Test
 	void aRootThatIsAListIsNotCompared() {
