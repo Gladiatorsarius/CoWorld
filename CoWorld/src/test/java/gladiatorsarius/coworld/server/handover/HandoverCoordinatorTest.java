@@ -128,6 +128,40 @@ class HandoverCoordinatorTest {
 		assertEquals(1, received(CLIENT).size());
 	}
 
+	/** A delivery with no peer for the role it must reach ends the attempt instead of waiting for a stop it cannot send. */
+	@Test
+	void aDeliveryWithNoPeerEndsTheAttempt() {
+		connect(SERVER);
+		connect(CLIENT);
+		var ends = new ArrayList<Long>();
+		coordinator.onEnd(ends::add);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		peers.remove(SERVER);
+
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		assertEquals(List.of(offer.id()), ends, "the attempt ended rather than waiting for a stop it cannot send");
+		assertTrue(received(CLIENT).getLast() instanceof HandoverPackets.Abort, "the destination is told it was aborted");
+	}
+
+	/** A peer that throws on delivery ends the attempt rather than letting the failure reach the caller. */
+	@Test
+	void aPeerThatThrowsOnDeliveryEndsTheAttempt() {
+		connect(SERVER);
+		connect(CLIENT);
+		var ends = new ArrayList<Long>();
+		coordinator.onEnd(ends::add);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		peers.put(SERVER, payload -> {
+			throw new IllegalStateException("peer failed");
+		});
+
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+		assertEquals(List.of(offer.id()), ends, "the attempt ended rather than leaving the failure unhandled");
+		assertTrue(received(CLIENT).getLast() instanceof HandoverPackets.Abort, "the destination is told it was aborted");
+	}
+
 	@Test
 	void readinessFromTheSourceIsRefused() {
 		connect(SERVER);
