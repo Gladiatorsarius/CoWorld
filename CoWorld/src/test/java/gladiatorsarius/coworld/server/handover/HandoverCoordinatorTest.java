@@ -171,6 +171,67 @@ class HandoverCoordinatorTest {
 		assertEquals(0, coordinator.inFlight(null));
 	}
 
+	/** A readiness for an attempt the coordinator does not hold is announced, not dropped in silence. */
+	@Test
+	void aReadinessForAnUnknownAttemptSaysSo() {
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			coordinator.receive(CLIENT, new HandoverPackets.Ready(99L, boundary(4, 2)), 1L);
+
+			assertEquals("INFO", log.only("[handover] ready for an attempt this coordinator does not hold attempt=99"));
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A readiness the ledger refuses is announced with the reporter it came from. */
+	@Test
+	void aRefusedReadinessSaysWhy() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			coordinator.receive(SERVER, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+			assertEquals("INFO", log.only("[handover] readiness refused attempt=" + offer.id() + " reporter="));
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A stop the eligibility recheck will not take yet is announced as not a failure, and says which clause answered no. */
+	@Test
+	void aStopTheEligibilityRefusesIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		eligible.set(false);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+			assertEquals("INFO", log.only("[handover] stop not requested yet attempt=" + offer.id()));
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A stop that is sent is announced with the role it went to and the tick it went at. */
+	@Test
+	void aSentStopIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+
+			assertEquals("INFO", log.only("[handover] stop sent attempt=" + offer.id() + " source=INSTANCE tick=1"));
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
 	/** A delivery that finds no peer says so, and the line names the role it could not reach. */
 	@Test
 	void aDeliveryWithNoPeerSaysWhy() {
