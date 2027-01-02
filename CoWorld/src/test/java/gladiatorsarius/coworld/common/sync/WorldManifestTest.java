@@ -315,4 +315,13 @@ class WorldManifestTest {
 		}
 		return paths;
 	}
+
+	@Test
+	void aManifestOfNoStoredBytesIsStillAValidManifest() {
+		var manifest = new WorldManifest(List.of(), List.of(), 0L);
+
+		assertEquals(0, manifest.entryCount());
+		assertEquals(0L, manifest.totalStoredBytes(), "an empty world stores no bytes and is not a negative total");
+	}
+
 }

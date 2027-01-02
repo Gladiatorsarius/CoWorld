@@ -65,6 +65,47 @@ class RuntimeArtifactSelectionTest {
 		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
 	}
 
+
+	@Test
+	void aJarWithoutTheVersionMetadataOrWithoutTheServerMainIsIgnored() throws Exception {
+		Path noMetadata = rawJar("no-metadata.jar", null, true);
+		Path noMain = rawJar("no-main.jar", "{\"id\":\"1.21.4\"}", false);
+
+		assertThrows(SyncFailure.class, () -> RuntimeArtifactSelection.select(List.of(noMetadata), "1.21.4"));
+		assertThrows(SyncFailure.class, () -> RuntimeArtifactSelection.select(List.of(noMain), "1.21.4"));
+	}
+
+	@Test
+	void versionMetadataIsReadUpToItsLimitAndRefusedOneByteAboveIt() throws Exception {
+		String prefix = "{\"id\":\"1.21.4\",\"pad\":\"";
+		String atLimit = prefix + "x".repeat(4096 - prefix.length() - 2) + "\"}";
+		assertEquals(4096, atLimit.length());
+		Path fits = rawJar("fits.jar", atLimit, true);
+		Path tooLong = rawJar("too-long.jar", prefix + "x".repeat(4097 - prefix.length() - 2) + "\"}", true);
+
+		assertEquals(fits, RuntimeArtifactSelection.select(List.of(fits), "1.21.4"));
+		assertThrows(SyncFailure.class, () -> RuntimeArtifactSelection.select(List.of(tooLong), "1.21.4"));
+	}
+
+	private Path rawJar(String name, String versionJson, boolean withMain) throws Exception {
+		Manifest manifest = new Manifest();
+		manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+		Path path = temp.resolve(name);
+		try (OutputStream out = Files.newOutputStream(path);
+			 JarOutputStream jar = new JarOutputStream(out, manifest)) {
+			if (versionJson != null) {
+				jar.putNextEntry(new JarEntry("version.json"));
+				jar.write(versionJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+				jar.closeEntry();
+			}
+			if (withMain) {
+				jar.putNextEntry(new JarEntry("net/minecraft/server/Main.class"));
+				jar.closeEntry();
+			}
+		}
+		return path;
+	}
+
 	private Path jar(String name, String version) throws Exception {
 		Manifest manifest = new Manifest();
 		manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");

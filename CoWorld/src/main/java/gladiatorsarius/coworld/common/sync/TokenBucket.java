@@ -36,7 +36,7 @@ public final class TokenBucket {
 		}
 		refill();
 		int granted = (int) Math.min(requested, Math.floor(credit));
-		if (granted <= 0) {
+		if (nothingGranted(granted)) {
 			return 0;
 		}
 		credit -= granted;
@@ -77,10 +77,20 @@ public final class TokenBucket {
 		credit = Math.min((double) limit, credit + (double) bytes);
 	}
 
+	/** Whether the clock has moved since the last refill: zero elapsed adds no credit and stores the same instant. */
+	private static boolean timeElapsed(long elapsed) {
+		return elapsed > 0;
+	}
+
+	/** Whether a request granted no whole byte: zero granted subtracts nothing and answers zero either way. */
+	private static boolean nothingGranted(int granted) {
+		return granted <= 0;
+	}
+
 	private void refill() {
 		long now = nanoTime.getAsLong();
 		long elapsed = now - lastNanos;
-		if (elapsed > 0) {
+		if (timeElapsed(elapsed)) {
 			credit = Math.min((double) limit, credit + (double) limit * (double) elapsed / 1_000_000_000d);
 			lastNanos = now;
 		}

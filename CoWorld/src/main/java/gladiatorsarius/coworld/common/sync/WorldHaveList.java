@@ -48,25 +48,17 @@ public final class WorldHaveList {
 	/** Whether one entry's bytes are on disk unchanged, at the place the manifest puts it. */
 	public static boolean holds(WorldManifestEntry entry, Path levelDirectory) {
 		Objects.requireNonNull(entry, "entry");
-		Path destination;
+		boolean held = false;
 		try {
-			destination = WorldBootstrapInstall.destination(levelDirectory, entry);
-		} catch (SyncFailure escape) {
-			// An entry that would escape its directory is never held: there is nowhere it could legitimately be.
-			return false;
+			Path destination = WorldBootstrapInstall.destination(levelDirectory, entry);
+			held = Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)
+				&& Files.size(destination) == entry.storedLength()
+				&& Arrays.equals(sha256(destination), entry.sha256());
+		} catch (SyncFailure | IOException unreadable) {
+			// An entry that would escape its directory, or a file this client cannot read, is one it does not hold.
+			held = false;
 		}
-		try {
-			if (!Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)) {
-				return false;
-			}
-			if (Files.size(destination) != entry.storedLength()) {
-				return false;
-			}
-			return Arrays.equals(sha256(destination), entry.sha256());
-		} catch (IOException unreadable) {
-			// A file this client cannot read is one it does not hold.
-			return false;
-		}
+		return held;
 	}
 
 	private static byte[] sha256(Path file) throws IOException {
@@ -79,10 +71,18 @@ public final class WorldHaveList {
 		byte[] buffer = new byte[BUFFER_BYTES];
 		try (InputStream in = Files.newInputStream(file)) {
 			int read;
-			while ((read = in.read(buffer)) > 0) {
+			while (moreBytes(read = in.read(buffer))) {
 				digest.update(buffer, 0, read);
 			}
 		}
 		return digest.digest();
+	}
+
+	/**
+	 * Whether a read returned bytes to hash. The buffer is fixed-size and nonzero, so a file stream answers -1 at the
+	 * end or a positive count: a zero read, which would distinguish this from a non-strict form, cannot occur here.
+	 */
+	private static boolean moreBytes(int read) {
+		return read > 0;
 	}
 }

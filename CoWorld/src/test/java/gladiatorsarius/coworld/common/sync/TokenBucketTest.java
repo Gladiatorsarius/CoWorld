@@ -138,4 +138,49 @@ class TokenBucketTest {
 
 		assertEquals(0, bucket.take(1));
 	}
+
+	@Test
+	void aZeroRequestAndAZeroRefundAreAllowedAndTheLimitIsReported() {
+		TokenBucket bucket = new TokenBucket(100, () -> clock[0]);
+
+		assertEquals(100, bucket.limit(), "the bucket reports the limit it was built with");
+		assertEquals(0, bucket.take(0), "a zero-byte send takes nothing");
+		assertTrue(bucket.tryTake(0), "and a zero-byte whole request is granted");
+		bucket.refund(0);
+		assertEquals(100.0, bucket.credit(), "a zero refund changes nothing");
+	}
+
+	@Test
+	void aRefundGivesCreditBackButNeverAboveTheLimit() {
+		TokenBucket bucket = new TokenBucket(100, () -> clock[0]);
+		bucket.take(80);
+
+		bucket.refund(30);
+		assertEquals(50.0, bucket.credit(), "credit taken and not spent is given back");
+		bucket.refund(1000);
+		assertEquals(100.0, bucket.credit(), "one second of allowance is all the bucket holds");
+	}
+
+	@Test
+	void aZeroLimitIsTheNoThrottleModeForEveryEntryPoint() {
+		TokenBucket bucket = new TokenBucket(0, () -> clock[0]);
+
+		assertEquals(1234, bucket.take(1234));
+		assertTrue(bucket.tryTake(9999));
+		bucket.refund(50);
+		assertEquals(0.0, bucket.credit(), "no credit is kept when nothing is throttled");
+	}
+
+
+	@Test
+	void aRefundIsAddedToTheCreditTheElapsedTimeEarned() {
+		TokenBucket bucket = new TokenBucket(100, () -> clock[0]);
+		bucket.take(100);
+
+		clock[0] += 500_000_000L;
+		bucket.refund(10);
+
+		assertEquals(60.0, bucket.credit(), "half a second earns fifty and the refund adds ten on top");
+	}
+
 }

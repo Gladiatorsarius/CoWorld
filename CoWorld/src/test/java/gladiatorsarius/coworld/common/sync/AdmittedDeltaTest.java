@@ -160,6 +160,17 @@ class AdmittedDeltaTest {
 		assertEquals(SNAPSHOT, receiver.applied());
 	}
 
+
+	@Test
+	void aBindingThatIsStillPendingIsNeitherAwaitingRecoveryNorFailed() {
+		var receiver = ready();
+		var bound = AdmittedDelta.bind(receiver, receipt(receiver));
+
+		assertFalse(bound.awaitingRecovery(), "a change that has not run yet is not awaiting recovery");
+		assertFalse(bound.failed(), "and it has not failed either");
+		assertTrue(bound.stillPending());
+	}
+
 	@Test
 	void bindingRejectsNullArguments() {
 		var receiver = ready();
