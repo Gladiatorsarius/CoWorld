@@ -296,10 +296,19 @@ def staged_build_run(repo, base, commit, *, pilot_branch=None):
 
 
 def stage_build(repo, base, commit, *, pilot_branch=None, rescue=False):
+    return checked_build(repo, base, commit, staged_build_run(repo, base, commit, pilot_branch=pilot_branch),
+                         pilot_branch=pilot_branch, rescue=rescue)
+
+
+def checked_build(repo, base, commit, run, *, pilot_branch=None, rescue=False):
+    """The receipt for a staged run the caller already fetched, or None while it has not passed.
+
+    Split out of stage_build so a poll can read the run once and answer both questions - has it passed, and
+    which attempt is it on - from that one read instead of fetching the same run twice.
+    """
     endpoint = f'repos/{repo}/actions'
     branch = pilot_branch or stage_ref(base)
     matches = stage_run_matcher(repo, branch, commit)
-    run = staged_build_run(repo, base, commit, pilot_branch=pilot_branch)
     if run is None:
         return None
     if run.get('status') != 'completed':
@@ -660,10 +669,11 @@ def main(args):
         deadline = time.monotonic() + STAGE_WAIT_SECONDS
         attempt = None
         while True:
-            if stage_build(repo, base, sha, rescue=True) is not None:
+            run = staged_build_run(repo, base, sha)
+            if checked_build(repo, base, sha, run, rescue=True) is not None:
                 return
             now = time.monotonic()
-            current = (staged_build_run(repo, base, sha) or {}).get('run_attempt')
+            current = (run or {}).get('run_attempt')
             if current is not None and current != attempt:
                 # A rescue re-run is a new attempt, and it gets the whole allowance instead of
                 # what is left of the one it replaced: a red attempt that ran to the end of its
