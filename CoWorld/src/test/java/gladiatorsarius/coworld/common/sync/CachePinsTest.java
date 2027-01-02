@@ -26,6 +26,16 @@ class CachePinsTest {
 	}
 
 	@Test
+	void aPinAnswersItsOwnOpenState() {
+		var pins = new CachePins();
+		var pin = pins.acquire(root);
+
+		assertTrue(pin.isOpen(), "a fresh pin is open");
+		pin.close();
+		assertFalse(pin.isOpen(), "a closed pin reports itself closed");
+	}
+
+	@Test
 	void separateWorldsHaveIndependentPins() {
 		var pins = new CachePins();
 		Path world = root.resolve("world-one");
