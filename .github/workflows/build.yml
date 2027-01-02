@@ -900,9 +900,9 @@ jobs:
   mutation:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
-    # Above the step's thirty, so a slow mutation run finishes while a wedged one is still bounded (see
-    # run-watchdog.yml for the ceiling that reaps a job the runner will not).
-    timeout-minutes: 35
+    # Above the step's forty-five, so a slow mutation run finishes while a wedged one is still bounded (see
+    # the reap-if-stalled ceiling below for the limit that reaps a job the runner will not).
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: CoWorld
@@ -922,8 +922,10 @@ jobs:
           cache-read-only: true
       - name: mutation tests
         # PIT takes six to nine minutes on a clean gate and twenty-four when a survivor and timed-out minions hold it
-        # open, so this ceiling has to sit above that or it kills the one run that has something to report.
-        timeout-minutes: 30
+        # open, so this ceiling has to sit above that or it kills the one run that has something to report. The gate
+        # has grown: a 6201-mutant run of the whole gate took past thirty minutes on a green result (run 53239485516),
+        # so the ceiling is forty-five and the job above it is fifty.
+        timeout-minutes: 45
         run: ./gradlew pitest
       - name: name the test that failed without mutation
         # PIT reports a suite that is not green only as a count, and the names are in its own debug log, which a
@@ -947,7 +949,7 @@ jobs:
     # Insurance against a stall pattern, not a fix for one observed: no job has been seen past its ceiling, and
     # the ceilings themselves are not enforced reliably on these runners. The scheduled run-watchdog workflow
     # merged at 1b801554 and never fired once, so it is removed in this change, and the only bound left is a
-    # cancel from outside the stalled job. The limits below sit at main's own ceilings - check and mutation 2100,
+    # cancel from outside the stalled job. The limits below sit at the job's own ceilings - check 2100, mutation 3000,
     # client-gametest and gametest 1800, everything else 900 - so a healthy job is never touched. This job lives
     # exactly as long as the run and exits as soon as every sibling has finished.
     if: ${{ always() }}
@@ -979,7 +981,7 @@ jobs:
               [ "$status" = 'in_progress' ] || continue
               [ "$started" = '-' ] && continue
               case "$name" in
-                mutation) limit=2100 ;;
+                mutation) limit=3000 ;;
                 client-gametest|gametest) limit=1800 ;;
                 check) limit=2100 ;;
                 *) limit=900 ;;
