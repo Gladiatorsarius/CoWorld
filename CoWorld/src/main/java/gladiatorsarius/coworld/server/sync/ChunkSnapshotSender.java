@@ -167,6 +167,44 @@ public final class ChunkSnapshotSender {
 	/** How long a unit's chunk waits before it is offered again, in case the destination refused the first one. */
 	static final int RESEND_TICKS = 20;
 
+	/**
+	 * The fewest ticks between two refusal-driven re-sends of the same chunk. A destination that reports the same
+	 * refusal every tick must not be able to drive a capture loop on the server: one report clears one record, and the
+	 * next one for that chunk is ignored until this window has passed.
+	 */
+	static final int REFUSAL_RESEND_TICKS = RESEND_TICKS;
+	/**
+	 * How many refusal-driven captures one session may have inside one resend window. The spacing bounds one chunk; this
+	 * bounds a child that refuses every chunk it is sent, so its reports cannot spend the capture budget the other
+	 * sessions are waiting on.
+	 */
+	static final int MAX_REFUSAL_RESENDS_PER_WINDOW = 4;
+
+	/** When each chunk was last re-sent because the destination said it dropped the snapshot. */
+	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, Long>> refusedResent = new HashMap<>();
+	/** The start of each session's current window and how many refusal-driven captures it has had in it. */
+	private final Map<UUID, long[]> refusalWindow = new HashMap<>();
+
+	/**
+	 * Whether a session's catch-up relay already carries this chunk. A carried chunk is one the destination is fed tick
+	 * by tick from the boundary its snapshot opened at, so the twenty-tick window must not send it again: a second
+	 * snapshot installs at a newer boundary, moves the destination's readiness past the relay's baseline and leaves
+	 * every later final marker refused as behind it. Set by the caller that owns both; absent, every chunk behaves as
+	 * it did before.
+	 */
+	private Carried carried = (session, dimension, chunk) -> false;
+
+	/** One session's relay set, as the snapshot sender needs to ask about it. */
+	@FunctionalInterface
+	public interface Carried {
+		boolean carried(UUID session, Identifier dimension, ChunkPos chunk);
+	}
+
+	/** Tell the sender which chunks a session's catch-up relay already carries. */
+	public void carriedByRelay(Carried carried) {
+		this.carried = carried == null ? (session, dimension, chunk) -> false : carried;
+	}
+
 	/** The inputs each session's pending plan was built from, so a plan is replaced only when they move. */
 	private final Map<UUID, Planned> planned = new HashMap<>();
 
@@ -182,6 +220,48 @@ public final class ChunkSnapshotSender {
 		this.budget = Objects.requireNonNull(budget, "budget");
 		this.ticks = Objects.requireNonNull(ticks, "ticks");
 		this.hashes = Objects.requireNonNull(hashes, "hashes");
+	}
+
+	/**
+	 * Offer one chunk again because the destination reported that it dropped the snapshot, and say whether anything was
+	 * cleared.
+	 *
+	 * <p>Two checks stand between a report and a capture. The chunk has to be one this session was actually sent - a
+	 * report for a chunk with no delivery record is a report about something this server never sent, and acting on it
+	 * would let a child choose what the server captures. And two reports for the same chunk inside
+	 * {@link #REFUSAL_RESEND_TICKS} clear one record between them, so a destination that repeats itself costs one
+	 * re-send rather than one per report.
+	 */
+	public boolean resendOnRefusal(UUID sessionId, Identifier dimension, ChunkPos chunk) {
+		Objects.requireNonNull(sessionId, "session");
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(chunk, "chunk");
+		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
+		// A chunk the session's relay carries is already being fed to the destination tick by tick from the boundary
+		// its snapshot opened at. Offering it again installs at a newer boundary and moves the destination's readiness
+		// out from under the relay, which is the divergence this whole change exists to prevent - and the relay's own
+		// resend is what rebaselines it. So a report for a carried chunk clears nothing and the chunk is not re-sent.
+		if (carried.carried(sessionId, dimension, chunk)) return false;
+		var sent = delivered.get(sessionId);
+		if (sent == null || !sent.containsKey(key)) return false;
+		var resent = refusedResent.computeIfAbsent(sessionId, ignored -> new HashMap<>());
+		long now = ticks.completedTick();
+		var last = resent.get(key);
+		if (last != null && now - last < REFUSAL_RESEND_TICKS) return false;
+		// Per chunk the spacing above already bounds the rate; across a session it does not, and a child that refuses
+		// every chunk it is sent would otherwise drive a capture for each of them and spend the budget the other
+		// sessions' captures come out of. One window's worth of reports per session is the cap; the rest wait for the
+		// next window.
+		var window = refusalWindow.computeIfAbsent(sessionId, ignored -> new long[]{now, 0L});
+		if (now - window[0] >= REFUSAL_RESEND_TICKS) {
+			window[0] = now;
+			window[1] = 0L;
+		}
+		if (window[1] >= MAX_REFUSAL_RESENDS_PER_WINDOW) return false;
+		window[1]++;
+		resent.put(key, now);
+		sent.remove(key);
+		return true;
 	}
 
 	/**
@@ -272,6 +352,11 @@ public final class ChunkSnapshotSender {
 				var key = new ChunkHashComparer.ChunkKey(current.dimension(), position);
 				var last = sent.get(key);
 				if (last != null && now - last < RESEND_TICKS) continue;
+				// A chunk the session's own relay carries is not offered again on this timer: the relay is that
+				// chunk's carrier, and its own recovery path asks for a fresh snapshot through resend() when it cannot
+				// state a tick. Without this, every preparing attempt re-captured and re-sent its unit's chunk every
+				// twenty ticks, and each send moved the destination's boundary away from the relay's baseline.
+				if (last != null && carried.carried(sessionId, current.dimension(), position)) continue;
 				sent.put(key, now);
 				fresh.add(position);
 			}
@@ -497,6 +582,10 @@ public final class ChunkSnapshotSender {
 	public void retire(UUID sessionId) {
 		queues.remove(Objects.requireNonNull(sessionId, "session"));
 		delivered.remove(sessionId);
+		refusedResent.remove(sessionId);
+		// The window goes with the session: a session id that comes back must not inherit the count of the one that
+		// retired, or it would start its first window with captures already spent.
+		refusalWindow.remove(sessionId);
 		planned.remove(Objects.requireNonNull(sessionId, "session"));
 		streamed.remove(Objects.requireNonNull(sessionId, "session"));
 		streamedMembers.remove(sessionId);

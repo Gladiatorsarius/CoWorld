@@ -674,6 +674,13 @@ public final class SubServerSnapshotInstall {
 		 */
 		private final java.util.function.IntConsumer roomSink;
 		/**
+		 * Told with the snapshot and the reason when this intake drops one a re-send could still deliver. The real
+		 * server's own re-send waits twenty ticks and cannot tell a refusal from an install, so a report here is what
+		 * lets it send the chunk again on demand instead of on a timer - and what keeps it from re-sending a chunk a
+		 * destination already holds. Null when the caller keeps no such book.
+		 */
+		private final java.util.function.BiConsumer<SnapshotPackets.Snapshot, String> refusalSink;
+		/**
 		 * How many tails a pending install may wait for the engine to publish its light. One verification runs per
 		 * tail, so this is also the number of ticks: a worker that never publishes must not hold a chunk forever.
 		 */
@@ -706,6 +713,12 @@ public final class SubServerSnapshotInstall {
 
 		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,
 				int capacity, java.util.function.IntConsumer roomSink) {
+			this(ownership, offers, versions, capacity, roomSink, null);
+		}
+
+		public Intake(SubServerOwnership ownership, SubServerOffers offers, SubServerChunkVersions versions,
+				int capacity, java.util.function.IntConsumer roomSink,
+				java.util.function.BiConsumer<SnapshotPackets.Snapshot, String> refusalSink) {
 			this.ownership = Objects.requireNonNull(ownership, "ownership");
 			this.offers = Objects.requireNonNull(offers, "offers");
 			this.authority = ownedOrOffered(ownership, offers);
@@ -713,6 +726,18 @@ public final class SubServerSnapshotInstall {
 			if (capacity < 1) throw new IllegalArgumentException("an intake needs room for one snapshot");
 			this.capacity = capacity;
 			this.roomSink = roomSink;
+			this.refusalSink = refusalSink;
+		}
+
+		/**
+		 * Report one dropped snapshot the real server can act on. Only the refusals a fresh snapshot can answer are
+		 * reported: the intake being full and a chunk that could not be read yet. "A newer boundary is installed" and
+		 * "another session" are answers a re-send cannot change, and reporting them would ask the server to capture a
+		 * chunk it must not send again.
+		 */
+		private void reportRefused(SnapshotPackets.Snapshot snapshot, String reason) {
+			var sink = refusalSink;
+			if (sink != null) sink.accept(snapshot, reason);
 		}
 
 		/** Whether this session is offered the snapshot's chunk, which is what makes it part of a unit being prepared. */
@@ -782,6 +807,7 @@ public final class SubServerSnapshotInstall {
 							queueShape(session.get()));
 						var room = roomSink;
 						if (room != null) room.accept(waiting.size());
+						reportRefused(snapshot, "the intake is full");
 						return false;
 					}
 				}
@@ -953,6 +979,9 @@ public final class SubServerSnapshotInstall {
 					ResidentChunkGeneralInstall.forgetLightRequeues(snapshot.dimension().toString(), position);
 					CoWorldLog.warn("[subserver] snapshot abandoned after {} tails without a readable chunk={}",
 						deferred - 1, snapshot.x() + "," + snapshot.z());
+					// A chunk this child could never read is one a fresh snapshot can still deliver: the snapshot it
+					// dropped was the server's, and asking for another is the only way the unit moves.
+					reportRefused(snapshot, "the chunk could not be read");
 					return new Attempt(snapshot, null, Outcome.REFUSED_UNVERIFIED);
 				}
 				CoWorldLog.debug("[subserver] snapshot deferred chunk={} tick={}",

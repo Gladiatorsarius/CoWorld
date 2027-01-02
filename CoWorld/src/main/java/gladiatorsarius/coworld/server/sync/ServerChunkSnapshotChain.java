@@ -286,6 +286,22 @@ public final class ServerChunkSnapshotChain {
 	}
 
 	/**
+	 * Tell the sender which chunks a session's catch-up relay already carries, so it does not send them again on its
+	 * own timer. See {@link ChunkSnapshotSender.Carried}.
+	 */
+	public void carriedByRelay(ChunkSnapshotSender.Carried carried) {
+		sender.carriedByRelay(carried);
+	}
+
+	/**
+	 * The destination reported that it dropped one snapshot: offer that chunk again, if it is one this session was
+	 * sent and the report is not inside the spacing window. Returns whether anything was cleared.
+	 */
+	public boolean resendOnRefusal(UUID session, Identifier dimension, ChunkPos chunk) {
+		return sender.resendOnRefusal(session, dimension, chunk);
+	}
+
+	/**
 	 * One chunk's snapshot has to reach this session again on its next tick: the recovery delta-sync.md names when a
 	 * tick's change cannot be stated as a record. It goes through this chain rather than a second sender, so the child
 	 * installs it the way it installed the first one and the boundary and version it names are this server's own

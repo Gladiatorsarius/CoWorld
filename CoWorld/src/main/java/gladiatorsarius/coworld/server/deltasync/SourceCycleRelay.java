@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.deltasync;
 
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles;
+import net.minecraft.resources.Identifier;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Boundary;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Change;
 import gladiatorsarius.coworld.common.cyclesync.CompletedCycles.Chunk;
@@ -339,6 +340,16 @@ public final class SourceCycleRelay {
 	/** The unit's chunks, for a caller that has to name them in a log line. */
 	public List<Chunk> chunks() {
 		return new ArrayList<>(tracked.keySet());
+	}
+
+	/**
+	 * Whether this relay already carries that chunk. The tracked map is keyed by the chunk itself, so asking costs one
+	 * lookup: the chain asks this for every chunk of every preparing unit on every tick, and a list built per relay per
+	 * chunk was the allocation on that path.
+	 */
+	public boolean carries(Identifier dimension, net.minecraft.world.level.ChunkPos position) {
+		if (dimension == null || position == null) return false;
+		return tracked.containsKey(new Chunk(dimension.toString(), position.x(), position.z()));
 	}
 
 	/**

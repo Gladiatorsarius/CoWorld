@@ -16,6 +16,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -144,6 +145,26 @@ class SourceCycleRelaysTest {
 		relays.tick(13L, (session, cycle) -> cycles.add("cycle"));
 
 		assertTrue(cycles.size() > 0, "the snapshot rebaselined the relay, so it carries the next tick again");
+	}
+
+	/**
+	 * What makes this server the source of an abort is the stop it holds, and a relay is the other question: whether one
+	 * of a session's open relays carries this chunk, matched on dimension as well as position, across every unit that
+	 * session has in flight. A match that ignored the dimension would call a chunk in another level carried, and the
+	 * chain would then never send it again.
+	 */
+	@Test
+	void aChunkIsCarriedOnlyByItsOwnDimensionsRelay() {
+		var relays = relays(unitOf());
+		relays.seeded(SESSION, DIMENSION, WEST, 10L, 1L);
+		relays.seeded(SESSION, DIMENSION, EAST, 10L, 1L);
+
+		assertTrue(relays.carries(SESSION, DIMENSION, WEST), "the relay carries the chunk it was seeded from");
+		assertTrue(relays.carries(SESSION, DIMENSION, EAST), "and the other unit's, which is a relay of its own");
+		assertFalse(relays.carries(SESSION, DIMENSION, new ChunkPos(9, 9)), "a chunk no unit of it covers is not carried");
+		assertFalse(relays.carries(SESSION, Identifier.tryParse("minecraft:the_nether"), WEST),
+			"the same position in another dimension is not the chunk this relay carries");
+		assertFalse(relays.carries(new UUID(0L, 22L), DIMENSION, WEST), "another session's relays are not this one's");
 	}
 
 	/**

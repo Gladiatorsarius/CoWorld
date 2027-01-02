@@ -24,6 +24,35 @@ class HandoverPacketsTest {
 	private static final HandoverPackets.Boundary BOUNDARY = new HandoverPackets.Boundary(Map.of(CHUNK,
 		new HandoverPackets.Frontier(5, 3)));
 
+	/**
+	 * A refusal report is bounded in bytes, not characters, because the wire bound is bytes: a reason that fits the
+	 * character count can still be refused when it is written, and that refusal would come off the sender's own thread.
+	 */
+	@Test
+	void snapshotRefusalIsBoundedInBytesAndNamesItsChunk() {
+		Check.rejects(() -> new HandoverPackets.SnapshotRefused(null, CHUNK, 1L, "the intake is full"));
+		Check.rejects(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, null, 1L, "the intake is full"));
+		Check.rejects(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, -1L, "the intake is full"));
+		Check.rejects(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 1L, null));
+		Check.rejects(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 1L, " "));
+		Check.rejects(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 1L,
+			"x".repeat(HandoverPackets.SnapshotRefused.MAX_REASON_BYTES + 1)));
+		// Fewer characters than the bound can still be more bytes than it, which is the case the char bound missed.
+		Check.rejects(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 1L,
+			"\u00e4".repeat(HandoverPackets.SnapshotRefused.MAX_REASON_BYTES / 2 + 1)));
+		Check.accepts(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 0L, "the intake is full"));
+		// The bound itself is accepted: a reason of exactly the maximum is a reason a child may report, and a test that
+		// only ever refuses past the bound leaves the boundary between accepted and refused unproven.
+		Check.accepts(() -> new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 0L,
+			"x".repeat(HandoverPackets.SnapshotRefused.MAX_REASON_BYTES)));
+
+		var accepted = new HandoverPackets.SnapshotRefused(OVERWORLD, CHUNK, 7L, "the intake is full");
+		assertEquals(HandoverPackets.SnapshotRefused.TYPE, accepted.type(),
+			"the payload's own type is what the relay tags the frame with");
+		assertEquals(HandoverPackets.SnapshotRefused.ID, accepted.type().id(),
+			"the payload type is the one the relay tags the frame with");
+	}
+
 	@Test
 	void frontierRejectsNegativeValues() {
 		Check.rejects(() -> new HandoverPackets.Frontier(-1, 0));

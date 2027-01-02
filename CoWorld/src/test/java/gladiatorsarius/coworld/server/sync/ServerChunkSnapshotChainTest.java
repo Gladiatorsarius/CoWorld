@@ -138,6 +138,47 @@ class ServerChunkSnapshotChainTest {
 		}
 	}
 
+	/**
+	 * The two pass-throughs the server uses for a refusal report: the chain hands the report to its sender, and it hands
+	 * over the set of chunks a session's relay carries. Both are one line each in production, which is exactly why they
+	 * need a test here - a mutant that drops the call leaves every other test green.
+	 */
+	@Test
+	void aRefusedChunkIsOfferedAgainThroughTheChainAndSpaced() {
+		var fixture = new Fixture();
+		fixture.preparing = List.of(CENTER);
+		fixture.chain.join(SESSION);
+		fixture.chain.tick(fixture.sends);
+		assertEquals(1, fixture.sent.size());
+		fixture.tick = 8L;
+
+		assertTrue(fixture.chain.resendOnRefusal(SESSION, DIMENSION, CENTER),
+			"the chain hands the report to the sender, which clears the chunk's delivery record");
+		assertFalse(fixture.chain.resendOnRefusal(SESSION, DIMENSION, CENTER),
+			"and the sender spaces two reports for one chunk");
+
+		fixture.tick = 9L;
+		fixture.chain.tick(fixture.sends);
+
+		assertEquals(2, fixture.sent.size(), "the chunk the destination refused goes again");
+	}
+
+	@Test
+	void aChunkARelayCarriesIsNotOfferedAgainThroughTheChain() {
+		var fixture = new Fixture();
+		fixture.preparing = List.of(CENTER);
+		fixture.chain.carriedByRelay((session, dimension, chunk) -> true);
+		fixture.chain.join(SESSION);
+		fixture.chain.tick(fixture.sends);
+		assertEquals(1, fixture.sent.size());
+
+		fixture.tick = 8L + ChunkSnapshotSender.RESEND_TICKS;
+		fixture.chain.tick(fixture.sends);
+
+		assertEquals(1, fixture.sent.size(),
+			"the chain does not re-send a chunk the session's relay carries, however long the window is");
+	}
+
 	@Test
 	void aResentChunkIsOfferedAgainInsideTheResendWindow() {
 		var fixture = new Fixture();

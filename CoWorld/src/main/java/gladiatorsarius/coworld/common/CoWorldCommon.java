@@ -135,6 +135,10 @@ public class CoWorldCommon implements ModInitializer {
 			HandoverPackets.IntakeRoom.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.IntakeRoom.TYPE,
 			HandoverPackets.IntakeRoom.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.SnapshotRefused.TYPE,
+			HandoverPackets.SnapshotRefused.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(HandoverPackets.SnapshotRefused.TYPE,
+			HandoverPackets.SnapshotRefused.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.FinalMarker.TYPE,
 			HandoverPackets.FinalMarker.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(HandoverPackets.Installed.TYPE, HandoverPackets.Installed.CODEC);

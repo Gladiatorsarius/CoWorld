@@ -496,6 +496,69 @@ public final class HandoverPackets {
 		}
 	}
 
+	/**
+	 * Destination to coordinator: this child dropped one snapshot the real server sent it, and why.
+	 *
+	 * <p>Advisory and nothing more. The real server's snapshot re-send waits twenty ticks before it offers a unit's
+	 * chunk again, because a destination that refused or lost one is the case it exists for - and it cannot tell that
+	 * case from a destination that installed it, so it re-sends either way. That re-send is also what moves a
+	 * destination's boundary out from under the relay carrying the same chunk, which is the divergence that leaves a
+	 * final marker behind the readiness it has to match. A refusal that reaches the server lets it re-send on demand
+	 * instead of on a timer, and only for a chunk that actually needs it.
+	 *
+	 * <p>It carries no ownership, no boundary claim and no permission: the receiver checks the reporting session
+	 * actually has this chunk offered before it does anything, and a report for anything else is dropped.
+	 */
+	public record SnapshotRefused(Identifier dimension, ChunkPos chunk, long completedTick, String reason)
+			implements CustomPacketPayload {
+		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_snapshot_refused");
+		public static final Type<SnapshotRefused> TYPE = new Type<>(ID);
+		public static final StreamCodec<FriendlyByteBuf, SnapshotRefused> CODEC =
+			StreamCodec.of(SnapshotRefused::encode, SnapshotRefused::decode);
+		/**
+		 * The longest reason a child may report, in bytes and not characters: the wire bound is bytes, so a reason
+		 * that fits this many characters can still be refused when it is written.
+		 */
+		public static final int MAX_REASON_BYTES = 200;
+
+		public SnapshotRefused {
+			if (dimension == null || chunk == null) throw new IllegalArgumentException("invalid snapshot refusal");
+			if (completedTick < 0) throw new IllegalArgumentException("invalid snapshot refusal tick");
+			if (reason == null || reason.isBlank()
+					|| reason.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_REASON_BYTES) {
+				throw new IllegalArgumentException("invalid snapshot refusal reason");
+			}
+		}
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+
+		private static void encode(FriendlyByteBuf buf, SnapshotRefused value) {
+			writeDimension(buf, value.dimension);
+			buf.writeVarInt(value.chunk.x());
+			buf.writeVarInt(value.chunk.z());
+			buf.writeVarLong(value.completedTick);
+			CoWorldPackets.writeIntLengthUtf(buf, value.reason, MAX_REASON_BYTES);
+		}
+
+		private static SnapshotRefused decode(FriendlyByteBuf buf) {
+			try {
+				var dimension = readDimension(buf);
+				int x = buf.readVarInt();
+				int z = buf.readVarInt();
+				long completedTick = buf.readVarLong();
+				var refused = new SnapshotRefused(dimension, new ChunkPos(x, z), completedTick,
+					CoWorldPackets.readIntLengthUtf(buf, MAX_REASON_BYTES));
+				requireFullyRead(buf, "handover snapshot refusal");
+				return refused;
+			} catch (CharacterCodingException exception) {
+				throw new IllegalArgumentException("invalid snapshot refusal", exception);
+			}
+		}
+	}
+
 	/** Source to coordinator: this exact attempt's stop is fenced and, if stopped, resumed. */
 	public record AbortApplied(long attemptId) implements CustomPacketPayload {
 		public static final Identifier ID = Identifier.fromNamespaceAndPath("coworld", "handover_abort_applied");

@@ -536,6 +536,41 @@ class SubServerSnapshotIntakeTest {
 			"a parked snapshot must not hold the slot the next arrival needs");
 	}
 
+	/**
+	 * A refusal the real server can still answer is reported with the snapshot and the reason, so it can send that chunk
+	 * again on demand instead of waiting out its own twenty-tick window - a window that cannot tell a refusal from an
+	 * install and moves the destination's boundary when it guesses wrong.
+	 */
+	@Test
+	void aRefusedArrivalIsReportedWithTheChunkAndTheReason() {
+		own(CHUNK, OTHER_CHUNK);
+		var refused = new ArrayList<String>();
+		var intake = new SubServerSnapshotInstall.Intake(ownership, offers, versions, 1, rooms -> { },
+			(snapshot, reason) -> refused.add(snapshot.x() + "," + snapshot.z() + " " + reason));
+		assertTrue(intake.accept(snapshot(CHUNK)));
+
+		assertFalse(intake.accept(snapshot(OTHER_CHUNK)));
+
+		assertEquals(List.of(OTHER_CHUNK.x() + "," + OTHER_CHUNK.z() + " the intake is full"), refused,
+			"the server is told which chunk it dropped and why, and nothing else is reported for it");
+	}
+
+	/**
+	 * A refusal a fresh snapshot cannot answer is not reported: the real server would capture a chunk it must not send
+	 * again, which is the loop this report exists to end.
+	 */
+	@Test
+	void aSnapshotForAnotherSessionIsNotReported() {
+		own(CHUNK);
+		var refused = new ArrayList<String>();
+		var intake = new SubServerSnapshotInstall.Intake(ownership, offers, versions, 4, rooms -> { },
+			(snapshot, reason) -> refused.add(reason));
+
+		assertFalse(intake.accept(snapshot(OTHER_SESSION, CHUNK, TICK, VERSION, GENERATION)));
+
+		assertTrue(refused.isEmpty(), "another session's snapshot is a re-send that cannot help: " + refused);
+	}
+
 	@Test
 	void aFullIntakeTellsTheCallerItsRoom() {
 		own(CHUNK, OTHER_CHUNK);

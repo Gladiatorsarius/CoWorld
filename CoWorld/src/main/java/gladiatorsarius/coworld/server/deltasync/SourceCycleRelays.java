@@ -279,6 +279,21 @@ public final class SourceCycleRelays {
 		waiting.removeIf(key -> key.session().equals(session));
 	}
 
+	/**
+	 * Whether an open relay of this session already carries this chunk. A chunk the relay carries is one the
+	 * destination is being fed tick by tick from the boundary the snapshot opened at, so the snapshot chain must not
+	 * send it again on its own timer: a second snapshot installs at a newer boundary, moves the destination's readiness
+	 * out from under the relay, and leaves every later final marker behind it.
+	 */
+	public boolean carries(UUID session, Identifier dimension, ChunkPos chunk) {
+		if (session == null || dimension == null || chunk == null) return false;
+		for (var entry : open.entrySet()) {
+			if (!entry.getKey().session().equals(session)) continue;
+			if (entry.getValue().carries(dimension, chunk)) return true;
+		}
+		return false;
+	}
+
 	/** Whether this session has a relay open. */
 	public boolean active(UUID session) {
 		return open.keySet().stream().anyMatch(key -> key.session().equals(session));

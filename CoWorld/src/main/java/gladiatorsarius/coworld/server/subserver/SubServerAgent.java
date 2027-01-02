@@ -240,7 +240,7 @@ public final class SubServerAgent {
 	/** Snapshots the client relayed, installed at the paused tail of this child's next tick. */
 	private final SubServerSnapshotInstall.Intake snapshots =
 		new SubServerSnapshotInstall.Intake(ownership, offers, versions, SNAPSHOT_INTAKE_CAPACITY,
-			this::reportIntakeRoomNow);
+			this::reportIntakeRoomNow, this::reportSnapshotRefused);
 	/** A snapshot the client relayed in link-sized parts, reassembled before the intake sees it as one snapshot. */
 	private final SnapshotRelay.Assembler snapshotParts =
 		new SnapshotRelay.Assembler(SNAPSHOT_PARTS_IDLE_NANOS, System::nanoTime);
@@ -1012,6 +1012,35 @@ public final class SubServerAgent {
 		long consumed = consumedSnapshots.get();
 		reportedIntakeConsumed = consumed;
 		send(HandoverRelay.frame(new HandoverPackets.IntakeRoom(SNAPSHOT_INTAKE_CAPACITY, waiting, consumed)));
+	}
+
+	/**
+	 * Tell the real server that this child dropped one of its snapshots and why, so it sends that chunk again on demand
+	 * rather than on its twenty-tick timer - a timer that cannot tell a refusal from an install and re-sends either way,
+	 * moving the destination's boundary out from under the relay carrying the same chunk.
+	 *
+	 * <p>Only a refusal a fresh snapshot can answer reaches here: the intake being full, and a chunk this child could
+	 * not read. The report names the chunk and the tick of the snapshot that was dropped, so the server can check the
+	 * chunk is one it is actually preparing before it acts on it.
+	 */
+	private void reportSnapshotRefused(SnapshotPackets.Snapshot snapshot, String reason) {
+		if (linkOut == null || snapshot == null || reason == null) return;
+		var dimension = snapshot.dimension();
+		if (dimension == null) return;
+		try {
+			// A link that is gone or full is not an exception: send answers false and the frame goes nowhere, so the
+			// report is named here rather than left to look as though it left.
+			boolean reported = send(HandoverRelay.frame(new HandoverPackets.SnapshotRefused(dimension,
+				new net.minecraft.world.level.ChunkPos(snapshot.x(), snapshot.z()), snapshot.completedTick(),
+				reason)));
+			if (!reported) {
+				CoWorldLog.debug("[subserver] snapshot refusal not reported chunk={} reason={}",
+					snapshot.x() + "," + snapshot.z(), "the frame did not reach the link");
+			}
+		} catch (RuntimeException notReportable) {
+			CoWorldLog.debug("[subserver] snapshot refusal not reported chunk={} reason={}",
+				snapshot.x() + "," + snapshot.z(), notReportable.getMessage());
+		}
 	}
 
 	/**
