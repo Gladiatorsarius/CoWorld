@@ -189,6 +189,71 @@ class SubServerOwnershipTest {
 	}
 
 	@Test
+	void oneCaptureNamingAnOlderGenerationDoesNotDropTheClaim() {
+		ownership.committed(9L, UNIT, CHILD, 1L);
+
+		assertFalse(ownership.contradicted(WORLD, WEST, 0L, 500L, 3L, 400L),
+			"one capture settles nothing: the real server may have been about to commit it");
+		assertEquals(1L, ownership.generationOf(WORLD, WEST).orElseThrow(), "the claim stands");
+	}
+
+	@Test
+	void theSameCaptureTwiceDoesNotDropTheClaim() {
+		ownership.committed(9L, UNIT, CHILD, 1L);
+		ownership.contradicted(WORLD, WEST, 0L, 500L, 3L, 400L);
+
+		assertFalse(ownership.contradicted(WORLD, WEST, 0L, 500L, 3L, 400L),
+			"a queued snapshot drained twice is one capture, and counting it twice would strip a valid claim");
+		assertEquals(1L, ownership.generationOf(WORLD, WEST).orElseThrow());
+	}
+
+	@Test
+	void aCaptureTakenBeforeTheClaimNeverDropsIt() {
+		ownership.committed(9L, UNIT, CHILD, 1L);
+
+		// The commit's own boundary is tick 400. A capture at or before it can still be in flight when the commit lands.
+		assertFalse(ownership.contradicted(WORLD, WEST, 0L, 400L, 3L, 400L));
+		assertFalse(ownership.contradicted(WORLD, WEST, 0L, 399L, 2L, 400L));
+		assertFalse(ownership.contradicted(WORLD, WEST, 0L, 399L, 1L, 400L));
+		assertEquals(1L, ownership.generationOf(WORLD, WEST).orElseThrow(),
+			"nothing taken before the claim is evidence against it, however many of them arrive");
+	}
+
+	@Test
+	void aSecondDistinctCaptureAfterTheClaimDropsThatChunkOnly() {
+		ownership.committed(9L, UNIT, CHILD, 1L);
+		ownership.contradicted(WORLD, WEST, 0L, 500L, 3L, 400L);
+
+		assertTrue(ownership.contradicted(WORLD, WEST, 0L, 501L, 4L, 400L),
+			"two different captures, both taken after the claim, are the real server naming it again");
+
+		assertTrue(ownership.generationOf(WORLD, WEST).isEmpty(), "the contradicted chunk is no longer claimed");
+		assertEquals(0L, ownership.disownedAt(WORLD, WEST).orElse(-1L),
+			"the generation the real server named is what its own state is installed at");
+		assertEquals(1L, ownership.generationOf(WORLD, EAST).orElseThrow(),
+			"the rest of the unit is untouched");
+		assertEquals(OptionalLong.of(1L), ownership.generation(UNIT),
+			"the unit is still this child's, which is what a hand-back asks");
+		assertTrue(ownership.owns(WORLD, WEST),
+			"and an abandoned install of that chunk is still this child's failure to report");
+		assertTrue(released.isEmpty(), "nothing is unloaded, so no unwritten state is lost");
+	}
+
+	@Test
+	void aFreshCommitTakesTheContradictedChunkBack() {
+		ownership.committed(9L, UNIT, CHILD, 1L);
+		ownership.contradicted(WORLD, WEST, 0L, 500L, 3L, 400L);
+		ownership.contradicted(WORLD, WEST, 0L, 501L, 4L, 400L);
+		assertTrue(ownership.generationOf(WORLD, WEST).isEmpty());
+
+		ownership.committed(10L, UNIT, CHILD, 2L);
+
+		assertEquals(2L, ownership.generationOf(WORLD, WEST).orElseThrow(),
+			"the real server naming this child the owner again settles it");
+		assertTrue(ownership.disownedAt(WORLD, WEST).isEmpty());
+	}
+
+	@Test
 	void aSessionIsAcceptedOnceAndRefusedWhenMissing() {
 		assertFalse(ownership.session(null));
 		assertTrue(ownership.session(CHILD.sessionId()));
