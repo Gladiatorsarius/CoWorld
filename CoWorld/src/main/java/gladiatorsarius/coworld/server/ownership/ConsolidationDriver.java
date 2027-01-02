@@ -250,7 +250,7 @@ public final class ConsolidationDriver {
         // A refused reservation is not a decision: a member can already be reserved by another unit's hold, which
         // covers a different set, and this set is then still split. A hold over exactly this unit is the one answer
         // that counts as decided - whether this call placed it or found it.
-        if (live(dimension, Set.copyOf(expected.keySet())) != null) {
+        if (live(dimension, unit.chunks()) != null) {
             return true;
         }
         return hold(unit, new UnitSources(remote, local), serverTick) != null;
