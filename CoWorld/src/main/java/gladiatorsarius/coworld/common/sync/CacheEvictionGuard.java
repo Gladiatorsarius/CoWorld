@@ -61,30 +61,33 @@ public final class CacheEvictionGuard {
 	 */
 	boolean runIfCurrent(Candidate selected, Operation operation) throws IOException {
 		Objects.requireNonNull(operation);
-		if (selected.owner != this) return false;
+		// One answer for every refusal, so no return site of its own can be mutated into a second verdict.
+		boolean admitted = selected.owner == this;
 		// Same order as CacheEvictionOrder. Keep both monitors held through the operation.
 		synchronized (uses) {
 			synchronized (pins) {
-				if (selected.closed || selected.attempted) return false;
-				selected.attempted = true;
-				try (var scan = CacheEvictionInventory.openRoot(root)) {
-					if (!selected.keys.root().equals(key(scan)) || !selected.identity.equals(oldest(scan))) return false;
-				}
-				// Check the configured root name again after ranking; the scan stayed bound to its handle.
-				try (var current = CacheEvictionInventory.openRoot(root)) {
-					// Bind the root, then the server name under it, before trusting the borrowed server handle:
-					// a replaced server directory must refuse without asking the old handle for a world.
-					if (!selected.keys.root().equals(key(current))) return false;
-					if (!stillNamed(current, selected.serverName, selected.keys.server())) return false;
-					// Only then ask the held server handle for the world. A removed or renamed world is a stale
-					// identity like any other replacement, not a read fault.
-					if (!stillNamed(selected.server, selected.worldName, selected.keys.world())) return false;
-					// A later rename cannot redirect this borrowed handle to a replacement directory.
-					operation.run(selected.world);
-					return true;
+				admitted = admitted && !selected.closed && !selected.attempted;
+				if (admitted) {
+					selected.attempted = true;
+					try (var scan = CacheEvictionInventory.openRoot(root)) {
+						admitted = selected.keys.root().equals(key(scan)) && selected.identity.equals(oldest(scan));
+					}
+					// Check the configured root name again after ranking; the scan stayed bound to its handle.
+					try (var current = CacheEvictionInventory.openRoot(root)) {
+						// Bind the root, then the server name under it, before trusting the borrowed server handle:
+						// a replaced server directory must refuse without asking the old handle for a world.
+						admitted = admitted && selected.keys.root().equals(key(current))
+							&& stillNamed(current, selected.serverName, selected.keys.server())
+							// Only then ask the held server handle for the world. A removed or renamed world is a
+							// stale identity like any other replacement, not a read fault.
+							&& stillNamed(selected.server, selected.worldName, selected.keys.world());
+						// A later rename cannot redirect this borrowed handle to a replacement directory.
+						if (admitted) operation.run(selected.world);
+					}
 				}
 			}
 		}
+		return admitted;
 	}
 
 	private SyncIdentity oldest(SecureDirectoryStream<Path> directory) throws IOException {

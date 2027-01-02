@@ -228,6 +228,84 @@ class CachePublisherTest {
 	}
 
 	@Test
+	void rejectsASymlinkedStagingRoot() throws Exception {
+		Path cache = Files.createDirectories(temp.resolve("cache"));
+		Files.createSymbolicLink(cache.resolve(CachePublisher.STAGING),
+			Files.createDirectories(temp.resolve("elsewhere")));
+
+		assertThrows(IOException.class, () -> new CachePublisher(cache));
+	}
+
+	@Test
+	void rejectsASymlinkedRevisionsRoot() throws Exception {
+		Path cache = Files.createDirectories(temp.resolve("cache"));
+		Files.createSymbolicLink(cache.resolve(CachePublisher.REVISIONS),
+			Files.createDirectories(temp.resolve("elsewhere")));
+
+		assertThrows(IOException.class, () -> new CachePublisher(cache));
+	}
+
+	/** An absent revision is not a verified one; the receipt must not read it as a hit. */
+	@Test
+	void anAbsentRevisionIsNotVerified() throws Exception {
+		CachePublisher publisher = publisher();
+
+		assertFalse(publisher.verifyPublished(REVISION, List.of(), artifact("server.jar", "artifact")));
+	}
+
+	@Test
+	void verificationRefusesASymlinkedRevisionsDirectory() throws Exception {
+		CachePublisher publisher = publisher();
+		ManifestEntry entry = entry(1, "a.jar", "aaa");
+		RuntimeArtifact artifact = artifact("server.jar", "artifact");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "aaa");
+		write(publisher, artifact, "artifact");
+		publisher.publish(REVISION, List.of(entry), artifact);
+		Path moved = Files.move(publisher.revisionsRoot(), temp.resolve("revisions-moved"));
+		Files.createSymbolicLink(publisher.revisionsRoot(), moved);
+
+		assertThrows(IOException.class, () -> publisher.verifyPublished(REVISION, List.of(entry), artifact));
+	}
+
+	@Test
+	void verificationRefusesExtraFiles() throws Exception {
+		CachePublisher publisher = publisher();
+		ManifestEntry entry = entry(1, "a.jar", "aaa");
+		RuntimeArtifact artifact = artifact("server.jar", "artifact");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "aaa");
+		write(publisher, artifact, "artifact");
+		Path published = publisher.publish(REVISION, List.of(entry), artifact);
+		Files.writeString(published.resolve("extra.txt"), "unexpected");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> publisher.verifyPublished(REVISION, List.of(entry), artifact));
+
+		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
+	}
+
+	@Test
+	void publishingOverAnExistingRevisionRefusesExtraFiles() throws Exception {
+		CachePublisher publisher = publisher();
+		ManifestEntry entry = entry(1, "a.jar", "aaa");
+		RuntimeArtifact artifact = artifact("server.jar", "artifact");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "aaa");
+		write(publisher, artifact, "artifact");
+		Path published = publisher.publish(REVISION, List.of(entry), artifact);
+		Files.writeString(published.resolve("extra.txt"), "unexpected");
+		publisher.beginRevision(REVISION);
+		write(publisher, entry, "aaa");
+		write(publisher, artifact, "artifact");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> publisher.publish(REVISION, List.of(entry), artifact));
+
+		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, failure.reason());
+	}
+
+	@Test
 	void rejectsRelativeCacheRoot() {
 		assertThrows(IllegalArgumentException.class, () -> new CachePublisher(Path.of("relative")));
 	}

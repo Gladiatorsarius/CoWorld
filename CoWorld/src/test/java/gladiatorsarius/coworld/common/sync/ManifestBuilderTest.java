@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry;
 import gladiatorsarius.coworld.common.redstone.ModSetIdentity;
@@ -73,13 +74,23 @@ class ManifestBuilderTest {
 		SelectedRoots roots = Fixtures.roots(temp);
 		Fixtures.write(roots.root(2).base(), "a.txt", "a");
 		var cache = new ManifestHashCache();
-		var first = new ManifestBuilder(cache).build(roots);
+		var hashes = new AtomicInteger();
+		var first = new ManifestBuilder(counting(hashes), cache).build(roots);
+		int hashedByFirst = hashes.get();
 
-		var second = new ManifestBuilder(cache).build(roots);
+		var second = new ManifestBuilder(counting(hashes), cache).build(roots);
 
-		assertTrue(cache.size() >= 1, "the first build remembered the file's digest");
+		assertTrue(hashedByFirst > 0, "the first build hashed the file");
+		assertEquals(hashedByFirst, hashes.get(), "the second build hashes nothing and reuses the remembered digest");
 		assertArrayEquals(first.manifest().getFirst().sha256(), second.manifest().getFirst().sha256(),
 			"the remembered digest is the one the manifest carries");
+	}
+
+	private static ManifestBuilder.FileHasher counting(AtomicInteger hashes) {
+		return (file, size) -> {
+			hashes.incrementAndGet();
+			return ManifestBuilder.digest().digest(Files.readAllBytes(file));
+		};
 	}
 
 	@Test

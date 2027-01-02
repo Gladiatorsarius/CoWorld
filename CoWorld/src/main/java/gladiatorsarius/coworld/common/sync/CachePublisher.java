@@ -40,7 +40,8 @@ public final class CachePublisher {
 			throw new IllegalArgumentException("cache root must be absolute");
 		}
 		this.cacheRoot = cacheRoot.normalize();
-		requireNoSymlinkAncestors(this.cacheRoot);
+		// The staging and revisions roots sit under the cache root, so their own ancestor walks cover it and every
+		// component above it; a check of the root alone would refuse nothing they do not already refuse.
 		requireNoSymlinkAncestors(stagingRoot());
 		requireNoSymlinkAncestors(revisionsRoot());
 	}
@@ -232,7 +233,8 @@ public final class CachePublisher {
 		byte[] buffer = new byte[8192];
 		try (InputStream input = Files.newInputStream(file)) {
 			int read;
-			while ((read = input.read(buffer)) > 0) {
+			// A blocking read on a regular file answers with a positive count or the end of the file, never zero.
+			while ((read = input.read(buffer)) != -1) {
 				digest.update(buffer, 0, read);
 			}
 		}

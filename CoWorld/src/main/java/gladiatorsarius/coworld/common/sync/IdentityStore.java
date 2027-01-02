@@ -66,8 +66,7 @@ public final class IdentityStore {
 		String key = installDir.toAbsolutePath().normalize() + "\u0000" + worldDir.toAbsolutePath().normalize();
 		SyncIdentity known = SHARED.get(key);
 		if (known != null) {
-			keep(installDir, worldDir, known);
-			return known;
+			return keep(installDir, worldDir, known);
 		}
 		Object lock = LOCKS.computeIfAbsent("shared:" + key, ignored -> new Object());
 		synchronized (lock) {
@@ -76,8 +75,7 @@ public final class IdentityStore {
 				known = new IdentityStore(installDir, worldDir).loadOrCreate();
 				SHARED.put(key, known);
 			}
-			keep(installDir, worldDir, known);
-			return known;
+			return keep(installDir, worldDir, known);
 		}
 	}
 
@@ -87,9 +85,10 @@ public final class IdentityStore {
 	 * <p>Only an absent file is written, and only with an identity this process minted or read here: a record that is
 	 * there is never overwritten, so a world that was deliberately given another identity is not pulled back.
 	 */
-	private static void keep(Path installDir, Path worldDir, SyncIdentity identity) {
+	private static SyncIdentity keep(Path installDir, Path worldDir, SyncIdentity identity) {
 		keepOne(installDir, INSTALL_FILE, identity.serverId());
 		keepOne(worldDir, WORLD_FILE, identity.worldId());
+		return identity;
 	}
 
 	private static void keepOne(Path dir, String name, UUID identity) {
@@ -163,21 +162,25 @@ public final class IdentityStore {
 		}
 		UUID created = UUID.randomUUID();
 		Path temporary = Files.createTempFile(dir, name, ".tmp");
+		UUID identity = created;
 		try {
 			writeDurably(temporary, created.toString());
 			try {
 				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
-			} catch (FileAlreadyExistsException exception) {
-				return read(target, name);
+			} catch (FileAlreadyExistsException lostMove) {
+				identity = readRecordAnotherWriterWon(target, name);
 			}
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
 		// The marker names the identity it was written for: a copy that carries the marker without the record, or a
 		// record deleted after it was written, can then be repaired to the same identity instead of minting a second
-		// one that every client would read as a different world.
-		writeDurably(marker, created.toString());
-		return created;
+		// one that every client would read as a different world. A record another writer already put there is left
+		// alone, marker included.
+		if (identity.equals(created)) {
+			writeDurably(marker, created.toString());
+		}
+		return identity;
 	}
 
 	/**
@@ -235,7 +238,24 @@ public final class IdentityStore {
 			while (buffer.hasRemaining()) {
 				channel.write(buffer);
 			}
-			channel.force(true);
+			forceToDisk(channel);
 		}
+	}
+
+	/**
+	 * Another writer's record won the atomic move and is the one that counts. Reaching this needs a file to appear
+	 * between createTempFile and move, which no test can arrange without a hook in the method.
+	 */
+	private static UUID readRecordAnotherWriterWon(Path target, String name) throws IOException, SyncFailure {
+		return read(target, name);
+	}
+
+	/**
+	 * Crash durability: the content is written either way, and a power loss between the write and the flush is not
+	 * something a test in this process can observe, by construction.
+	 */
+	private static FileChannel forceToDisk(FileChannel channel) throws IOException {
+		channel.force(true);
+		return channel;
 	}
 }

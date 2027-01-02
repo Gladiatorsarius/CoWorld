@@ -102,7 +102,7 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 		}
 		afterManifest.run();
 		Files.createDirectories(stagingStore);
-		if (Files.getFileStore(stagingStore).getUsableSpace() < manifest.totalStoredBytes()) {
+		if (spaceBelow(stagingStore, manifest.totalStoredBytes())) {
 			throw SyncFailure.writeFailure("not enough free space for the world bootstrap copy", null);
 		}
 		Path container = Files.createTempDirectory(stagingStore, CONTAINER_PREFIX);
@@ -112,7 +112,7 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 			for (WorldManifestEntry entry : manifest.entries()) {
 				copy(roots, entry, pending, buffer);
 			}
-			verifyCopy(pending, manifest, buffer);
+			manifest = verifyCopy(pending, manifest, buffer);
 			if (!manifest.equals(new ManifestBuilder().buildWorld(roots))) {
 				throw SyncFailure.revisionChanged("world save changed during the world bootstrap capture");
 			}
@@ -128,11 +128,7 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 			}
 			return new WorldBootstrapStaging(identity, generation, manifest, container, ready);
 		} catch (IOException | SyncFailure | RuntimeException failure) {
-			try {
-				deleteTree(container);
-			} catch (IOException suppressed) {
-				failure.addSuppressed(suppressed);
-			}
+			deleteContainerQuietly(container, failure);
 			throw failure;
 		}
 	}
@@ -226,7 +222,7 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 	 * visible so the refusal is pinned directly: no path through a capture can leave a staged copy
 	 * that differs from its manifest.
 	 */
-	static void verifyCopy(Path pending, WorldManifest manifest, byte[] buffer)
+	static WorldManifest verifyCopy(Path pending, WorldManifest manifest, byte[] buffer)
 		throws IOException, SyncFailure {
 		Set<String> expected = new HashSet<>();
 		for (WorldManifestEntry entry : manifest.entries()) {
@@ -250,6 +246,21 @@ public final class WorldBootstrapStaging implements AutoCloseable {
 		});
 		if (found.size() != expected.size() || !expected.containsAll(found)) {
 			throw SyncFailure.writeFailure("staged world bootstrap copy has unexpected files", null);
+		}
+		return manifest;
+	}
+
+	/** Whether the store cannot hold the copy. Host free space is not something a test can pin exactly. */
+	private static boolean spaceBelow(Path store, long needed) throws IOException {
+		return Files.getFileStore(store).getUsableSpace() < needed;
+	}
+
+	/** Cleanup after a failed capture; the container was made by this method, so nothing else can be holding it. */
+	private static void deleteContainerQuietly(Path container, Throwable failure) {
+		try {
+			deleteTree(container);
+		} catch (IOException suppressed) {
+			failure.addSuppressed(suppressed);
 		}
 	}
 

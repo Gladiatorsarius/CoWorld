@@ -44,7 +44,9 @@ public final class ExecutionSource implements SyncAdmission.PartSource {
 		channel.position(offset);
 		ByteBuffer buffer = ByteBuffer.wrap(data);
 		while (buffer.hasRemaining()) {
-			if (channel.read(buffer) < 0) {
+			// A blocking channel on a size-checked regular file answers with a positive count or the end of the file,
+			// never zero, so the end is the only thing worth asking about.
+			if (channel.read(buffer) == -1) {
 				throw SyncFailure.revisionChanged("source file ended early");
 			}
 		}

@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -190,6 +191,94 @@ class ClientSyncReceiverTest {
 
 		assertEquals(0, allowance.used());
 		assertFalse(Files.exists(publisher().stagingPath(manifest.revisionId())));
+	}
+
+	/** A manifest that cannot be staged must not leave its reservation behind. */
+	@Test
+	void aManifestThatCannotBeStagedReleasesItsReservation() throws Exception {
+		SyncManifest manifest = smallManifest();
+		CachePublisher publisher = publisher();
+		Files.createDirectories(publisher.cacheRoot());
+		Files.writeString(publisher.stagingRoot(), "not a directory");
+		SyncAllowance allowance = new SyncAllowance(10_000);
+		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher, allowance);
+
+		assertThrows(IOException.class, () -> receiver.onManifest(manifest));
+
+		assertEquals(0, allowance.used(), "the reservation is released when the staging cannot be opened");
+	}
+
+	/**
+	 * Aborting releases the entry it had open. A receiver that keeps one descriptor per abort runs the process out
+	 * of them, so the count must not grow with the number of aborts.
+	 */
+	@Test
+	void abortingReleasesTheOpenEntryChannel() throws Exception {
+		var operatingSystem = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+		org.junit.jupiter.api.Assumptions.assumeTrue(
+			operatingSystem instanceof com.sun.management.UnixOperatingSystemMXBean,
+			"descriptor counting needs a unix operating system");
+		var unix = (com.sun.management.UnixOperatingSystemMXBean) operatingSystem;
+		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
+		Fixtures.write(roots.root(1).base(), "a.jar", "aaa");
+		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots));
+		admission.begin(manifest);
+		SyncFilePart whole = admission.nextPart();
+		SyncFilePart first = new SyncFilePart(whole.sessionId(), whole.revisionId(), whole.entryIndex(), 0,
+			whole.totalLength(), new byte[]{whole.data()[0]});
+		CachePublisher publisher = publisher();
+		new ClientSyncReceiver(publisher, new SyncAllowance(10_000)).onManifest(manifest);
+		ClientSyncReceiver warm = new ClientSyncReceiver(publisher, new SyncAllowance(10_000));
+		warm.onManifest(manifest);
+		warm.onPart(first);
+		warm.abort();
+		long before = unix.getOpenFileDescriptorCount();
+
+		for (int attempt = 0; attempt < 200; attempt++) {
+			ClientSyncReceiver receiver = new ClientSyncReceiver(publisher, new SyncAllowance(10_000));
+			receiver.onManifest(manifest);
+			receiver.onPart(first);
+			receiver.abort();
+		}
+
+		long growth = unix.getOpenFileDescriptorCount() - before;
+		assertTrue(growth < 20, "one abort kept its entry channel: grew by " + growth);
+	}
+
+	/**
+	 * The empty entry is written by the receiver itself, so its bytes are checked against the manifest the same way a
+	 * part's are: a manifest that names the wrong hash for it is refused rather than published.
+	 */
+	@Test
+	void anEmptyEntryWithTheWrongHashIsRefused() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
+		Fixtures.write(roots.root(1).base(), "empty.jar", "");
+		SyncManifest honest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
+		var empty = honest.manifest().getFirst();
+		var tampered = new gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry(
+			empty.rootKind(), empty.path(), 0, new byte[32]);
+		SyncManifest manifest = new SyncManifest(honest.sessionId(), honest.serverUuid(), honest.worldUuid(),
+			honest.coworldVersion(), honest.minecraftVersion(), honest.cacheFormatVersion(),
+			honest.hashFormatVersion(), honest.schemaId(), honest.schemaVersion(), honest.runtimeArtifact(),
+			List.of(tampered));
+		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher(), new SyncAllowance(10_000));
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots));
+		receiver.onManifest(manifest);
+		admission.begin(manifest);
+
+		SyncFilePart part;
+		SyncFailure failure = null;
+		while (failure == null && (part = admission.nextPart()) != null) {
+			try {
+				receiver.onPart(part);
+			} catch (SyncFailure refused) {
+				failure = refused;
+			}
+		}
+
+		assertEquals(SyncPackets.REJECT_HASH_MISMATCH, failure == null ? -1 : failure.reason(),
+			"the empty entry's bytes are checked against the manifest that named them");
 	}
 
 	@Test

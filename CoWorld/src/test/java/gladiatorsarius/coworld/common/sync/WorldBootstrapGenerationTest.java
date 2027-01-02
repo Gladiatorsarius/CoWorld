@@ -107,6 +107,44 @@ class WorldBootstrapGenerationTest {
 			new WorldBootstrapGeneration(WorldRoots.forSave(second)).completed());
 	}
 
+	/**
+	 * The exact value, not just a difference: every field of the fold is part of it, so a field that stops being folded
+	 * or a fold that changes shape moves this number. The write times are pinned, so the value is stable.
+	 */
+	@Test
+	void aSaveWithSelectedAndWholeRootsFoldsToItsKnownGeneration() throws Exception {
+		Path save = Files.createDirectories(temp.resolve("known"));
+		Path players = Files.createDirectories(save.resolve("players"));
+		Path data = Files.createDirectories(save.resolve("data"));
+		Files.writeString(save.resolve("level.dat"), "level", StandardCharsets.UTF_8);
+		Files.writeString(players.resolve("player.dat"), "player", StandardCharsets.UTF_8);
+		Files.writeString(data.resolve("raids.dat"), "raids", StandardCharsets.UTF_8);
+		long time = 1_700_000_000_000L;
+		for (Path file : new Path[]{save.resolve("level.dat"), players.resolve("player.dat"),
+				data.resolve("raids.dat")}) {
+			Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(time));
+		}
+
+		assertEquals(3502518259117383084L, new WorldBootstrapGeneration(WorldRoots.forSave(save)).completed());
+	}
+
+	/** An optional root that is not there is folded as absent, so a save that grows one moves its generation. */
+	@Test
+	void anAbsentOptionalRootFoldsToItsKnownGeneration() throws Exception {
+		Path save = Files.createDirectories(temp.resolve("absent"));
+		Files.createDirectories(save.resolve("players"));
+		Files.writeString(save.resolve("level.dat"), "level", StandardCharsets.UTF_8);
+		Files.writeString(save.resolve("players/player.dat"), "player", StandardCharsets.UTF_8);
+		long time = 1_700_000_000_000L;
+		Files.setLastModifiedTime(save.resolve("level.dat"), java.nio.file.attribute.FileTime.fromMillis(time));
+		Files.setLastModifiedTime(save.resolve("players/player.dat"), java.nio.file.attribute.FileTime.fromMillis(time));
+		var roots = new java.util.ArrayList<WorldRoot>(WorldRoots.forSave(save).roots());
+		roots.replaceAll(root -> root.rootKind() == WorldRoot.STATISTICS
+			? WorldRoot.whole(WorldRoot.STATISTICS, save.resolve("no-stats"), false) : root);
+
+		assertEquals(4704764531942939992L, new WorldBootstrapGeneration(new WorldRoots(roots)).completed());
+	}
+
 	@Test
 	void refusesToWorkWithoutRoots() {
 		assertThrows(NullPointerException.class, () -> new WorldBootstrapGeneration(null));

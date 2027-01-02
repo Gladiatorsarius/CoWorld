@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +30,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncCacheStatus;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncFilePart;
 import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -48,6 +50,16 @@ class SyncAttemptTest {
 	@AfterEach
 	void shutdown() {
 		writes.shutdownNow();
+	}
+
+	/** The attempt carries the generation and the session it was built for; both are what a callback is checked against. */
+	@Test
+	void anAttemptReportsTheGenerationAndSessionItWasBuiltWith() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt attempt = attempt(manifest, 7L, true);
+
+		assertEquals(7L, attempt.generation());
+		assertEquals(manifest.sessionId(), attempt.sessionId());
 	}
 
 	@Test
@@ -830,6 +842,236 @@ class SyncAttemptTest {
 		assertEquals(1, results.size());
 		assertEquals(SyncPackets.REJECT_PROTOCOL_VIOLATION, results.getFirst().reason());
 		assertFalse(Files.exists(cache()));
+	}
+
+	@Test
+	void preparationThatGoesStaleBeforeTheWriterRunsCompletesEmpty() throws Exception {
+		SyncManifest manifest = manifest();
+		List<Runnable> pending = new ArrayList<>();
+		List<Runnable> callbacks = new ArrayList<>();
+		AtomicBoolean retained = new AtomicBoolean(true);
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> true, results::add, new SyncAttempt.WriteQueue(pending::add, 16), callbacks::add);
+		attempt.open(manifest);
+		pump(pending);
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots()));
+		admission.begin(manifest);
+		SyncFilePart part;
+		while ((part = admission.nextPart()) != null) {
+			attempt.part(part);
+			pump(pending);
+		}
+		pump(callbacks);
+		var receipt = attempt.verifiedRevision().orElseThrow();
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+
+		attempt.prepareRevision(receipt, pins, retained::get, choices::add);
+		retained.set(false);
+		pump(pending);
+		pump(callbacks);
+
+		assertEquals(List.of(Optional.empty()), choices);
+		assertFalse(pins.isPinned(cache()));
+	}
+
+	@Test
+	void preparationThatDetachesWhileItsPinIsAcquiredReleasesThePin() throws Exception {
+		SyncManifest manifest = manifest();
+		List<Runnable> callbacks = new ArrayList<>();
+		AtomicInteger retentionChecks = new AtomicInteger();
+		CountDownLatch writerChecked = new CountDownLatch(1);
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> true, results::add, queue, callbacks::add);
+		attempt.open(manifest);
+		finishTransfer(attempt, manifest);
+		callbacks.removeFirst().run();
+		var receipt = attempt.verifiedRevision().orElseThrow();
+		var pins = new CachePins();
+		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
+		CountDownLatch held = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		Thread blocker = new Thread(() -> {
+			synchronized (pins) {
+				held.countDown();
+				try {
+					release.await(2, TimeUnit.SECONDS);
+				} catch (InterruptedException exception) {
+					Thread.currentThread().interrupt();
+				}
+			}
+		});
+		blocker.start();
+		try {
+			assertTrue(held.await(2, TimeUnit.SECONDS));
+
+			attempt.prepareRevision(receipt, pins, () -> {
+				if (retentionChecks.incrementAndGet() == 2) writerChecked.countDown();
+				return true;
+			}, choices::add);
+			assertTrue(writerChecked.await(2, TimeUnit.SECONDS));
+
+			attempt.close();
+			release.countDown();
+			blocker.join(2_000);
+			drain();
+
+			assertFalse(pins.isPinned(cache()));
+			assertTrue(choices.isEmpty());
+		} finally {
+			release.countDown();
+			blocker.join(2_000);
+		}
+	}
+
+	@Test
+	void aPartQueuedAfterRetirementDoesNotQueueASecondRejection() throws Exception {
+		SyncManifest manifest = manifest();
+		List<Runnable> pending = new ArrayList<>();
+		CountDownLatch inGuard = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		SyncAttempt.WriteQueue limited = new SyncAttempt.WriteQueue(pending::add, 1);
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> {
+				inGuard.countDown();
+				try {
+					release.await(2, TimeUnit.SECONDS);
+				} catch (InterruptedException exception) {
+					Thread.currentThread().interrupt();
+				}
+				return true;
+			},
+			results::add, limited, Runnable::run);
+		assertTrue(limited.submit(() -> { }));
+		Thread caller = new Thread(() -> attempt.part(firstPart(manifest)));
+		caller.start();
+		try {
+			assertTrue(inGuard.await(2, TimeUnit.SECONDS));
+
+			attempt.close();
+			release.countDown();
+			caller.join(2_000);
+			pump(pending);
+
+			assertTrue(results.isEmpty());
+		} finally {
+			release.countDown();
+			caller.join(2_000);
+		}
+	}
+
+	@Test
+	void aRejectedQueueBeforeAnyManifestSendsAZeroRevision() throws Exception {
+		SyncManifest manifest = manifest();
+		List<Runnable> pending = new ArrayList<>();
+		SyncAttempt.WriteQueue limited = new SyncAttempt.WriteQueue(pending::add, 1);
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> true, results::add, limited, Runnable::run);
+		assertTrue(limited.submit(() -> { }));
+
+		attempt.part(firstPart(manifest));
+		pump(pending);
+
+		assertEquals(1, results.size());
+		assertEquals(SyncPackets.REJECT_WRITE_FAILURE, results.getFirst().reason());
+		assertEquals(32, results.getFirst().revisionId().length);
+		assertEquals(0, new java.math.BigInteger(1, results.getFirst().revisionId()).signum());
+	}
+
+	@Test
+	void aVerifiedCacheHitEndsTheAttempt() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt first = attempt(manifest, 1L, true);
+		first.open(manifest);
+		finishTransfer(first, manifest);
+		first.close();
+		SyncAttempt hit = attempt(manifest, 2L, true);
+
+		hit.open(manifest);
+		drain();
+
+		assertTrue(hit.isTerminal(), "a verified cache hit needs no parts");
+	}
+
+	@Test
+	void aStagingFailureWhileOpeningIsRejectedAsAWriteFailure() throws Exception {
+		SyncManifest manifest = manifest();
+		Files.writeString(cache(), "not a directory");
+		SyncAttempt attempt = attempt(manifest, 1L, true);
+
+		attempt.open(manifest);
+		drain();
+
+		assertEquals(1, results.size());
+		assertEquals(SyncPackets.REJECT_WRITE_FAILURE, results.getFirst().reason());
+	}
+
+	@Test
+	void aRejectedCallbackSchedulingWhileOpeningIsRejectedAsUnsupported() throws Exception {
+		SyncManifest manifest = manifest();
+		AtomicInteger scheduling = new AtomicInteger();
+		List<SyncCacheStatus> statuses = new ArrayList<>();
+		Executor callbacks = task -> {
+			if (scheduling.getAndIncrement() == 0) throw new RejectedExecutionException("rejected");
+			task.run();
+		};
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> current[0], results::add, statuses::add, queue, callbacks);
+
+		attempt.open(manifest);
+		drain();
+
+		assertEquals(1, results.size());
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, results.getFirst().reason());
+		assertTrue(statuses.isEmpty());
+	}
+
+	@Test
+	void aPartWriteFailureIsRejectedWithTheOfferedRevision() throws Exception {
+		SyncManifest manifest = manifest();
+		SyncAttempt attempt = attempt(manifest, 1L, true);
+		attempt.open(manifest);
+		drain();
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots()));
+		admission.begin(manifest);
+		SyncFilePart part = admission.nextPart();
+		CachePublisher publisher = new CachePublisher(cache());
+		Path target = part.entryIndex() < manifest.manifest().size()
+			? publisher.entryPath(manifest.revisionId(), manifest.manifest().get(part.entryIndex()))
+			: publisher.artifactPath(manifest.revisionId(), manifest.runtimeArtifact());
+		Files.createDirectories(target);
+
+		attempt.part(part);
+		drain();
+
+		assertEquals(1, results.size());
+		assertEquals(SyncPackets.REJECT_WRITE_FAILURE, results.getFirst().reason());
+		assertArrayEquals(manifest.revisionId(), results.getFirst().revisionId());
+	}
+
+	@Test
+	void aFailedCleanupDuringRetirementMarksTheAttemptTerminal() throws Exception {
+		SyncManifest manifest = manifest();
+		List<Runnable> pending = new ArrayList<>();
+		SyncAttempt attempt = new SyncAttempt(1L, manifest.sessionId(), cache(), () -> new SyncAllowance(10_000),
+			value -> true, results::add, new SyncAttempt.WriteQueue(pending::add, 16), Runnable::run);
+		attempt.open(manifest);
+		pump(pending);
+		Path staging = new CachePublisher(cache()).stagingPath(manifest.revisionId());
+		Files.writeString(staging.resolve("blocker"), "x");
+		Files.setPosixFilePermissions(staging, PosixFilePermissions.fromString("r-xr-xr-x"));
+		try {
+			attempt.close();
+			pump(pending);
+
+			assertTrue(attempt.isTerminal(), "an unclean retirement cannot look like a live attempt");
+		} finally {
+			Files.setPosixFilePermissions(staging, PosixFilePermissions.fromString("rwxr-xr-x"));
+		}
+	}
+
+	private void pump(List<Runnable> pending) {
+		while (!pending.isEmpty()) pending.removeFirst().run();
 	}
 
 	private SyncAttempt freshWithQueuedCallbacks(List<Runnable> callbacks, SyncAttempt.Guard guard) throws Exception {

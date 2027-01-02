@@ -14,6 +14,7 @@ import gladiatorsarius.coworld.common.protocol.SyncPackets.SyncManifest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExecutionSourceTest {
 	@TempDir
@@ -72,6 +73,101 @@ class ExecutionSourceTest {
 		SyncFailure failure = assertThrows(SyncFailure.class,
 			() -> setup.source().read(setup.manifest(), 0, 0, 1));
 		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+	}
+
+	@Test
+	void namesTheSymlinkItRefuses() throws Exception {
+		Setup setup = setup();
+		Path target = temp.resolve("outside.jar");
+		Files.writeString(target, "aaa");
+		Path entry = setup.roots().root(1).base().resolve("a.jar");
+		Files.delete(entry);
+		Files.createSymbolicLink(entry, target);
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> setup.source().read(setup.manifest(), 0, 0, 1));
+
+		assertEquals(SyncPackets.REJECT_UNSUPPORTED, failure.reason());
+		assertTrue(failure.getMessage().contains("symlink in selected path"),
+			"a symlink is refused as a symlink, not as an unreadable file: " + failure.getMessage());
+	}
+
+	/** A completed entry lets go of its channel, so the next read sees the path as it is now. */
+	@Test
+	void aCompletedEntryLetsGoOfItsChannel() throws Exception {
+		Setup setup = setup();
+		assertEquals("aaa", new String(setup.source().read(setup.manifest(), 0, 0, 3), StandardCharsets.UTF_8));
+		Path entry = setup.roots().root(1).base().resolve("a.jar");
+		Files.delete(entry);
+		Files.writeString(entry, "bbb");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> setup.source().read(setup.manifest(), 0, 0, 3));
+
+		assertEquals(SyncPackets.REJECT_REVISION_CHANGED, failure.reason());
+	}
+
+	/** Closing the source lets go of the entry it froze, so the next read sees the path as it is now. */
+	@Test
+	void closingTheSourceLetsGoOfItsChannel() throws Exception {
+		Setup setup = setup();
+		ExecutionSource source = setup.source();
+		assertEquals("a", new String(source.read(setup.manifest(), 0, 0, 1), StandardCharsets.UTF_8));
+		source.close();
+		Path entry = setup.roots().root(1).base().resolve("a.jar");
+		Files.delete(entry);
+		Files.writeString(entry, "bbb");
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> source.read(setup.manifest(), 0, 0, 3));
+
+		assertEquals(SyncPackets.REJECT_REVISION_CHANGED, failure.reason());
+	}
+
+	/** An entry that ends before its declared length is a revision change, not a short read. */
+	@Test
+	void anEntryThatEndsEarlyIsARevisionChange() throws Exception {
+		Setup setup = setup();
+		ExecutionSource source = setup.source();
+		Path entry = setup.roots().root(1).base().resolve("a.jar");
+		assertEquals("a", new String(source.read(setup.manifest(), 0, 0, 1), StandardCharsets.UTF_8));
+		try (var truncating = java.nio.channels.FileChannel.open(entry, java.nio.file.StandardOpenOption.WRITE)) {
+			truncating.truncate(1);
+		}
+
+		SyncFailure failure = assertThrows(SyncFailure.class,
+			() -> source.read(setup.manifest(), 0, 1, 2));
+
+		assertEquals(SyncPackets.REJECT_REVISION_CHANGED, failure.reason());
+		assertTrue(failure.getMessage().contains("source file ended early"), failure.getMessage());
+	}
+
+	/**
+	 * Every entry switch releases the entry before it. A source that keeps one descriptor per switch runs the process
+	 * out of descriptors a thousand entries in, so the count must not grow with the number of entries read.
+	 */
+	@Test
+	void switchingEntriesDoesNotLeakDescriptors() throws Exception {
+		var operatingSystem = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+		org.junit.jupiter.api.Assumptions.assumeTrue(
+			operatingSystem instanceof com.sun.management.UnixOperatingSystemMXBean,
+			"descriptor counting needs a unix operating system");
+		var unix = (com.sun.management.UnixOperatingSystemMXBean) operatingSystem;
+		SelectedRoots roots = Fixtures.roots(temp.resolve("many"));
+		for (int index = 0; index < 200; index++) {
+			Fixtures.write(roots.root(1).base(), "m" + index + ".jar", "aaa");
+		}
+		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
+		ExecutionSource source = new ExecutionSource(roots);
+		source.read(manifest, 0, 0, 1);
+		long before = unix.getOpenFileDescriptorCount();
+
+		for (int index = 1; index < manifest.manifest().size(); index++) {
+			source.read(manifest, index, 0, 1);
+		}
+
+		long growth = unix.getOpenFileDescriptorCount() - before;
+		assertTrue(growth < 20, "one entry switch kept a descriptor: grew by " + growth);
 	}
 
 	@Test

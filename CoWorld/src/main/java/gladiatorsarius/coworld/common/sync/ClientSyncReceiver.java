@@ -55,7 +55,9 @@ public final class ClientSyncReceiver {
 		order = ExecutionRoot.transferOrder(incoming.manifest());
 		nextEntry = 0;
 		nextOffset = 0;
-		advanceEmptyEntries();
+		// No call to advanceEmptyEntries here: transfer order puts the runtime artifact first, the protocol refuses a
+		// zero-length artifact, so the first entry in order is never empty and the loop could not advance. It runs
+		// after each completed entry, which is where an empty entry can actually come up.
 	}
 
 	public void onPart(SyncFilePart part) throws IOException, SyncFailure {
