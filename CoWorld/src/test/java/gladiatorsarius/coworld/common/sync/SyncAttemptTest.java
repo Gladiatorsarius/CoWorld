@@ -891,11 +891,14 @@ class SyncAttemptTest {
 		var choices = new ArrayList<Optional<SyncAttempt.PreparedRevision>>();
 		CountDownLatch held = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
+		// The blocker holds the pin registry for as long as this test needs it, with no timeout of its own: a timeout
+		// here would let the write thread through before the retirement and the window this test exists for would close
+		// unfelt, which is how it used to pass by luck. The finally below always counts the release down.
 		Thread blocker = new Thread(() -> {
 			synchronized (pins) {
 				held.countDown();
 				try {
-					release.await(2, TimeUnit.SECONDS);
+					release.await();
 				} catch (InterruptedException exception) {
 					Thread.currentThread().interrupt();
 				}
@@ -910,6 +913,9 @@ class SyncAttemptTest {
 				return true;
 			}, choices::add);
 			assertTrue(writerChecked.await(2, TimeUnit.SECONDS));
+			// The write thread has passed its receipt check and is on its way into the registry. Retire only once it is
+			// parked there, so the retirement is certain to land between the check and the delivery.
+			assertTrue(awaitParkedInPinRegistry(), "the write thread reached the pin registry");
 
 			attempt.close();
 			release.countDown();
@@ -1164,6 +1170,26 @@ class SyncAttemptTest {
 
 	private SyncManifest manifest() throws Exception {
 		return Fixtures.manifest(new ManifestBuilder().build(roots()), UUID.randomUUID());
+	}
+
+	/** Whether the write thread is parked inside the pin registry, which is the window this test needs to hold open. */
+	private static boolean awaitParkedInPinRegistry() throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+		while (System.nanoTime() < deadline) {
+			for (var entry : Thread.getAllStackTraces().entrySet()) {
+				if (entry.getKey().getState() != Thread.State.BLOCKED) {
+					continue;
+				}
+				for (var frame : entry.getValue()) {
+					if (frame.getClassName().equals(CachePins.class.getName())
+						&& frame.getMethodName().equals("acquire")) {
+						return true;
+					}
+				}
+			}
+			Thread.sleep(5);
+		}
+		return false;
 	}
 
 	private static void deleteTree(java.nio.file.Path path) throws java.io.IOException {
