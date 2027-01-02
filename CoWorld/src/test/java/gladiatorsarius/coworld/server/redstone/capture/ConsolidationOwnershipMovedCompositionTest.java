@@ -183,6 +183,48 @@ class ConsolidationOwnershipMovedCompositionTest {
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
     }
 
+    @Test
+    void aMoveIsReportedEvenWhenABlockChangedInTheChunkFirst() {
+        wire();
+        track();
+        driver.tick(null);
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER));
+
+        // The chunk moves, and a block changes in it before the next pass: the block change re-stamps the chunk at the
+        // generation the ledger already holds, so a pass that compared its own re-stamp with the revision would find
+        // nothing to do and the set the move split would never be reported.
+        offload(EAST);
+        topology.revise(DIMENSION, EAST);
+        driver.markDirty(DIMENSION, EAST);
+        driver.tick(null);
+
+        assertEquals(0, setChanges, "the handover changed no connectivity, so the topology reported no change");
+        assertEquals(1, consolidation.holds().size(), "the move is reported even though a block change came first");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
+    }
+
+    /** Hands a chunk back to the real server, which is a second committed move of the same chunk. */
+    private void handBack(Chunk... chunks) {
+        move(ALICE, INSTANCE, 2, chunks);
+    }
+
+    /**
+     * One committed move of a chunk from one owner to the other, at the frontier the previous move left it at: the
+     * ledger refuses a ready state behind the installed frontier, so a fixture that moves a chunk twice has to say
+     * which frontier it is moving from.
+     */
+    private void move(OwnershipLedger.Owner source, OwnershipLedger.Owner destination, long completed,
+                      Chunk... chunks) {
+        var unit = unit(chunks);
+        var offer = ledger.offer(unit, source, destination, TICK + 20).orElseThrow();
+        assertTrue(ledger.ready(offer, destination, boundary(unit, completed), TICK + 21));
+        assertTrue(ledger.requestStop(offer, true, TICK + 22));
+        var stopped = new FinalState(unit.chunks().stream().collect(Collectors.toMap(position -> position,
+            position -> completed)), boundary(unit, completed + 1), new UUID(0, offer.id()));
+        assertTrue(ledger.sourceStopped(offer, source, stopped, TICK + 23));
+        ledger.destinationInstalled(offer, destination, stopped, TICK + 23).orElseThrow();
+    }
+
     private void wire() {
         topology.ownedElsewhere((dimension, chunk) ->
                 ledger.ownership(Identifier.parse(dimension), new ChunkPos(chunk.x(), chunk.z())).owner()
