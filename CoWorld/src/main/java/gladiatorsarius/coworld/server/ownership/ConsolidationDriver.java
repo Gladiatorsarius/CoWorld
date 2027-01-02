@@ -205,27 +205,27 @@ public final class ConsolidationDriver {
      * once the boundary reads. Also refused when every member is already under one owner, which is what most moves
      * leave behind.
      */
-    public void ownershipMoved(BorderTopology topology, String dimensionKey, Chunk chunk, long serverTick) {
+    public boolean ownershipMoved(BorderTopology topology, String dimensionKey, Chunk chunk, long serverTick) {
         var dimension = Identifier.tryParse(dimensionKey);
         var graph = dimension == null ? null : topology.graph(dimensionKey);
         if (dimension == null || graph == null) {
-            return;
+            return false;
         }
         var component = graph.component(chunk);
         if (component.status() != Status.RESOLVED || component.chunks().isEmpty()) {
-            return;
+            return false;
         }
         var members = new HashMap<ChunkPos, Ownership>();
         var owners = new HashSet<Owner>();
         for (var member : component.chunks()) {
             var revision = topology.revision(dimensionKey, member);
             if (revision == null) {
-                return;
+                return false;
             }
             var position = new ChunkPos(member.x(), member.z());
             var ownership = ledger.ownership(dimension, position);
             if (ownership.generation() != revision.generation()) {
-                return;
+                return false;
             }
             members.put(position, ownership);
             owners.add(ownership.owner());
@@ -235,7 +235,7 @@ public final class ConsolidationDriver {
         boolean oversizedAway = members.size() > maxSetChunks
                 && owners.stream().anyMatch(SubServer.class::isInstance);
         if (owners.size() < 2 && !oversizedAway) {
-            return;
+            return true;
         }
         var unit = new TransferUnit(dimension, Set.copyOf(members.keySet()));
         var remote = new HashMap<SubServer, Map<ChunkPos, Long>>();
@@ -248,6 +248,7 @@ public final class ConsolidationDriver {
             }
         });
         hold(unit, new UnitSources(remote, local), serverTick);
+        return true;
     }
 
     /**
