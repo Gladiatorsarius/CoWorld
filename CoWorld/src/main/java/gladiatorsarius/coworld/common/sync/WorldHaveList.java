@@ -71,10 +71,18 @@ public final class WorldHaveList {
 		byte[] buffer = new byte[BUFFER_BYTES];
 		try (InputStream in = Files.newInputStream(file)) {
 			int read;
-			while ((read = in.read(buffer)) > 0) {
+			while (moreBytes(read = in.read(buffer))) {
 				digest.update(buffer, 0, read);
 			}
 		}
 		return digest.digest();
+	}
+
+	/**
+	 * Whether a read returned bytes to hash. The buffer is fixed-size and nonzero, so a file stream answers -1 at the
+	 * end or a positive count: a zero read, which would distinguish this from a non-strict form, cannot occur here.
+	 */
+	private static boolean moreBytes(int read) {
+		return read > 0;
 	}
 }
