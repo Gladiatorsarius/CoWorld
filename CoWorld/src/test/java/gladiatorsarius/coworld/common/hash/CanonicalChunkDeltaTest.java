@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.hash;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,8 @@ class CanonicalChunkDeltaTest {
 	/** The overworld: lowest section at -64, so a negative Y is ordinary here. */
 	private static final LevelHeightAccessor LEVEL = LevelHeightAccessor.create(-64, 384);
 	private static final ChunkPos CHUNK = new ChunkPos(-2, 3);
+	private static final Identifier DIMENSION = Identifier.parse("minecraft:overworld");
+	private static final CanonicalReader.Limits LIMITS = CanonicalReader.SNAPSHOT_LIMITS;
 	/** In canonical key order, which the format validates: air, andesite, stone. */
 	private static final int AIR = 0;
 	private static final int ANDESITE = 1;
@@ -156,5 +159,69 @@ class CanonicalChunkDeltaTest {
 
 	private static CompoundTag sectionAt(int sectionIndex, List<BlockSectionFormat.PaletteEntry> palette, int[] cells) {
 		return BlockSectionFormat.encode(LEVEL.getMinY() + sectionIndex * 16, palette, cells);
+	}
+
+	@Test
+	void twoIdenticalRootsInBytesDifferNowhereWithoutBeingDecoded() {
+		// The row's palette entry is unused, so the decoder would refuse it: the answer is empty only because the two
+		// roots carry the same blocks member and neither one is decoded.
+		byte[] bytes = encode(blocks(sectionAt(0, AIR_ANDESITE_STONE, new int[BlockSectionFormat.CELLS])));
+
+		assertEquals(List.of(), CanonicalChunkDelta.between(LEVEL, CHUNK, bytes, bytes, DIMENSION, LIMITS));
+	}
+
+	@Test
+	void differingRootsInBytesNameTheirDifferingSlot() {
+		byte[] before = encode(blocks(section(5, STONE, STONE)));
+		byte[] after = encode(blocks(section(5, STONE, ANDESITE)));
+
+		var slots = CanonicalChunkDelta.between(LEVEL, CHUNK, before, after, DIMENSION, LIMITS);
+
+		assertEquals(1, slots.size());
+		assertEquals(slot(1, 5 * 16, 0), slots.getFirst().position());
+		assertEquals("minecraft:stone", slots.getFirst().before().id());
+		assertEquals("minecraft:andesite", slots.getFirst().after().id());
+	}
+
+	/** A canonical snapshot root carrying these blocks, in the envelope the snapshot adapter decodes. */
+	private static byte[] encode(ListTag blocks) {
+		var root = new CompoundTag();
+		root.putInt("hash_format", ChunkSnapshotCapture.HASH_FORMAT);
+		root.putString("dimension", DIMENSION.toString());
+		root.putInt("chunk_x", CHUNK.x());
+		root.putInt("chunk_z", CHUNK.z());
+		root.put("blocks", blocks);
+		root.put("block_entities", new ListTag());
+		root.put("entities", new ListTag());
+		root.put("block_ticks", new ListTag());
+		root.put("fluid_ticks", new ListTag());
+		root.put("redstone", new CompoundTag());
+		root.put("mod_data", new CompoundTag());
+		var random = new CompoundTag();
+		random.putString("kind", RngCapture.State.LEGACY);
+		random.putLong("seed", 42L);
+		random.putByte("have_next_next_gaussian", (byte) 0);
+		random.putDouble("next_next_gaussian", 0.0);
+		random.putInt("position_state", 0);
+		root.put("random", random);
+		var extra = new CompoundTag();
+		extra.putString("chunk_status", "minecraft:full");
+		extra.putLong("inhabited_time", 0L);
+		extra.putByte("light_correct", (byte) 1);
+		extra.putLong("sub_tick_count", 7L);
+		extra.put("block_events", new ListTag());
+		extra.put("biomes", new ListTag());
+		extra.put("heightmaps", new ListTag());
+		extra.put("light", new ListTag());
+		root.put("extra", extra);
+		var writer = new CanonicalWriter().rootCompound();
+		CanonicalNbt.putAll(root, writer);
+		return writer.end().toByteArray();
+	}
+
+	private static ListTag blocks(CompoundTag... sections) {
+		var list = new ListTag();
+		for (var section : sections) list.add(section);
+		return list;
 	}
 }
