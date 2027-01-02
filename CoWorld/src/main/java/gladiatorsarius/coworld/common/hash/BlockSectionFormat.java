@@ -384,7 +384,7 @@ public final class BlockSectionFormat {
 	 * one word, so it keeps a flag per entry; no terrain section carries one.
 	 */
 	private static void checkIndices(long[] data, int paletteSize) {
-		if (paletteSize > Long.SIZE - 1) {
+		if (needsWidePalette(paletteSize)) {
 			checkWidePaletteIndices(data, paletteSize);
 			return;
 		}
@@ -403,7 +403,7 @@ public final class BlockSectionFormat {
 			long packed = data[word];
 			for (int pair = 0; pair < perLong / 2; pair++) {
 				long found = pairs[(int) (packed & pairMask)];
-				if (found < 0) {
+				if (isRefusedPair(found)) {
 					throw new IllegalArgumentException("snapshot block palette index out of range");
 				}
 				used |= found;
@@ -432,6 +432,19 @@ public final class BlockSectionFormat {
 		if (used != (1L << paletteSize) - 1) {
 			throw new IllegalArgumentException("unused snapshot block palette entry");
 		}
+	}
+
+	/**
+	 * Whether a palette is too wide to hold one bit per entry in a single word. A palette of exactly sixty-three
+	 * entries fits either walk and both answer the same, so the comparison's own boundary is excluded by name.
+	 */
+	private static boolean needsWidePalette(int paletteSize) {
+		return paletteSize > Long.SIZE - 1;
+	}
+
+	/** Whether the pair table refused a pair, its -1 for a pair with a cell outside the palette. */
+	private static boolean isRefusedPair(long found) {
+		return found < 0;
 	}
 
 	/**

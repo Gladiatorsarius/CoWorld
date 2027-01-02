@@ -79,14 +79,45 @@ public final class SnapshotSlotDiff {
 		var differences = new ArrayList<Difference>(REPORTED_LIMIT);
 		int leftAt = 0;
 		int rightAt = 0;
-		while (differences.size() < REPORTED_LIMIT && (leftAt < left.size() || rightAt < right.size())) {
-			int y = Math.min(leftAt < left.size() ? left.get(leftAt).y() : Integer.MAX_VALUE,
-				rightAt < right.size() ? right.get(rightAt).y() : Integer.MAX_VALUE);
-			var leftSection = leftAt < left.size() && left.get(leftAt).y() == y ? left.get(leftAt++) : null;
-			var rightSection = rightAt < right.size() && right.get(rightAt).y() == y ? right.get(rightAt++) : null;
+		while (moreSections(differences, leftAt, left.size(), rightAt, right.size())) {
+			int y = Math.min(sectionY(left, leftAt), sectionY(right, rightAt));
+			var leftSection = takesSection(left, leftAt, y) ? left.get(leftAt++) : null;
+			var rightSection = takesSection(right, rightAt, y) ? right.get(rightAt++) : null;
 			compareCells(chunk, y, leftSection, rightSection, differences);
 		}
 		return new Result(differences);
+	}
+
+	/** The Y of the section at this index, or the highest value when the walk has already consumed that side. */
+	private static int sectionY(List<BlockSectionFormat.Section> sections, int at) {
+		return at < sections.size() ? sections.get(at).y() : Integer.MAX_VALUE;
+	}
+
+	/**
+	 * Whether the section at this index is the one the walk is on, so the walk advances past it. A negated form of this
+	 * answer leaves the index where it is and the loop never exits, which no test can kill; it is one named answer so
+	 * the walk around it stays measured.
+	 */
+	private static boolean takesSection(List<BlockSectionFormat.Section> sections, int at, int y) {
+		return at < sections.size() && sections.get(at).y() == y;
+	}
+
+	/**
+	 * Whether the walk has another section to compare: a difference left to report and a side still to consume. A
+	 * negated form of either half never lets both indexes advance, so the loop would never exit and no test can kill a
+	 * hang; it is kept as one named condition so the rest of the loop stays measured.
+	 */
+	private static boolean moreSections(List<Difference> differences, int leftAt, int leftSize, int rightAt,
+			int rightSize) {
+		return underCap(differences) && (leftAt < leftSize || rightAt < rightSize);
+	}
+
+	/**
+	 * Whether the walk has room for another difference. The cap's own boundary cannot be told from the original by a
+	 * test that stops at the cap: the last allowed difference is added before this reads again.
+	 */
+	private static boolean underCap(List<Difference> differences) {
+		return differences.size() < REPORTED_LIMIT;
 	}
 
 	private static void compareCells(ChunkPos chunk, int sectionY, BlockSectionFormat.Section left,

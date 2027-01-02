@@ -199,6 +199,25 @@ class CanonicalChunkHasherTest {
 			"and so is an array that ends the buffer");
 	}
 
+
+	/** An empty list that ends the buffer is stepped over; a refusal there would cost the counter it was walking to. */
+	@Test
+	void anEmptyListThatEndsTheBufferIsWalkedAndTheCounterIsStillHeldOut() {
+		var one = withShapeInsideExtra(1L, w -> {
+			w.beginList("zzz");
+			w.end();
+		});
+		var two = withShapeInsideExtra(2L, w -> {
+			w.beginList("zzz");
+			w.end();
+		});
+
+		assertArrayEquals(CanonicalChunkHasher.comparison(one), CanonicalChunkHasher.comparison(two),
+			"an empty list that ends the buffer is stepped over, not refused");
+		assertFalse(java.util.Arrays.equals(CanonicalChunkHasher.hash(one), CanonicalChunkHasher.comparison(one)),
+			"and the counter is still held out, so the walk did not fall back to hashing the whole root");
+	}
+
 	private static byte[] withShapeInsideExtra(long subTickCount, java.util.function.Consumer<CanonicalWriter> shape) {
 		return encode(w -> {
 			w.beginCompound("extra");

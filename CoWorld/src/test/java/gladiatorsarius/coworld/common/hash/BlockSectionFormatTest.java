@@ -607,6 +607,15 @@ class BlockSectionFormatTest {
 	}
 
 	@Test
+	void theDataLengthRoundsUpToTheWordTheLastCellSitsIn() {
+		// Eight bits a cell is eight cells a word, so a section's cells are exactly 512 words and nothing is rounded up.
+		assertEquals(512, BlockSectionFormat.dataLength(200), "a width that divides the cells evenly needs no extra word");
+		// Three bits a cell is twenty-one cells a word, so the same cells need 196 words and the last is partly used.
+		assertEquals(196, BlockSectionFormat.dataLength(5));
+		assertEquals(0, BlockSectionFormat.dataLength(1), "one entry means every cell holds it and there is no data");
+	}
+
+	@Test
 	void aStateWithNoPropertiesIsItsOwnKey() {
 		assertEquals("minecraft:stone", BlockSectionFormat.key("minecraft:stone", java.util.Map.of()),
 			"a state with no properties needs no separator at all");
@@ -678,5 +687,202 @@ class BlockSectionFormatTest {
 		var states = new ArrayList<String>(section.palette().size());
 		for (BlockSectionFormat.PaletteEntry entry : section.palette()) states.add(entry.state());
 		return states;
+	}
+
+	@Test
+	void rejectsAnUnusedFirstEntryRatherThanCountingTheZeroPair() {
+		// Four entries need two bits, sixteen cells a word and an even word, so every cell is read as one of eight pairs.
+		// No cell holds the first entry: a walk that read one pair past the word's eight would see the zero pair and
+		// count that entry as used.
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell++) cells[cell] = 1 + cell % 3;
+		var row = BlockSectionFormat.encode(0, widePalette(4), cells);
+
+		assertEquals("unused snapshot block palette entry", refusal(row));
+	}
+
+	@Test
+	void rejectsAnUnusedFirstEntryRatherThanCountingTheOddLeftoverCell() {
+		// Eight entries need three bits, twenty-one cells a word: the word's last cell is read on its own. A walk that
+		// read one cell past the last word would take the zero that follows the section's cells for the first entry.
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell++) cells[cell] = 1 + cell % 7;
+		var row = BlockSectionFormat.encode(0, widePalette(8), cells);
+
+		assertEquals("unused snapshot block palette entry", refusal(row));
+	}
+
+	@Test
+	void theTailWordIsReadDownFromItsFirstCellAndNotUp() {
+		// Seventeen entries need five bits and twelve cells a word, so the last word carries four cells. Entries one to
+		// three are held by that word alone: a walk that shifted its cells up instead of down would read the first cell
+		// four times and leave those three entries unused.
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int entry = 4; entry < 17; entry++) cells[entry] = entry;
+		cells[BlockSectionFormat.CELLS - 4] = 0;
+		cells[BlockSectionFormat.CELLS - 3] = 1;
+		cells[BlockSectionFormat.CELLS - 2] = 2;
+		cells[BlockSectionFormat.CELLS - 1] = 3;
+		var row = BlockSectionFormat.encode(0, widePalette(17), cells);
+
+		assertEquals("minecraft:s0003", BlockSectionFormat.decodeSection(row).entry(BlockSectionFormat.CELLS - 1).state(),
+			"the last word's cells are all read, and the row is canonical");
+	}
+
+	@Test
+	void aWidePaletteWalkDoesNotCountAnEntryNoCellHolds() {
+		// Sixty-four entries need six bits and ten cells a word. No cell holds the first entry: a walk that read one
+		// cell past the word's ten, or that stepped the cell count backwards, would read the zero word and count it.
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		for (int cell = 0; cell < cells.length; cell++) cells[cell] = 1 + cell % 63;
+		var row = BlockSectionFormat.encode(0, widePalette(64), cells);
+
+		assertEquals("unused snapshot block palette entry", refusal(row));
+	}
+
+	@Test
+	void anEmptySectionListFitsAChunkOfNoSections() {
+		BlockSectionFormat.validate(new ListTag(), 0, 0);
+	}
+
+	@Test
+	void aRowSitsAtTheBottomOfTheDestinationHeight() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(-16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+
+		BlockSectionFormat.validate(blocks, -16, 2);
+	}
+
+	@Test
+	void thePairedWalkChecksTheAfterListAgainstItsOwnRules() {
+		// Only the after list is unordered; the before list is a single canonical row.
+		var before = new ListTag();
+		before.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		var after = new ListTag();
+		after.add(BlockSectionFormat.encode(16, palette("minecraft:dirt"), new int[BlockSectionFormat.CELLS]));
+		after.add(BlockSectionFormat.encode(0, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+
+		assertThrows(IllegalArgumentException.class,
+			() -> BlockSectionFormat.differingSections(before, after, 0, 2, (y, left, right) -> { }));
+	}
+
+	@Test
+	void anAbsentSectionIsAirWhateverOrderTheOtherPaletteNames() {
+		// The right palette names stone first, so its index 0 is not air: comparing indices against the absent
+		// section's all-zero cells would call every stone cell equal and every air cell different.
+		var right = palette("minecraft:stone", "minecraft:air");
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[5] = 1;
+		var visited = new ArrayList<Integer>();
+
+		BlockSectionFormat.differingCells(null, new BlockSectionFormat.Section(0, right, cells), cell -> {
+			visited.add(cell);
+			return true;
+		});
+
+		assertEquals(BlockSectionFormat.CELLS - 1, visited.size(), "every cell but the one that holds air");
+		assertFalse(visited.contains(5));
+	}
+
+	@Test
+	void rejectsADuplicatePaletteEntry() {
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone", "minecraft:stone"),
+			new int[BlockSectionFormat.CELLS]);
+
+		assertEquals("duplicate or unordered snapshot block palette entry", refusal(row));
+	}
+
+	@Test
+	void setStateDropsAMiddleEntryAndMovesTheIndicesAboveItDown() {
+		// The dropped entry sits between two the section still holds, and the section holds more than one bit's worth
+		// of entries, so a cell moved to a negative or an unmoved index lands outside the compacted palette.
+		var blocks = new ListTag();
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[0] = 0;
+		cells[1] = 1;
+		cells[2] = 2;
+		cells[3] = 3;
+		blocks.add(BlockSectionFormat.encode(0,
+			palette("minecraft:air", "minecraft:andesite", "minecraft:dirt", "minecraft:stone"), cells));
+
+		BlockSectionFormat.setState(blocks, 0, 1, "minecraft:stone", new CompoundTag());
+
+		var section = BlockSectionFormat.decodeSection((CompoundTag) blocks.get(0));
+		assertEquals(List.of("minecraft:air", "minecraft:dirt", "minecraft:stone"), states(section));
+		assertEquals("minecraft:stone", section.entry(1).state());
+		assertEquals("minecraft:dirt", section.entry(2).state());
+		assertEquals("minecraft:stone", section.entry(3).state());
+	}
+
+	@Test
+	void thePairTableIsBuiltAgainWhenItsMemoHoldsNothing() throws Exception {
+		// PIT runs every mutant of a class in one JVM, so the memo the first row publishes hides the build path from
+		// every later run. Clearing it makes the build run again inside the test that needs it.
+		var row = BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), stoneAt(0));
+		java.lang.reflect.Field field = BlockSectionFormat.class.getDeclaredField("PAIR_TABLES");
+		field.setAccessible(true);
+		@SuppressWarnings("unchecked")
+		var tables = (java.util.concurrent.atomic.AtomicReferenceArray<long[]>) field.get(null);
+		for (int size = 0; size < tables.length(); size++) tables.set(size, null);
+
+		BlockSectionFormat.validateSection(row);
+		BlockSectionFormat.validateSection(row);
+	}
+
+	@Test
+	void theBitsAPaletteWidthNeeds() {
+		assertEquals(0, BlockSectionFormat.bits(1));
+		assertEquals(1, BlockSectionFormat.bits(2));
+		assertEquals(2, BlockSectionFormat.bits(3));
+		assertEquals(2, BlockSectionFormat.bits(4));
+		assertEquals(3, BlockSectionFormat.bits(5));
+		assertEquals(6, BlockSectionFormat.bits(63));
+		assertEquals(6, BlockSectionFormat.bits(64));
+		assertEquals(7, BlockSectionFormat.bits(65));
+	}
+
+	@Test
+	void aRowAtTheTopOfTheDestinationHeightIsInside() {
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(16, palette("minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+
+		BlockSectionFormat.validate(blocks, 1, 1);
+	}
+
+	@Test
+	void thePairedCellsWalkComparesKeysAcrossTwoDifferentPalettes() {
+		// The two palettes name the same states in opposite order, so the same index is a different block on each
+		// side: a walk that compared the indices because the palettes differ would name the wrong cells.
+		var left = palette("minecraft:air", "minecraft:stone");
+		var right = palette("minecraft:stone", "minecraft:air");
+		int[] leftCells = new int[BlockSectionFormat.CELLS];
+		int[] rightCells = new int[BlockSectionFormat.CELLS];
+		rightCells[7] = 1;
+		var visited = new ArrayList<Integer>();
+
+		BlockSectionFormat.differingCells(new BlockSectionFormat.Section(0, left, leftCells),
+			new BlockSectionFormat.Section(0, right, rightCells), cell -> {
+				visited.add(cell);
+				return true;
+			});
+
+		assertEquals(BlockSectionFormat.CELLS - 1, visited.size());
+		assertFalse(visited.contains(7), "both sections hold air at cell 7");
+	}
+
+	@Test
+	void aSectionWithNoPairIsComparedWithAir() {
+		var left = palette("minecraft:stone", "minecraft:air");
+		int[] leftCells = new int[BlockSectionFormat.CELLS];
+		leftCells[3] = 1;
+		var visited = new ArrayList<Integer>();
+
+		BlockSectionFormat.differingCells(new BlockSectionFormat.Section(0, left, leftCells), null, cell -> {
+			visited.add(cell);
+			return true;
+		});
+
+		assertEquals(BlockSectionFormat.CELLS - 1, visited.size());
+		assertFalse(visited.contains(3), "the one cell that holds air");
 	}
 }

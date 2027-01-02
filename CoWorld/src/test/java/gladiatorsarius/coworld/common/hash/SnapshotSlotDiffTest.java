@@ -67,12 +67,54 @@ class SnapshotSlotDiffTest {
 	}
 
 	@Test
+	void aSectionAboveTheLevelsOwnSectionsIsRefused() {
+		// The section count comes from the level's height and not from the rows: 384 blocks are 24 sections, so a row for
+		// section 24 sits above the top of the level and cannot be a row of this chunk.
+		var above = section(24, cell(0, 0, 0));
+
+		assertEquals("snapshot block section outside the destination height",
+			assertThrows(IllegalArgumentException.class,
+				() -> SnapshotSlotDiff.between(LEVEL, CHUNK, above, above)).getMessage(),
+			"the row is otherwise valid, so only the height rule can refuse it");
+	}
+
+	@Test
 	void anInvalidListIsRefusedRatherThanCompared() {
 		var invalid = section(0, cell(0, 0, 0));
 		((CompoundTag) invalid.get(0)).remove(BlockSectionFormat.DATA);
 
 		assertThrows(IllegalArgumentException.class,
 			() -> SnapshotSlotDiff.between(LEVEL, CHUNK, invalid, section(0, cell(0, 0, 0))));
+	}
+
+
+	@Test
+	void twoDifferingSectionsOnBothSidesAreWalkedInOrder() {
+		var before = section(5, cell(0, 0, 0));
+		before.add(section(6, cell(0, 0, 0)).get(0));
+		var after = section(5, cell(0, 0, 0));
+		after.add(section(6, cell(0, 0, 0), cell(1, 0, 0)).get(0));
+
+		var result = SnapshotSlotDiff.between(LEVEL, CHUNK, before, after);
+
+		assertEquals(1, result.differing().size(), "one cell differs, in the second section");
+		assertEquals(slot(1, 6 * 16, 0), result.differing().getFirst().slot(),
+			"the walk advances both sides past the section they agree on and names the one they do not");
+	}
+
+
+	@Test
+	void theWalkStopsAtItsCapWithASectionStillToCompare() {
+		var before = section(5, cell(0, 0, 0), cell(0, 0, 1));
+		before.add(section(6, cell(0, 0, 0)).get(0));
+		var after = section(5, cell(1, 0, 0), cell(1, 0, 1));
+		after.add(section(6, cell(1, 0, 0)).get(0));
+
+		var result = SnapshotSlotDiff.between(LEVEL, CHUNK, before, after);
+
+		assertEquals(SnapshotSlotDiff.REPORTED_LIMIT, result.differing().size(),
+			"the cap is reached in the first section and the second section's difference is never added");
+		assertTrue(result.tooMany());
 	}
 
 	private static BlockPos slot(int x, int yOffset, int z) {
