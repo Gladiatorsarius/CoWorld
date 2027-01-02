@@ -60,7 +60,10 @@ class SubServerHandoverRelayTest {
     void theFirstIntakeRoomIsTheChildSayingItTicks() {
         var relay = new SubServerHandoverRelay(sent::add, relayed::add);
         var ticking = new int[1];
-        relay.onChildTicking(() -> ticking[0]++);
+        relay.onChildTicking(() -> {
+            ticking[0]++;
+            return true;
+        });
 
         assertEquals(0, ticking[0], "nothing has attested a ticking child before the child says anything");
 
@@ -70,6 +73,54 @@ class SubServerHandoverRelayTest {
         relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 64)));
         relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 0)));
         assertEquals(1, ticking[0], "a child that keeps reporting is not a new child: the attestation is sent once");
+    }
+
+    /**
+     * A second child is a new child. The attestation is per child, not per client process: a rejoin, or a child that
+     * comes back after one died, has to attest itself again, or its session is never a claim or offer destination and
+     * nothing ever lands on it (the #695 review: the latch was once per process, and a rejoin's session was never a
+     * destination).
+     */
+    @Test
+    void aSecondChildAttestsItselfAgain() {
+        var relay = new SubServerHandoverRelay(sent::add, relayed::add);
+        var ticking = new int[1];
+        relay.onChildTicking(() -> {
+            ticking[0]++;
+            return true;
+        });
+
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 0)));
+        assertEquals(1, ticking[0]);
+
+        // The child goes away: its room is forgotten, which is also where its attestation is re-armed.
+        relay.forgetIntakeRoom();
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 0)));
+
+        assertEquals(2, ticking[0], "the child that came back after one died never attested itself: " + ticking[0]);
+    }
+
+    /** An attestation that could not be sent is asked for again on the child's next report, not lost. */
+    @Test
+    void anAttestationThatWasNotSentIsAskedForAgain() {
+        var relay = new SubServerHandoverRelay(sent::add, relayed::add);
+        var attempts = new int[1];
+        var sentOnce = new boolean[1];
+        relay.onChildTicking(() -> {
+            attempts[0]++;
+            if (sentOnce[0]) return true;
+            sentOnce[0] = true;
+            return false;
+        });
+
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 0)));
+        assertEquals(1, attempts[0], "the first report asks for the attestation");
+
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 0)));
+        assertEquals(2, attempts[0], "the attestation was not sent, so the next report asks again");
+
+        relay.fromChild(HandoverRelay.frame(new HandoverPackets.IntakeRoom(64, 0)));
+        assertEquals(2, attempts[0], "once it is sent, later reports do not attest again");
     }
 
     @Test

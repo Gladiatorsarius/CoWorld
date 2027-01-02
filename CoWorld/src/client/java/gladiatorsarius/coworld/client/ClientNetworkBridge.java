@@ -271,7 +271,7 @@ public final class ClientNetworkBridge {
 		this.syncBridge = syncBridge;
 		// The child attests itself: the first intake room it reports is the first proof it is ticking, and the real
 		// server only offers a unit to a session whose child it has been told is running.
-		handovers.onChildTicking(() -> sendChildState(true));
+		handovers.onChildTicking(this::attestChildRunning);
 	}
 
 	/**
@@ -443,6 +443,18 @@ public final class ClientNetworkBridge {
 	 * Tells the real server whether this client's child runs. A claim is only ranked for a session whose child is up,
 	 * and the server cannot see the child, so this attestation is what makes the session a claim destination.
 	 */
+	/**
+	 * Attests this client's child as running, and answers whether the real server can be told: a channel that cannot
+	 * carry the state answers false, and the child's next room report asks again.
+	 */
+	private boolean attestChildRunning() {
+		if (!ClientPlayNetworking.canSend(CoWorldPackets.SubServerState.TYPE)) {
+			return false;
+		}
+		sendChildState(true);
+		return true;
+	}
+
 	private void sendChildState(boolean running) {
 		var session = sessionId;
 		if (session == null) {
@@ -493,8 +505,8 @@ public final class ClientNetworkBridge {
 		// offered four units at 18:37:54 to a child whose first tick was 18:38:01, and the client's own wait expired
 		// while it booted. The child attests itself by reporting an intake room, which it can only do once it ticks
 		// (see SubServerHandoverRelay.onChildTicking), so the link going away is the only thing said here.
-		if (link == null) sendChildState(false);
 		if (link == null) {
+			sendChildState(false);
 			return;
 		}
 		// A new link is a new child, and its intake counts start at zero: see the note in handBackChild.
