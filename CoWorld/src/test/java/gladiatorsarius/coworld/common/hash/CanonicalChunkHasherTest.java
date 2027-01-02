@@ -155,6 +155,8 @@ class CanonicalChunkHasherTest {
 			w.addByte((byte) 2);
 			w.end();
 			w.putByteArray("aad", new byte[0]);
+			w.beginList("aae");
+			w.end();
 			w.beginCompound("extra");
 			w.putLong("sub_tick_count", subTickCount);
 			w.end();

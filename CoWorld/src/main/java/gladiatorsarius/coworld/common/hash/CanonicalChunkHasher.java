@@ -172,7 +172,7 @@ public final class CanonicalChunkHasher {
 			}
 			case TAG_LIST -> {
 				int elements = buffer.getInt();
-				if (elements < 0 || elements > buffer.remaining()) throw new IllegalArgumentException("list");
+				if (elements < 0 || pastEnd(elements, buffer)) throw new IllegalArgumentException("list");
 				for (int element = 0; element < elements; element++) {
 					skipValue(buffer, buffer.get() & 0xFF);
 				}
@@ -200,6 +200,15 @@ public final class CanonicalChunkHasher {
 	 */
 	private static boolean fits(long count, ByteBuffer buffer) {
 		return count >= 0 && count <= buffer.remaining();
+	}
+
+	/**
+	 * Whether a count runs past the bytes left in the buffer. On a well-formed list this can never be reached at
+	 * equality: every element is a tag and its value, so a count that exactly equals the bytes left is always malformed
+	 * and the walk's own catch answers the same map an early throw does.
+	 */
+	private static boolean pastEnd(int count, ByteBuffer buffer) {
+		return count > buffer.remaining();
 	}
 
 	/** Steps over a counted array of fixed-width elements. */
