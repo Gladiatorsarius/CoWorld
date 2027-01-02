@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 import gladiatorsarius.coworld.common.protocol.SyncPackets;
@@ -243,6 +244,41 @@ class ClientSyncReceiverTest {
 
 		long growth = unix.getOpenFileDescriptorCount() - before;
 		assertTrue(growth < 20, "one abort kept its entry channel: grew by " + growth);
+	}
+
+	/**
+	 * The empty entry is written by the receiver itself, so its bytes are checked against the manifest the same way a
+	 * part's are: a manifest that names the wrong hash for it is refused rather than published.
+	 */
+	@Test
+	void anEmptyEntryWithTheWrongHashIsRefused() throws Exception {
+		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
+		Fixtures.write(roots.root(1).base(), "empty.jar", "");
+		SyncManifest honest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
+		var empty = honest.manifest().getFirst();
+		var tampered = new gladiatorsarius.coworld.common.protocol.CoWorldPackets.ManifestEntry(
+			empty.rootKind(), empty.path(), 0, new byte[32]);
+		SyncManifest manifest = new SyncManifest(honest.sessionId(), honest.serverUuid(), honest.worldUuid(),
+			honest.coworldVersion(), honest.minecraftVersion(), honest.cacheFormatVersion(),
+			honest.hashFormatVersion(), honest.schemaId(), honest.schemaVersion(), honest.runtimeArtifact(),
+			List.of(tampered));
+		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher(), new SyncAllowance(10_000));
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots));
+		receiver.onManifest(manifest);
+		admission.begin(manifest);
+
+		SyncFilePart part;
+		SyncFailure failure = null;
+		while (failure == null && (part = admission.nextPart()) != null) {
+			try {
+				receiver.onPart(part);
+			} catch (SyncFailure refused) {
+				failure = refused;
+			}
+		}
+
+		assertEquals(SyncPackets.REJECT_HASH_MISMATCH, failure == null ? -1 : failure.reason(),
+			"the empty entry's bytes are checked against the manifest that named them");
 	}
 
 	@Test
