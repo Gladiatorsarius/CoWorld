@@ -153,4 +153,27 @@ class CacheUsageTest {
 		Files.createDirectories(path.getParent());
 		Files.writeString(path, content);
 	}
+
+	@Test
+	void countsACompatibilityRecordTwoLevelsDown() throws Exception {
+		Path cache = temp.resolve("cache");
+		Path world = cache.resolve("server-id").resolve("world-id");
+		Files.createDirectories(world);
+		Files.write(world.resolve(CachePublisher.RECORD), new byte[7]);
+		Files.write(world.resolve(CachePublisher.RECORD_PENDING), new byte[3]);
+
+		assertEquals(10, CacheUsage.committedBytes(cache),
+			"both the record and an interrupted publication of it are charged to the ledger");
+	}
+
+	@Test
+	void aRecordOneLevelDownIsNotAWorldDirectory() throws Exception {
+		Path cache = temp.resolve("cache");
+		Files.createDirectories(cache.resolve("world-id"));
+		Files.write(cache.resolve("world-id").resolve(CachePublisher.RECORD), new byte[7]);
+
+		assertEquals(0, CacheUsage.committedBytes(cache),
+			"only a world directory two levels down carries a compatibility record");
+	}
+
 }
