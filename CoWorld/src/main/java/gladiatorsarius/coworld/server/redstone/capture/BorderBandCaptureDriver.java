@@ -165,6 +165,11 @@ public final class BorderBandCaptureDriver {
         this(topology, rules, BorderBandCaptureDriver::captureResident);
     }
 
+    /**
+     * The same driver with the capture supplied, which is the seam a measurement of the oracle path uses: the band
+     * read is not what is being timed, so it is replaced. Package-private because the measurement lives beside this
+     * class in the same package, so nothing wider has to be opened to reach it.
+     */
     BorderBandCaptureDriver(BorderTopology topology, VanillaRuleRegistry rules, BandCapture capture) {
         this(topology, rules, capture, BorderBandCaptureDriver::resident);
     }
