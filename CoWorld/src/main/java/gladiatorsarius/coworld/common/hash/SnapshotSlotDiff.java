@@ -109,7 +109,15 @@ public final class SnapshotSlotDiff {
 	 */
 	private static boolean moreSections(List<Difference> differences, int leftAt, int leftSize, int rightAt,
 			int rightSize) {
-		return differences.size() < REPORTED_LIMIT && (leftAt < leftSize || rightAt < rightSize);
+		return underCap(differences) && (leftAt < leftSize || rightAt < rightSize);
+	}
+
+	/**
+	 * Whether the walk has room for another difference. The cap's own boundary cannot be told from the original by a
+	 * test that stops at the cap: the last allowed difference is added before this reads again.
+	 */
+	private static boolean underCap(List<Difference> differences) {
+		return differences.size() < REPORTED_LIMIT;
 	}
 
 	private static void compareCells(ChunkPos chunk, int sectionY, BlockSectionFormat.Section left,

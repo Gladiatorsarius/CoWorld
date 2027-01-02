@@ -87,6 +87,21 @@ class SnapshotSlotDiffTest {
 			() -> SnapshotSlotDiff.between(LEVEL, CHUNK, invalid, section(0, cell(0, 0, 0))));
 	}
 
+
+	@Test
+	void twoDifferingSectionsOnBothSidesAreWalkedInOrder() {
+		var before = section(5, cell(0, 0, 0));
+		before.add(section(6, cell(0, 0, 0)).get(0));
+		var after = section(5, cell(0, 0, 0));
+		after.add(section(6, cell(0, 0, 0), cell(1, 0, 0)).get(0));
+
+		var result = SnapshotSlotDiff.between(LEVEL, CHUNK, before, after);
+
+		assertEquals(1, result.differing().size(), "one cell differs, in the second section");
+		assertEquals(slot(1, 6 * 16, 0), result.differing().getFirst().slot(),
+			"the walk advances both sides past the section they agree on and names the one they do not");
+	}
+
 	private static BlockPos slot(int x, int yOffset, int z) {
 		return new BlockPos(CHUNK.getMinBlockX() + x, LEVEL.getMinY() + yOffset, CHUNK.getMinBlockZ() + z);
 	}

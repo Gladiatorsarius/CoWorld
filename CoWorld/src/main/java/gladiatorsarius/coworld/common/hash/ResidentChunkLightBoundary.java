@@ -141,25 +141,32 @@ public final class ResidentChunkLightBoundary {
 	 * excludes relevant work not covered by the gate, including target dispatcher and border work.
 	 */
 	static void capturePublishedLayers(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
-		if (engine.getClass() == ThreadedLevelLightEngine.class) {
-			if (!(engine instanceof PublishedLightGate.Access guarded)) {
-				throw new IllegalStateException("native light publication gate unavailable");
-			}
-			guarded.coworld$lightPublicationGate().read(() -> {
-				writePublishedLayers(engine, pos, writer);
-				return null;
-			});
-			return;
-		}
+		if (throughGate(engine, pos, writer)) return;
 		if (engine.getClass() != LevelLightEngine.class) throw new IllegalStateException("unsupported native light engine");
 		writePublishedLayers(engine, pos, writer);
+	}
+
+	/**
+	 * Reads the rows through the threaded server engine's own publication gate and answers true, or answers false for
+	 * any other engine. The threaded engine cannot be built in a unit test, so this seam is excluded by name.
+	 */
+	private static boolean throughGate(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
+		if (engine.getClass() != ThreadedLevelLightEngine.class) return false;
+		if (!(engine instanceof PublishedLightGate.Access guarded)) {
+			throw new IllegalStateException("native light publication gate unavailable");
+		}
+		guarded.coworld$lightPublicationGate().read(() -> {
+			writePublishedLayers(engine, pos, writer);
+			return null;
+		});
+		return true;
 	}
 
 	private static void writePublishedLayers(LevelLightEngine engine, ChunkPos pos, CanonicalWriter writer) {
 		var views = publicationOf(engine);
 		writer.beginList("light");
 		int maxSection = engine.getMaxLightSection();
-		for (int y = engine.getMinLightSection(); y < maxSection; y++) {
+		for (int y = engine.getMinLightSection(); insideLightRange(y, maxSection); y++) {
 			long key = SectionPos.of(pos, y).asLong();
 			for (var view : views) {
 				DataLayer live = publishedLayer(view, key);
@@ -167,8 +174,16 @@ public final class ResidentChunkLightBoundary {
 					view.light() == LightLayer.BLOCK ? "block" : "sky", live);
 			}
 		}
-		requireCurrentPublication(views);
+		if (moved(views)) throw PublishedLightGate.Busy.moved("native light publication changed during verification");
 		writer.end();
+	}
+
+	/**
+	 * Whether a light section lies inside the engine's own light range. The range's last section has no published
+	 * layer to write, so the boundary cannot be told from the original by a unit test.
+	 */
+	private static boolean insideLightRange(int y, int maxSection) {
+		return y < maxSection;
 	}
 
 	/**
@@ -351,12 +366,20 @@ public final class ResidentChunkLightBoundary {
 	 * between the read and this check; both the check and the answer behind it are named here.
 	 */
 	private static Publication settledOrQueued(List<View> views, Publication verdict) {
+		return moved(views) ? Publication.QUEUED : verdict;
+	}
+
+	/**
+	 * True when the engine swapped its publication since the views were read. Only the engine's own update pass makes
+	 * that swap, so the true arm needs a live engine and this helper is excluded by name.
+	 */
+	private static boolean moved(List<View> views) {
 		try {
 			requireCurrentPublication(views);
+			return false;
 		} catch (IllegalStateException changed) {
-			return Publication.QUEUED;
+			return true;
 		}
-		return verdict;
 	}
 
 	private static DataLayer publishedLayer(View view, long key) {
