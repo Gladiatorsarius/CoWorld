@@ -644,6 +644,51 @@ class HandoverCoordinatorTest {
 		assertEquals(dispatched + 1, received(CLIENT).size());
 	}
 
+	@Test
+	void anAbortNobodyConfirmsKeepsBeingRetriedAfterTheBudget() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.expire(TIMEOUT);
+		assertEquals(1, coordinator.pendingAborts().size());
+		// The destination session is gone, so half of every dispatch has nowhere to go; the source is the role that has
+		// to confirm, and here it does not. This is the abort run 53297367253 re-sent 5,553 times in silence.
+		peers.remove(CLIENT);
+		long now = TIMEOUT;
+		for (int retry = 0; retry <= HandoverCoordinator.ABORT_REPORT_AFTER_RETRIES; retry++) {
+			now += HandoverCoordinator.ABORT_RETRY_TICKS;
+			coordinator.expire(now);
+		}
+
+		assertEquals(1, coordinator.pendingAborts().size(),
+			"the abort is never dropped: the ledger keeps the attempt canceling and its fences reserved until it is applied");
+		int beforeRetry = received(SERVER).size();
+		now += HandoverCoordinator.ABORT_RETRY_TICKS;
+		coordinator.expire(now);
+		assertEquals(beforeRetry + 1, received(SERVER).size(), "the retry continues past the point the operator was told");
+	}
+
+	/**
+	 * The retry budget covers an abort that is waiting for a confirmation. An abort that is not - nothing had stopped, so
+	 * there is nothing to confirm - still has to reach the role it can when the other role's session is gone, and the
+	 * reporting must not turn that into a pending abort nobody will ever confirm.
+	 */
+	@Test
+	void anAbortThatIsNotAwaitingAConfirmationDoesNotBecomeOneWhenARoleIsGone() {
+		connect(SERVER);
+		connect(CLIENT);
+		OwnershipLedger.Offer offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		peers.remove(CLIENT);
+
+		assertTrue(coordinator.abort(offer.id(), 5L));
+
+		assertTrue(received(SERVER).stream().anyMatch(HandoverPackets.Abort.class::isInstance),
+			"the role that is still there is told about the abort");
+		assertTrue(coordinator.pendingAborts().isEmpty());
+		assertTrue(reservation(5L).isEmpty());
+	}
+
 	private long transferToClient() {
 		connect(SERVER);
 		connect(CLIENT);
