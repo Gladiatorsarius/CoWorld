@@ -57,14 +57,14 @@ public final class CanonicalMemberDigests {
 
 	/** The members of the compound whose tag byte sits at {@code at}, and of {@code extra} one level in. */
 	private static void walk(byte[] canonical, int at, Map<String, String> digests, String prefix) {
-		if (canonical.length - at < 5 || canonical[at] != TAG_COMPOUND) return;
+		if (!hasCompoundRoom(canonical, at) || canonical[at] != TAG_COMPOUND) return;
 		var buffer = ByteBuffer.wrap(canonical);
 		buffer.position(at + 1);
 		try {
 			int members = buffer.getInt();
 			for (int member = 0; member < members; member++) {
 				int keyLength = buffer.getInt();
-				if (keyLength < 0 || keyLength > buffer.remaining()) return;
+				if (!fits(keyLength, buffer)) return;
 				int keyStart = buffer.position();
 				String key = new String(canonical, keyStart, keyLength, StandardCharsets.UTF_8);
 				buffer.position(keyStart + keyLength);
@@ -80,6 +80,24 @@ public final class CanonicalMemberDigests {
 			// Whatever the walk reached is still worth reporting; the caller's failure message says the value did not
 			// walk, so an incomplete answer is not mistaken for a matching one.
 		}
+	}
+
+	/**
+	 * Whether a count read from the buffer can fit in what is left of it: a non-negative count no longer than the
+	 * bytes remaining. A count that exactly equals the bytes left is refused, because a member needs five bytes of its
+	 * own, so such a count can only be a malformed value whose next read underflows anyway.
+	 */
+	private static boolean fits(int count, ByteBuffer buffer) {
+		return count >= 0 && count <= buffer.remaining();
+	}
+
+	/**
+	 * Whether the compound tag at {@code at} has the five bytes a tag and its member count need. Fewer can only be a
+	 * compound with no members, which the walk answers identically either way, and a recursive walk is only entered for
+	 * a compound {@code skip} has already stepped over, so the shorter form is unreachable there.
+	 */
+	private static boolean hasCompoundRoom(byte[] canonical, int at) {
+		return canonical.length - at >= 5;
 	}
 
 	/** The first four bytes of the SHA-256 of the bytes from {@code from} to {@code to}. */
@@ -107,22 +125,22 @@ public final class CanonicalMemberDigests {
 			case 7 -> skipArray(buffer, Byte.BYTES);
 			case 8 -> {
 				int length = buffer.getInt();
-				if (length < 0 || length > buffer.remaining()) throw new IllegalArgumentException("string");
+				if (!fits(length, buffer)) throw new IllegalArgumentException("string");
 				buffer.position(buffer.position() + length);
 			}
 			case 9 -> {
 				int elements = buffer.getInt();
-				if (elements < 0 || elements > buffer.remaining()) throw new IllegalArgumentException("list");
+				if (!fits(elements, buffer)) throw new IllegalArgumentException("list");
 				for (int element = 0; element < elements; element++) {
 					skip(buffer, buffer.get() & 0xFF);
 				}
 			}
 			case TAG_COMPOUND -> {
 				int members = buffer.getInt();
-				if (members < 0 || members > buffer.remaining()) throw new IllegalArgumentException("compound");
+				if (!fits(members, buffer)) throw new IllegalArgumentException("compound");
 				for (int member = 0; member < members; member++) {
 					int keyLength = buffer.getInt();
-					if (keyLength < 0 || keyLength > buffer.remaining()) throw new IllegalArgumentException("key");
+					if (!fits(keyLength, buffer)) throw new IllegalArgumentException("key");
 					buffer.position(buffer.position() + keyLength);
 					skip(buffer, buffer.get() & 0xFF);
 				}
