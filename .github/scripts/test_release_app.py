@@ -270,13 +270,19 @@ class ReleaseAppTests(unittest.TestCase):
 
         check = job('check', 'land')
         self.assertIn('actions: write', check)
-        minutes = int(re.search(r'timeout-minutes: (\d+)', check).group(1))
+        job_minutes, step_minutes = (int(value) for value in re.findall(r'timeout-minutes: (\d+)', check))
         # The re-run is posted by the check job only; land and draft stay read-only and raise instead.
         self.assertIn('actions: read', job('land', 'draft'))
         self.assertNotIn('actions: write', job('draft', 'publish'))
-        # Two full staged runs of 560s, plus queue time and the polling's own API calls.
-        self.assertGreaterEqual(release.STAGE_WAIT_SECONDS, 2 * 560 + 60)
-        self.assertLess(release.STAGE_WAIT_SECONDS, minutes * 60)
+        # One allowance must outlast the longest job a staged attempt can run: the ceiling that job carries is
+        # what GitHub enforces on it, so an allowance under it would cut a build that is still legitimately going.
+        build = (Path(__file__).resolve().parent.parent / 'workflows' / 'build.yml').read_text(encoding='utf-8')
+        ceiling = int(re.search(r'\n  client-gametest:.*?timeout-minutes: (\d+)', build, re.S).group(1))
+        self.assertGreater(release.STAGE_WAIT_SECONDS, ceiling * 60)
+        # Two attempts is the most the wait may see - a red staged build and its one rescue - so the step and the job
+        # are above both allowances, and the job above the step.
+        self.assertGreater(step_minutes * 60, 2 * release.STAGE_WAIT_SECONDS)
+        self.assertGreater(job_minutes, step_minutes)
 
     def test_landing_refuses_advanced_main_and_never_rebases_or_pushes_wrong_sha(self):
         args = ['land', REPO, self.base, self.sha, self.version]
@@ -602,6 +608,55 @@ class ReleaseAppTests(unittest.TestCase):
             self.assertEqual(self.base, self.git('rev-parse', 'HEAD'))
             self.assertEqual(self.base, self.git('rev-parse', 'refs/remotes/origin/main'))
 
+
+    def wait_clock(self):
+        clock = [0.0]
+
+        def monotonic():
+            return clock[0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+            if clock[0] > 10 * release.STAGE_WAIT_SECONDS:
+                raise AssertionError('the wait never ended')
+
+        return clock, monotonic, sleep
+
+    def test_a_rescue_re_run_gets_an_allowance_of_its_own(self):
+        # A red staged attempt can spend the whole of its allowance, so the rescue it earns cannot be paid for out
+        # of what is left of it: the re-run gets a fresh window and the wait ends a whole allowance later.
+        clock, monotonic, sleep = self.wait_clock()
+
+        def staged_run(*args, **kwargs):
+            return {'run_attempt': 1 if clock[0] < release.STAGE_WAIT_SECONDS else 2}
+
+        with patch.object(release, 'stage_build', lambda *a, **k: None), \
+             patch.object(release, 'staged_build_run', staged_run), \
+             patch.object(release.time, 'monotonic', monotonic), \
+             patch.object(release.time, 'sleep', sleep):
+            with self.assertRaises(release.ReleaseError) as raised:
+                release.main(['wait', REPO, self.base, self.sha])
+
+        self.assertIn('timed out', str(raised.exception))
+        self.assertGreaterEqual(clock[0], 2 * release.STAGE_WAIT_SECONDS,
+                                'the re-run got its own allowance after the red attempt spent its own')
+        self.assertLess(clock[0], 2 * release.STAGE_WAIT_SECONDS + 2 * release.STAGE_WAIT_INTERVAL)
+
+    def test_the_first_attempt_does_not_re_arm_the_wait(self):
+        # Only a new attempt re-arms. A first attempt that is still going when its window ends is the timeout this
+        # wait exists to report, not a reason to wait another window.
+        clock, monotonic, sleep = self.wait_clock()
+
+        with patch.object(release, 'stage_build', lambda *a, **k: None), \
+             patch.object(release, 'staged_build_run', lambda *a, **k: {'run_attempt': 1}), \
+             patch.object(release.time, 'monotonic', monotonic), \
+             patch.object(release.time, 'sleep', sleep):
+            with self.assertRaises(release.ReleaseError) as raised:
+                release.main(['wait', REPO, self.base, self.sha])
+
+        self.assertIn('timed out', str(raised.exception))
+        self.assertGreaterEqual(clock[0], release.STAGE_WAIT_SECONDS)
+        self.assertLess(clock[0], release.STAGE_WAIT_SECONDS + 2 * release.STAGE_WAIT_INTERVAL)
 
 if __name__ == '__main__':
     unittest.main()
