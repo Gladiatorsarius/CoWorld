@@ -395,13 +395,7 @@ public final class SnapshotEntityRestore {
 			var type = BuiltInRegistries.ENTITY_TYPE.getOptional(member.type()).orElse(null);
 			if (type == null) return new Result(Outcome.REFUSED_UNKNOWN_TYPE, member.type().toString());
 			var data = graph.copyData(member.uuid()).orElseThrow();
-			java.util.Optional<Entity> created;
-			try {
-				created = EntityRestoreCore.create(level, member.uuid(), member.type(), data);
-			} catch (EntityCapture.UnresolvedTarget unresolved) {
-				logUnresolvedTarget(level, position, member, memberIds, unresolved.identity());
-				throw unresolved;
-			}
+			var created = EntityRestoreCore.stage(level, member.uuid(), member.type(), data);
 			if (created.isEmpty()) {
 				return new Result(Outcome.REFUSED_UNLOADABLE, member.type() + " " + member.uuid());
 			}
@@ -417,6 +411,20 @@ public final class SnapshotEntityRestore {
 			}
 			loaded.put(member.uuid(), new EntityRestoreCore.Loaded(entity, member.vehicle().orElse(null),
 				member.passengers()));
+		}
+		// Every member is staged before any overlay is applied, so a saved reference resolves against the whole attempt:
+		// a target naming a member created later, or two mobs that target each other, are ordinary cases. Applying each
+		// overlay as its member was created made a forward reference unresolvable, and a decline there costs the chunk a
+		// fresh offer every RESEND_TICKS for as long as the mobs keep their targets.
+		for (var member : members) {
+			var data = graph.copyData(member.uuid()).orElseThrow();
+			try {
+				EntityRestoreCore.applyOverlay(data, loaded.get(member.uuid()).entity(),
+					id -> stagedTarget(level, leaving, loaded, id));
+			} catch (EntityCapture.UnresolvedTarget unresolved) {
+				logUnresolvedTarget(level, position, member, memberIds, unresolved.identity());
+				throw unresolved;
+			}
 		}
 		// Diagnostic, temporary: three reads of the same lookup the removal set and the comparison read, plus the
 		// status the chunk reports for itself. The removal set is read from that lookup above, a sweep would run at the
@@ -496,6 +504,27 @@ public final class SnapshotEntityRestore {
 			memberIds.contains(target),
 			inLevel == null ? "absent" : inLevel.isRemoved() ? "removed" : "live " + inLevel.chunkPosition(),
 			player == null ? "absent" : "present");
+	}
+
+	/**
+	 * One identity a member's saved state names, resolved the way the adapter requires: against the members this restore
+	 * has already staged, and against destination entities that are staying.
+	 *
+	 * <p>Never a copy this install is about to remove. The level still holds those at this moment, so a plain level
+	 * lookup would bind a reference to an entity that is gone one step later - the reason docs/adapter.md rules out a
+	 * level lookup on its own. A member staged later in the batch is not resolvable yet either, and declines rather than
+	 * binding to the copy that is leaving.
+	 */
+	private static Entity stagedTarget(ServerLevel level, List<Entity> leaving,
+			java.util.Map<UUID, EntityRestoreCore.Loaded> loaded, UUID id) {
+		var staged = loaded.get(id);
+		if (staged != null) return staged.entity();
+		var inLevel = level.getEntity(id);
+		if (inLevel == null || inLevel.isRemoved()) return null;
+		for (var removed : leaving) {
+			if (removed == inLevel) return null;
+		}
+		return inLevel;
 	}
 
 	/**

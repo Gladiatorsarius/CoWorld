@@ -74,7 +74,7 @@ public final class SnapshotParts {
 			System.arraycopy(canonical, from, part, 0, length);
 			parts.add(new SnapshotPackets.SnapshotPart(snapshot.sessionId(), snapshotId, index, count,
 				snapshot.dimension(), snapshot.x(), snapshot.z(), snapshot.completedTick(), snapshot.version(),
-				snapshot.generation(), part));
+				snapshot.generation(), part, snapshot.unitMembers()));
 		}
 		return parts;
 	}

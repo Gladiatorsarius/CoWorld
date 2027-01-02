@@ -268,6 +268,22 @@ public final class HandoverCoordinator {
 	}
 
 	/**
+	 * The unit chunk sets this destination holds an active offer for in one dimension: the same offers
+	 * {@link #preparing} flattens, kept apart. A snapshot names its own unit's member identities, so the units have to
+	 * stay distinguishable until the plan knows which chunk it is sending.
+	 */
+	public List<java.util.Set<ChunkPos>> preparingUnits(OwnershipLedger.Owner destination,
+			net.minecraft.resources.Identifier dimension) {
+		if (destination == null || dimension == null) return List.of();
+		var units = new ArrayList<java.util.Set<ChunkPos>>();
+		for (var offer : active.values()) {
+			if (!offer.destination().equals(destination) || !dimension.equals(offer.unit().dimension())) continue;
+			units.add(java.util.Set.copyOf(offer.unit().chunks()));
+		}
+		return List.copyOf(units);
+	}
+
+	/**
 	 * The attempt this destination is preparing in one dimension, which is the unit whose snapshot is on its way to it.
 	 * A destination prepares one unit at a time, so the first match is the answer.
 	 */

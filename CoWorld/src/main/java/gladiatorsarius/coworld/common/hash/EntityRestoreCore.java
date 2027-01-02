@@ -47,6 +47,33 @@ public final class EntityRestoreCore {
 	 * result is not the entity the data names.
 	 */
 	public static Optional<Entity> create(ServerLevel level, UUID member, Identifier typeId, CompoundTag data) {
+		return create(level, member, typeId, data, uuid -> null);
+	}
+
+	/**
+	 * The same restore, with the identities a member's saved state names resolved through {@code targets}.
+	 *
+	 * <p>A mob's target, its attack memory, its look target and the entities in its visibility memory are pointers to
+	 * other entities, and the adapter's rule is that they are resolved against the members staged in this attempt and
+	 * the destination entities that are staying - never a copy this install is about to remove - and that a missing
+	 * one declines the install (docs/adapter.md). The caller is the only place that knows which entities those are.
+	 */
+	public static Optional<Entity> create(ServerLevel level, UUID member, Identifier typeId, CompoundTag data,
+			java.util.function.Function<UUID, ? extends Entity> targets) {
+		Objects.requireNonNull(targets, "targets");
+		var staged = stage(level, member, typeId, data);
+		staged.ifPresent(entity -> applyOverlay(data, entity, targets));
+		return staged;
+	}
+
+	/**
+	 * Creates one entity from its saved data and proves it is the entity the data names, without applying the overlay.
+	 *
+	 * <p>A restore that carries more than one member stages all of them first and applies the overlays afterwards, so a
+	 * saved reference resolves against the whole attempt: a mob targeting a member created after it, or two mobs that
+	 * target each other, are ordinary cases and neither may decline for the order they happened to be created in.
+	 */
+	public static Optional<Entity> stage(ServerLevel level, UUID member, Identifier typeId, CompoundTag data) {
 		Objects.requireNonNull(level, "level");
 		Objects.requireNonNull(member, "member");
 		Objects.requireNonNull(typeId, "typeId");
@@ -59,13 +86,25 @@ public final class EntityRestoreCore {
 		if (!problems.isEmpty() || created.isEmpty()) return Optional.empty();
 		var entity = created.get();
 		if (!entity.getUUID().equals(member) || entity.level() != level || entity.isRemoved()) return Optional.empty();
-		EntityCapture.restoreOverlay(data, entity, uuid -> null);
-		// The entity's fluid state is what its surroundings say, not what a freshly constructed entity assumes: a mob
-		// created into water has not computed it, so state saved from that computation reads as absent (a zombie's
-		// drowning count is saved as -1 whenever its eye is not in water), and the install refuses the chunk for a field
-		// it lost itself.
-		EntityCapture.refreshFluidState(entity);
 		return Optional.of(entity);
+	}
+
+	/**
+	 * Applies a staged entity's saved overlay, resolving the identities it names through {@code targets}, and computes
+	 * the fluid state its first tick would.
+	 *
+	 * <p>The fluid state is what the entity's surroundings say, not what a freshly constructed one assumes: a mob
+	 * created into water has not computed it, so state saved from that computation reads as absent (a zombie's drowning
+	 * count is saved as -1 whenever its eye is not in water), and the install refuses the chunk for a field it lost
+	 * itself.
+	 */
+	public static void applyOverlay(CompoundTag data, Entity entity,
+			java.util.function.Function<UUID, ? extends Entity> targets) {
+		Objects.requireNonNull(data, "data");
+		Objects.requireNonNull(entity, "entity");
+		Objects.requireNonNull(targets, "targets");
+		EntityCapture.restoreOverlay(data, entity, targets);
+		EntityCapture.refreshFluidState(entity);
 	}
 
 	/**
