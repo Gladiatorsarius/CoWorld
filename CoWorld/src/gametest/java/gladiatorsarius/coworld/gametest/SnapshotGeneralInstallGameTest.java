@@ -1241,10 +1241,19 @@ public final class SnapshotGeneralInstallGameTest {
 			java.util.List<? extends net.minecraft.world.entity.Entity> entities,
 			AtomicReference<SubServerSnapshotInstall.Result> result,
 			AtomicReference<SubServerSnapshotInstall.Pending> pending, SnapshotEntityRestore.Anchors anchors) {
+		installThenVerify(level, chunk, source, entities, result, pending, anchors, java.util.List.of());
+	}
+
+	/** The same install, with the unit's member identities the snapshot names. */
+	private static void installThenVerify(ServerLevel level, ChunkPos chunk, byte[] source,
+			java.util.List<? extends net.minecraft.world.entity.Entity> entities,
+			AtomicReference<SubServerSnapshotInstall.Result> result,
+			AtomicReference<SubServerSnapshotInstall.Pending> pending, SnapshotEntityRestore.Anchors anchors,
+			java.util.List<UUID> members) {
 		if (result.get() != null) return;
 		if (pending.get() == null) {
 			var install = SubServerSnapshotInstall.install(level, SubServerSnapshotInstall.ownership(owning(chunk, GENERATION)),
-				snapshot(level, chunk, source), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, entities,
+				snapshot(level, chunk, source, members), new ChunkCatchUpSession(UUID.randomUUID()), LIMITS, entities,
 				new SubServerChunkRandoms(), anchors);
 			if (install.awaitsVerification()) {
 				pending.set(install.pending());
@@ -1394,7 +1403,98 @@ public final class SnapshotGeneralInstallGameTest {
 	}
 
 	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes) {
+		return snapshot(level, position, bytes, java.util.List.of());
+	}
+
+	/** The same snapshot, naming the member identities its unit carries. */
+	private static Snapshot snapshot(ServerLevel level, ChunkPos position, byte[] bytes, java.util.List<UUID> members) {
 		return new Snapshot(new UUID(0L, 0xAA), level.dimension().identifier(), position.x(), position.z(),
-			level.getGameTime(), 1, GENERATION, bytes);
+			level.getGameTime(), 1, GENERATION, bytes, members);
+	}
+
+	/**
+	 * The references a handover cannot carry are taken out before anything is created, and the install still reaches
+	 * its verdict: a mob whose saved target names an entity the unit does not carry and the destination does not hold
+	 * comes back without that target, and the recapture compares equal because the snapshot was pruned the same way.
+	 *
+	 * <p>This is the case the rejected shape failed: dropping the reference at restore time left the snapshot's row
+	 * carrying a target the destination's row did not, and the entity comparison refused one step later - after the
+	 * removal and the adds, which is worse than refusing up front.
+	 */
+	@GameTest(maxTicks = VERDICT_TICKS)
+	public void aTargetTheUnitCannotCarryIsPrunedAndTheInstallStillVerifies(GameTestHelper helper) {
+		var held = HeldChunk.of(helper);
+		var result = new AtomicReference<SubServerSnapshotInstall.Result>();
+		var pending = new AtomicReference<SubServerSnapshotInstall.Pending>();
+		var snapshotBytes = new AtomicReference<byte[]>();
+		var problem = new AtomicReference<String>();
+		var tick = new AtomicInteger();
+		var hunter = new AtomicReference<UUID>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (problem.get() != null || result.get() != null) return;
+			if (tick.incrementAndGet() > VERDICT_TICKS - 10) {
+				var install = result.get();
+				problem.set(install == null ? "the install never reached a verdict"
+					: "the install refused: " + install.outcome() + " fields="
+						+ differingOrNone(helper.getLevel(), held.position(), snapshotBytes.get()));
+				return;
+			}
+			try {
+				var level = helper.getLevel();
+				var ready = held.at(level);
+				if (ready.problem() != null) problem.set(ready.problem());
+				if (ready.chunk() == null) return;
+				var chunk = ready.chunk().getPos();
+				if (snapshotBytes.get() == null) {
+					// The prey stands outside the unit: it is never captured with this chunk, so the snapshot carries a
+					// reference the handover cannot carry. It is removed before the install as well, which is what a
+					// mob that was hunting something that has since gone looks like.
+					var prey = stand(level, new ChunkPos(chunk.x() + 1, chunk.z()), held.ground(2, 2) + 1, 2);
+					var mob = net.minecraft.world.entity.EntityTypes.ZOMBIE.create(level,
+						net.minecraft.world.entity.EntitySpawnReason.STRUCTURE);
+					if (!(mob instanceof net.minecraft.world.entity.Mob hunterMob)) {
+						problem.set("the level took no zombie");
+						return;
+					}
+					hunterMob.setPos(chunk.getMinBlockX() + 6.5, held.ground(6, 6) + 1, chunk.getMinBlockZ() + 6.5);
+					if (!level.addFreshEntity(hunterMob)) {
+						problem.set("the level refused the hunter");
+						return;
+					}
+					hunterMob.setTarget((net.minecraft.world.entity.LivingEntity) prey);
+					var staged = captureOrNull(level, ready.chunk(), java.util.List.of(hunterMob));
+					if (staged == null) return;
+					var settle = held.settle(staged, LIMITS);
+					if (settle != HeldChunk.Settle.READY) {
+						if (settle == HeldChunk.Settle.MOVED && held.exhausted()) problem.set(held.lastProblem());
+						return;
+					}
+					hunter.set(hunterMob.getUUID());
+					snapshotBytes.set(staged);
+					// Both are gone before the install: the unit carries the hunter and nothing else, and the prey is
+					// not in the destination either, so the reference is one the handover cannot carry.
+					prey.discard();
+					hunterMob.discard();
+					return;
+				}
+				installThenVerify(level, chunk, snapshotBytes.get(), java.util.List.of(), result, pending,
+					SnapshotEntityRestore.Anchors.NONE, java.util.List.of(hunter.get()));
+			} catch (RuntimeException failure) {
+				problem.set(describe(failure));
+			}
+		});
+
+		helper.succeedWhen(() -> {
+			helper.assertTrue(problem.get() == null, String.valueOf(problem.get()));
+			var install = result.get();
+			helper.assertTrue(install != null && install.installed(),
+				"the install did not take the pruned snapshot: " + (install == null ? "no verdict" : install.outcome()));
+			var restored = helper.getLevel().getEntity(hunter.get());
+			helper.assertTrue(restored instanceof net.minecraft.world.entity.Mob,
+				"the hunter did not come back: " + restored);
+			helper.assertTrue(((net.minecraft.world.entity.Mob) restored).getTarget() == null,
+				"the hunter kept a target the handover could not carry: "
+					+ ((net.minecraft.world.entity.Mob) restored).getTarget());
+		});
 	}
 }

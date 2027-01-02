@@ -7,6 +7,7 @@ import gladiatorsarius.coworld.common.hash.ResidentChunkBlockRestore;
 import gladiatorsarius.coworld.common.hash.ResidentChunkGeneralInstall;
 import gladiatorsarius.coworld.common.hash.SnapshotEnvelopeBatch;
 import gladiatorsarius.coworld.common.hash.SnapshotEntityRestore;
+import gladiatorsarius.coworld.common.hash.SnapshotReferencePrune;
 import gladiatorsarius.coworld.common.hash.ResidentChunkSnapshotInstall;
 import gladiatorsarius.coworld.common.hash.RngCapture;
 import gladiatorsarius.coworld.common.hash.ScheduledTickClock;
@@ -482,6 +483,20 @@ public final class SubServerSnapshotInstall {
 			List<? extends Entity> entities, SubServerChunkRandoms randoms, byte[] wanted, CompoundTag wantedRoot,
 			long captureTick, ChunkCatchUp.Scope scope, ChunkCatchUp.Boundary boundary,
 			SnapshotEntityRestore.Anchors anchors) {
+		// The references this handover cannot carry are taken out before anything is created, so the restore and the
+		// recapture comparison below work on the same rows: the destination has to equal the snapshot as pruned, and
+		// everything the prune did not touch still has to match byte for byte.
+		// Only a snapshot that names its unit's members can be pruned safely: with no member list, a reference to a
+		// member of a chunk this destination has not received yet is indistinguishable from a reference to something
+		// outside the unit, and pruning it would lose a reference the handover does carry. A snapshot that names none
+		// keeps the refusal it had.
+		var references = snapshot.unitMembers().isEmpty() ? null
+			: SnapshotReferencePrune.installContext(level, position, java.util.Set.copyOf(snapshot.unitMembers()));
+		if (references != null && SnapshotReferencePrune.pruneRoot(wantedRoot, position, references)) {
+			var writer = new gladiatorsarius.coworld.common.hash.CanonicalWriter().rootCompound();
+			gladiatorsarius.coworld.common.hash.CanonicalNbt.putAll(wantedRoot, writer);
+			wanted = writer.end().toByteArray();
+		}
 		var unit = new TransferUnit(snapshot.dimension(), Set.of(position));
 		var envelope = new SnapshotEnvelopeBatch.Envelope(position, captureTick, snapshot.version(),
 			snapshot.generation(), wantedRoot);
