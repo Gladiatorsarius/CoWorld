@@ -98,6 +98,7 @@ class SnapshotReferencePruneTest {
 		private final Set<UUID> members;
 		private final java.util.List<UUID> reported = new java.util.ArrayList<>();
 		private final java.util.List<String> fields = new java.util.ArrayList<>();
+		private final java.util.List<String> calls = new java.util.ArrayList<>();
 
 		private Recorder(Set<UUID> members) {
 			this.members = members;
@@ -112,6 +113,7 @@ class SnapshotReferencePruneTest {
 		public void notCarried(ChunkPos chunk, UUID member, String type, String field, UUID id) {
 			reported.add(id);
 			fields.add(field);
+			calls.add(field + ":" + id);
 		}
 	}
 
@@ -237,5 +239,46 @@ class SnapshotReferencePruneTest {
 		assertTrue(context.fields.contains("brain_overlay.behaviors.target"),
 			"the line names where the reference was, so the path is part of the field: " + context.fields);
 		assertFalse(inner.contains("target"), "a reference inside a list entry is pruned, not only the entries themselves");
+	}
+
+	/**
+	 * Every arm of the list walk in one list: a bare reference to an identity the handover cannot carry, a bare
+	 * reference to one it can, a compound entry whose uuid names one it cannot, and a compound entry whose uuid names
+	 * one it can. The contents afterwards and the exact callbacks are both asserted, because a walk that removed the
+	 * right entries but never reported them would leave the install silent about what it dropped.
+	 */
+	@Test
+	void everyArmOfTheListWalkIsStated() {
+		var carried = new UUID(0L, 0x44);
+		var dropped = new UUID(0L, 0x55);
+		var row = row(MEMBER, MEMBER);
+		var data = row.getCompound("data").orElseThrow();
+		var entries = new ListTag();
+		entries.add(EntityCapture.uuidTag(dropped));
+		entries.add(EntityCapture.uuidTag(carried));
+		var droppedEntry = new CompoundTag();
+		droppedEntry.put("uuid", EntityCapture.uuidTag(dropped));
+		var carriedEntry = new CompoundTag();
+		carriedEntry.put("uuid", EntityCapture.uuidTag(carried));
+		entries.add(droppedEntry);
+		entries.add(carriedEntry);
+		var brain = new CompoundTag();
+		var listEnvelope = new CompoundTag();
+		listEnvelope.put("value", entries);
+		listEnvelope.putLong("ttl", 2L);
+		brain.put("visible_mobs", listEnvelope);
+		data.put("brain_overlay", brain);
+		var root = root(row);
+		var context = context(Set.of(MEMBER, carried));
+
+		assertTrue(SnapshotReferencePrune.pruneRoot(root, new ChunkPos(0, 0), context));
+		var after = row.getCompound("data").orElseThrow().getCompound("brain_overlay").orElseThrow()
+			.getCompound("visible_mobs").orElseThrow();
+		var kept = (ListTag) after.get("value");
+		assertEquals(2, kept.size(), "the two entries naming an identity the handover cannot carry are gone");
+		assertEquals(EntityCapture.uuidTag(carried), kept.get(0), "a bare reference to a carried identity stays");
+		assertEquals(carriedEntry, kept.get(1), "and so does a compound entry naming one");
+		assertEquals(java.util.List.of("brain_overlay.visible_mobs:" + dropped, "brain_overlay.visible_mobs:" + dropped),
+			context.calls, "each removal is reported, with the field it was found under");
 	}
 }

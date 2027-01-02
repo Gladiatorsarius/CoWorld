@@ -178,6 +178,10 @@ public final class SnapshotReferencePrune {
 						}
 					}
 					pruneCompound(position, member, type, field + ".value", valueCompound, context);
+				} else if (inner instanceof ListTag list) {
+					// An entity memory can name one identity or a list of them, and a list-valued memory is a list of
+					// references like any other: without this arm its entries were carried over untouched.
+					pruneList(position, member, type, field, list, context);
 				}
 				continue;
 			}

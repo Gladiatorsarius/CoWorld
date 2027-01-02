@@ -534,7 +534,10 @@ pitest {
 	// runs. targetKind orders a chunk before a group in the target comparator; a chunk yields one and a group two,
 	// while the mutant yields zero for a chunk, so every comparison keeps its sign and two targets of one kind tie in
 	// both forms. Excluding each costs the arithmetic inside it, which the tests do kill.
-	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers', 'insideRoundingEnvelope', 'standing', 'aboveBand', 'steppedY', 'neitherStepCrosses', 'hasRegisteredBlockContainer', 'requireScheduledTickBoundary', 'fits', 'hasCompoundRoom', 'hasRootRoom', 'needsWidePalette', 'isRefusedPair', 'restoreFlagAtPausedTickTail', 'publication', 'layerBytes', 'throughGate', 'lambda$throughGate$0', 'publicationSwapped', 'insideLightRange', 'timeElapsed', 'nothingGranted', 'moreBytes']
+	excludedMethods = ['stopAt', 'pairIsSeparated', 'hasAnotherPair', 'overBound', 'loopbackLink', 'writeOwnerOnly', 'retentionActive', 'leavesNoRoom', 'reachedProgress', 'referenceBelow', 'referenceAbove', 'withinEnvelope', 'utf8Width', 'targetKind', 'capacityForMembers', 'insideRoundingEnvelope', 'standing', 'aboveBand', 'steppedY', 'neitherStepCrosses', 'hasRegisteredBlockContainer', 'requireScheduledTickBoundary', 'fits', 'hasCompoundRoom', 'hasRootRoom', 'needsWidePalette', 'isRefusedPair', 'restoreFlagAtPausedTickTail', 'publication', 'layerBytes', 'throughGate', 'lambda$throughGate$0', 'publicationSwapped', 'insideLightRange', 'timeElapsed', 'nothingGranted', 'moreBytes', 'installContext']
+	// installContext is the live seam of the prune: it reads a ServerLevel and builds the context the walk asks, and
+	// its only logic - which identities the handover carries - is the extracted rule carried(...), tested directly.
+	// A unit test cannot build a level, so the factory is excluded rather than left to survive as a mutant.
 	excludedClasses = ['gladiatorsarius.coworld.client.sync.ClientSyncBridge$CurrentGuard']
 	failWhenNoMutations = true
 }
