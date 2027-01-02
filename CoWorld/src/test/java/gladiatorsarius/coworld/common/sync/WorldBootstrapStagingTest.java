@@ -155,6 +155,21 @@ class WorldBootstrapStagingTest {
 		}
 	}
 
+	/** A capture that fails after its container exists leaves the store as it found it. */
+	@Test
+	void aFailedCaptureLeavesNothingInTheStore() throws Exception {
+		Path save = save();
+		Path store = store();
+
+		assertThrows(SyncFailure.class,
+			() -> capture(save, store, () -> Fixtures.write(save, "level.dat", "LEVEL")));
+
+		assertTrue(Files.exists(store), "the store was used");
+		try (var entries = Files.list(store)) {
+			assertEquals(0, entries.count(), "a failed capture leaves no container behind");
+		}
+	}
+
 	@Test
 	void refusesACaptureWithoutACompletedSaveGeneration() throws Exception {
 		Path store = store();

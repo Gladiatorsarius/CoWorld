@@ -192,6 +192,59 @@ class ClientSyncReceiverTest {
 		assertFalse(Files.exists(publisher().stagingPath(manifest.revisionId())));
 	}
 
+	/** A manifest that cannot be staged must not leave its reservation behind. */
+	@Test
+	void aManifestThatCannotBeStagedReleasesItsReservation() throws Exception {
+		SyncManifest manifest = smallManifest();
+		CachePublisher publisher = publisher();
+		Files.createDirectories(publisher.cacheRoot());
+		Files.writeString(publisher.stagingRoot(), "not a directory");
+		SyncAllowance allowance = new SyncAllowance(10_000);
+		ClientSyncReceiver receiver = new ClientSyncReceiver(publisher, allowance);
+
+		assertThrows(IOException.class, () -> receiver.onManifest(manifest));
+
+		assertEquals(0, allowance.used(), "the reservation is released when the staging cannot be opened");
+	}
+
+	/**
+	 * Aborting releases the entry it had open. A receiver that keeps one descriptor per abort runs the process out
+	 * of them, so the count must not grow with the number of aborts.
+	 */
+	@Test
+	void abortingReleasesTheOpenEntryChannel() throws Exception {
+		var operatingSystem = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+		org.junit.jupiter.api.Assumptions.assumeTrue(
+			operatingSystem instanceof com.sun.management.UnixOperatingSystemMXBean,
+			"descriptor counting needs a unix operating system");
+		var unix = (com.sun.management.UnixOperatingSystemMXBean) operatingSystem;
+		SelectedRoots roots = Fixtures.roots(temp.resolve("server"));
+		Fixtures.write(roots.root(1).base(), "a.jar", "aaa");
+		SyncManifest manifest = Fixtures.manifest(new ManifestBuilder().build(roots), UUID.randomUUID());
+		SyncAdmission admission = new SyncAdmission(manifest.sessionId(), new ExecutionSource(roots));
+		admission.begin(manifest);
+		SyncFilePart whole = admission.nextPart();
+		SyncFilePart first = new SyncFilePart(whole.sessionId(), whole.revisionId(), whole.entryIndex(), 0,
+			whole.totalLength(), new byte[]{whole.data()[0]});
+		CachePublisher publisher = publisher();
+		new ClientSyncReceiver(publisher, new SyncAllowance(10_000)).onManifest(manifest);
+		ClientSyncReceiver warm = new ClientSyncReceiver(publisher, new SyncAllowance(10_000));
+		warm.onManifest(manifest);
+		warm.onPart(first);
+		warm.abort();
+		long before = unix.getOpenFileDescriptorCount();
+
+		for (int attempt = 0; attempt < 200; attempt++) {
+			ClientSyncReceiver receiver = new ClientSyncReceiver(publisher, new SyncAllowance(10_000));
+			receiver.onManifest(manifest);
+			receiver.onPart(first);
+			receiver.abort();
+		}
+
+		long growth = unix.getOpenFileDescriptorCount() - before;
+		assertTrue(growth < 20, "one abort kept its entry channel: grew by " + growth);
+	}
+
 	@Test
 	void keepsStagedBytesInsideTheCache() throws Exception {
 		SyncManifest manifest = smallManifest();
