@@ -171,6 +171,76 @@ class HandoverCoordinatorTest {
 		assertEquals(0, coordinator.inFlight(null));
 	}
 
+	/** The final marker and the commit that follows it are both announced, and the listener sees the commit. */
+	@Test
+	void theCommitPathIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		var committed = new ArrayList<OwnershipLedger.Commit>();
+		coordinator.onCommit(committed::add);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+			coordinator.receive(CLIENT, new HandoverPackets.Installed(offer.id(), stoppedState(4, STATE)), 3L);
+
+			assertEquals("INFO", log.only("[handover] final marker attempt=" + offer.id() + " tick=2 destination="),
+				"the final marker is announced with the role it goes to");
+			assertEquals("INFO", log.only("[handover] commit attempt=" + offer.id() + " owner="),
+				"the commit is announced with its owner and generation");
+			assertEquals(1, committed.size(), "the commit listener is told");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** A commit whose listener throws is announced, and the commit still reaches both roles. */
+	@Test
+	void aCommitListenerThatThrowsIsAnnounced() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.onCommit(commit -> {
+			throw new IllegalStateException("listener failed");
+		});
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+			coordinator.receive(CLIENT, new HandoverPackets.Installed(offer.id(), stoppedState(4, STATE)), 3L);
+
+			assertEquals("INFO", log.only("[handover] commit listener failed attempt=" + offer.id()),
+				"a listener that throws is said out loud");
+			assertTrue(received(SERVER).stream().anyMatch(HandoverPackets.Commit.class::isInstance),
+				"the commit still reaches the source");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
+	/** An installation the ledger will not commit is refused, and the line says so. */
+	@Test
+	void aRefusedInstallationSaysSo() {
+		connect(SERVER);
+		connect(CLIENT);
+		var offer = coordinator.begin(UNIT, SERVER, CLIENT, 0L).orElseThrow();
+		coordinator.receive(CLIENT, new HandoverPackets.Ready(offer.id(), boundary(4, 2)), 1L);
+		coordinator.receive(SERVER, new HandoverPackets.FinalMarker(offer.id(), stoppedState(4, STATE)), 2L);
+
+		try (var log = gladiatorsarius.coworld.logcapture.CapturedLog.attach("CoWorldServer")) {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+			coordinator.receive(CLIENT, new HandoverPackets.Installed(offer.id(), stoppedState(9, OTHER_STATE)), 3L);
+
+			assertEquals("INFO", log.only("[handover] refused attempt=" + offer.id()
+				+ " reason=installation refused"), "the refusal names the attempt and the reason");
+		} finally {
+			gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+		}
+	}
+
 	/** An offer that goes out is announced with the unit it carries, the roles it goes between and the tick. */
 	@Test
 	void aSentOfferIsAnnounced() {
