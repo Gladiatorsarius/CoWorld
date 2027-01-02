@@ -235,6 +235,64 @@ class CanonicalWriterTest {
 		return writer;
 	}
 
+	/** Every keyed write asks for a compound parent, so none of them can be written into a list. */
+	@Test
+	void everyKeyedWriteRefusesAListParent() {
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putByte("k", (byte) 1));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putShort("k", (short) 1));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putInt("k", 1));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putLong("k", 1L));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putFloat("k", 1f));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putDouble("k", 1d));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putString("k", "v"));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putByteArray("k", new byte[0]));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putIntArray("k", new int[0]));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putLongArray("k", new long[0]));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").putUuid("k", new UUID(1L, 2L)));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").beginCompound("k"));
+		assertThrows(IllegalStateException.class, () -> writer().beginList("l").beginList("k"));
+	}
+
+	/** Every element write asks for a list parent, so none of them can be written into a compound. */
+	@Test
+	void everyElementWriteRefusesACompoundParent() {
+		assertThrows(IllegalStateException.class, () -> writer().addByte((byte) 1));
+		assertThrows(IllegalStateException.class, () -> writer().addShort((short) 1));
+		assertThrows(IllegalStateException.class, () -> writer().addInt(1));
+		assertThrows(IllegalStateException.class, () -> writer().addLong(1L));
+		assertThrows(IllegalStateException.class, () -> writer().addFloat(1f));
+		assertThrows(IllegalStateException.class, () -> writer().addDouble(1d));
+		assertThrows(IllegalStateException.class, () -> writer().addString("v"));
+		assertThrows(IllegalStateException.class, () -> writer().addByteArray(new byte[0]));
+		assertThrows(IllegalStateException.class, () -> writer().addIntArray(new int[0]));
+		assertThrows(IllegalStateException.class, () -> writer().addLongArray(new long[0]));
+		assertThrows(IllegalStateException.class, () -> writer().addCompound());
+		assertThrows(IllegalStateException.class, () -> writer().addList());
+	}
+
+	/** The element writes hand the writer back, and a list of every kind is written to its known bytes. */
+	@Test
+	void everyElementWriteIsChainableAndWritesItsKnownBytes() {
+		CanonicalWriter writer = writer().beginList("all")
+			.addByte((byte) 1).addShort((short) 2).addInt(3).addLong(4L).addFloat(1.5f).addDouble(2.5)
+			.addString("hi").addByteArray(new byte[]{1, 2}).addIntArray(new int[]{3}).addLongArray(new long[]{4L});
+		writer.end().end();
+
+		assertArrayEquals(hex("0a0000000100000003616c6c090000000a01010200020300000003040000000000000004053fc0000006400400000000000008000000026869070000000201020b00000001000000030c000000010000000000000004"),
+			writer.toByteArray());
+	}
+
+	/** A compound inside a list is written to its known bytes, and both element forms chain. */
+	@Test
+	void aCompoundInsideAListWritesItsKnownBytes() {
+		CanonicalWriter writer = writer().beginList("l").addCompound().putInt("x", 1).end()
+			.addCompound().putInt("y", 2).end();
+		writer.end().end();
+
+		assertArrayEquals(hex("0a00000001000000016c09000000020a00000001000000017803000000010a0000000100000001790300000002"),
+			writer.toByteArray());
+	}
+
 	private static void assertEncodes(String expectedHex, Consumer<CanonicalWriter> body) {
 		CanonicalWriter writer = writer();
 		body.accept(writer);
