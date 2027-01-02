@@ -128,7 +128,12 @@ class ConsolidationRetryCompositionTest {
         driver.tick(null);
         assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER));
         offloadEastToAlice();
-        driver.tick(null);
+        // The handover drops EAST's side of the border, so the capture has to read it again at the generation the ledger
+        // now holds before anything can be classified: until then the border has no verdict at all.
+        for (int tick = 0; tick < 4 && topology.status(DIMENSION, BORDER) != Status.RESOLVED; tick++) {
+            driver.tick(null);
+        }
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER), "the capture re-read the border");
 
         // The first change holds the set the border joins, so a second change touching those members is refused with
         // RESERVED and names nothing: the reservation is what refused it, and nothing about the evidence is stale.
@@ -162,7 +167,6 @@ class ConsolidationRetryCompositionTest {
     @Test
     void aSetThatGrewPastItsHoldIsReservedWhenTheReservationClears() {
         wire();
-        driver.observe(DIMENSION, MIN_Y, HEIGHT, FAR);
         track();
         linked = true;
         driver.tick(null);
@@ -174,6 +178,11 @@ class ConsolidationRetryCompositionTest {
         consolidation.boundaryChanged(topology, DIMENSION, BORDER, band(BORDER, WEST), band(BORDER, EAST), TICK);
         assertEquals(1, consolidation.holds().size());
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
+
+        // The third chunk is tracked now, not before: a seam with no verdict in the affected component refuses the
+        // replacement, so tracking it earlier would refuse the first change for a reason this case is not about.
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, FAR);
+        driver.tick(null);
 
         // The second border starts conducting: the resulting set is all three chunks, and EAST is reserved, so the
         // classifier names nothing and the change is remembered instead.
