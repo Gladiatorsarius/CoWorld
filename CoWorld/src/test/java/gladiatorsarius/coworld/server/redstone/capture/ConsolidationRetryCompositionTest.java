@@ -214,6 +214,7 @@ class ConsolidationRetryCompositionTest {
         // and those revisions at the generations the ledger holds, so the change this case reports is one the
         // classifier can decide.
         awaitCurrentBands(FAR_BORDER);
+        assertEquals(3, topology.graph(DIMENSION).component(WEST).chunks().size(), "the far border joined the set");
         assertEquals(1, consolidation.holds().size(), "the hold is still the one it was");
 
         // The reservation ends at the ledger's own deadline, tick by tick, and the retry that follows names the grown
