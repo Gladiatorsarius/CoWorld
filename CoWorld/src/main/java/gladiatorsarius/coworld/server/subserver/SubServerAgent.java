@@ -69,6 +69,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -146,6 +147,14 @@ public final class SubServerAgent {
 	private final SubServerInputChannel inputs = new SubServerInputChannel(lanes);
 	/** The offers this child is preparing a unit under, which authorize an install before the commit. */
 	private final SubServerOffers offers = new SubServerOffers();
+	/**
+	 * The chunks this child holds loaded while it prepares a unit. An install loads the chunk it anchors, but nothing
+	 * kept it loaded: the child has no player, so the chunk went at the next unload and the tail a tick later found a
+	 * different instance at that position and dropped it as "the chunk is not loaded or was replaced". The unit then
+	 * never produced a cycle and never answered readiness (client-gametest, run 53335280439: the same snapshot of the
+	 * same chunk installed and dropped ten times, and every offer of that unit abandoned at the end).
+	 */
+	private final PreparationHolds preparations = new PreparationHolds();
 	/**
 	 * The destination half of those offers: the boundary each member of a unit was installed at, and the readiness
 	 * that goes out once every member has one. The offer is held twice on purpose - this answers "is the state here",
@@ -607,6 +616,8 @@ public final class SubServerAgent {
 				// the anchor its install named, or the child owns the unit and never simulates it. The levels are only
 				// touched at a tail, so the work is queued for the next one.
 				if (committed != null) committedUnits.add(new Committed(committed, commit.generation()));
+				// The unit is owned from here, and the forced tickets an owned chunk gets take over the hold.
+				releasePrepared(committed);
 				offers.retire(commit.attemptId());
 				destination.forget(commit.attemptId());
 				stops.commit(commit.attemptId());
@@ -647,6 +658,8 @@ public final class SubServerAgent {
 			}
 			case HandoverPackets.Abort abort -> {
 				ownership.aborted(abort.attemptId());
+				// Nothing this unit prepared can be attested after an abort, so its chunks stop being held here.
+				releasePrepared(offers.offered(abort.attemptId()).orElse(null));
 				offers.retire(abort.attemptId());
 				handBackStates.forget(abort.attemptId());
 				// An aborted attempt is what an offer timeout produces, so this is the release: nothing it prepared can
@@ -1431,10 +1444,49 @@ public final class SubServerAgent {
 
 	private final Map<ChunkPos, Rebaseline> lastRebaseline = new HashMap<>();
 
+	/**
+	 * The ticket a prepared chunk is held with: loading, no timeout, so the chunk stays and does not simulate. Built on
+	 * first use because a ticket type touches the game's registries, which a unit test has none of.
+	 */
+	private static final class PreparedHold {
+		private static final TicketType TICKET = new TicketType(TicketType.NO_TIMEOUT, TicketType.FLAG_LOADING);
+	}
+
+	/**
+	 * Holds one chunk of a unit being prepared, so the instance its attempt anchored is still the level's instance at
+	 * the next tail. A hold taken twice applies one ticket: a unit's chunk can be installed again on the resend window
+	 * before the unit cycles.
+	 */
+	private void holdPrepared(Identifier dimension, net.minecraft.world.level.ChunkPos position) {
+		if (!preparations.hold(dimension, position)) return;
+		ServerLevel level = levelFor(dimension);
+		if (level == null) return;
+		level.getChunkSource().addTicketWithRadius(PreparedHold.TICKET, position, 0);
+	}
+
+	/** Gives back every hold the unit had, on the paths that end its preparation: a commit, or an abort. */
+	private void releasePrepared(TransferUnit unit) {
+		if (unit == null) return;
+		for (var position : unit.chunks()) {
+			if (!preparations.release(unit.dimension(), position)) continue;
+			ServerLevel level = levelFor(unit.dimension());
+			if (level != null) level.getChunkSource().removeTicketWithRadius(PreparedHold.TICKET, position, 0);
+		}
+	}
+
+	/** Gives back every hold a stopping child still has: a ticket left behind forces chunks in the next process. */
+	private void releaseAllPrepared() {
+		for (var held : preparations.clear()) {
+			ServerLevel level = levelFor(held.dimension());
+			if (level != null) level.getChunkSource().removeTicketWithRadius(PreparedHold.TICKET, held.position(), 0);
+		}
+	}
+
 	/** Starts producing one installed chunk from the boundary its install anchored it to. */
 	private void trackInstalled(SubServerSnapshotInstall.Intake.Installed installed) {
 		var snapshot = installed.snapshot();
 		var anchor = installed.anchor();
+		holdPrepared(snapshot.dimension(), anchor.position());
 		trackAt(levelFor(snapshot.dimension()), snapshot.dimension(), anchor.position(), anchor.completedTick(),
 			anchor.version(), anchor.generation(), anchor.selected());
 	}
@@ -1953,6 +2005,7 @@ public final class SubServerAgent {
 		if (current != null && current.isSameThread()) {
 			hashes.clear();
 			chunkSource.clear();
+			releaseAllPrepared();
 			shadowAnswers.clear();
 			handBackStates.clear();
 		}
