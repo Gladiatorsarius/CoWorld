@@ -146,6 +146,26 @@ class SourceCycleRelaysTest {
 		assertTrue(cycles.size() > 0, "the snapshot rebaselined the relay, so it carries the next tick again");
 	}
 
+	/**
+	 * A send that ends the session during the tick retires that session's relays from the map the loop is walking. Run
+	 * over the map's own iterator, that re-entrant retire threw ConcurrentModificationException on the server thread and
+	 * took the dedicated server down mid-run: run 53325852716 crashed at 16:39:41, four seconds before the next test's
+	 * join was refused the connection, which is what the red test reported.
+	 */
+	@Test
+	void aSendThatRetiresTheSessionDuringTheTickDoesNotBreakTheLoop() {
+		var relays = relays(unitOf());
+		relays.seeded(SESSION, DIMENSION, WEST, 10L, 1L);
+		relays.seeded(SESSION, DIMENSION, EAST, 10L, 1L);
+		assertEquals(2, relays.openRelays(SESSION));
+
+		org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+			() -> relays.tick(11L, (session, cycle) -> relays.retire(session)),
+			"a send that ends the session must not break the loop that is walking the relay map");
+
+		assertEquals(0, relays.openRelays(SESSION), "the session's relays are retired and the loop finished");
+	}
+
 	private static SourceCycleRelays relays(SourceCycleRelays.Preparing preparing) {
 		return new SourceCycleRelays(preparing, (dimension, chunk, tick) -> new byte[]{(byte) chunk.x()},
 			dimension -> LEVEL, CanonicalReader.SNAPSHOT_LIMITS, (session, dimension, chunk, tick) -> { });

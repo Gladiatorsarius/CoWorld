@@ -196,11 +196,17 @@ public final class SourceCycleRelays {
 	/** One completed tick for every open relay, sending each cycle through the sender the caller supplies. */
 	public void tick(long completedTick, BiConsumer<UUID, CyclePackets.Cycle> sender) {
 		if (open.isEmpty()) return;
-		var iterator = open.entrySet().iterator();
-		while (iterator.hasNext()) {
-			var entry = iterator.next();
+		// Over a copy, and removals go through the map: a relay's own tick sends a cycle, and a send that ends the
+		// session retires that session's units from this very map - so the loop must not be holding an iterator over
+		// it. Run on the iterator, that re-entrant retire threw ConcurrentModificationException on the server thread
+		// and took the dedicated server down mid-run (run 53325852716, crash at 16:39:41, the next test's join then
+		// refused the connection).
+		for (var entry : java.util.List.copyOf(open.entrySet())) {
 			var relay = entry.getValue();
 			var session = entry.getKey().session();
+			// A relay an earlier send in this same tick retired is gone from the map and must not be ticked for a
+			// session that has already left.
+			if (!open.containsKey(entry.getKey())) continue;
 			// A relay waiting for a chunk's fresh snapshot is paused, not ticked: its own capture still holds the
 			// baseline it stopped on, so ticking it again would ask for the same snapshot every tick.
 			if (waiting.contains(entry.getKey())) continue;
@@ -226,14 +232,14 @@ public final class SourceCycleRelays {
 						relay.stalledChunk().map(chunk -> chunk.x() + "," + chunk.z()).orElse("none"),
 						relay.stalledTicks());
 					forget(entry.getKey());
-					iterator.remove();
+					open.remove(entry.getKey());
 				}
 			} catch (RuntimeException failed) {
 				// A relay that cannot describe its tick must not stop the server's tick; it is dropped and named.
 				CoWorldLog.info("[deltasync] source relay retired session={} reason={}", session,
 					failed.getMessage());
 				forget(entry.getKey());
-				iterator.remove();
+				open.remove(entry.getKey());
 			}
 		}
 	}
