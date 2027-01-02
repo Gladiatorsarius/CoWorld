@@ -21,15 +21,17 @@ BUMPS = {'feat': 2, 'fix': 1, 'perf': 1}
 BOT_ID = 373504462
 BOT_LOGIN = 'coworld-release[bot]'
 REPO_ID = 1466975169
-# The wait must cover two full staged builds, because a red run is re-run once. Sizing on
-# the slowest staged build seen (504s) leaves no margin, so it is sized on 560s each: two of
-# those plus the re-run is 1120s, and the check job's own timeout is 25 minutes, which leaves
-# room for the job's setup and for a build slower than anything measured yet.
 STAGE_WAIT_INTERVAL = 10
-# Two full staged runs of 560s, plus the queue time each one waits in before it starts and
-# the API calls the polling makes, is about 1300s. The check job's timeout is 25 minutes,
-# which leaves room for the job's own setup and for a build slower than anything measured.
-STAGE_WAIT_SECONDS = 1300
+# One attempt of the staged build gets this long, and a rescue re-run gets a fresh allowance:
+# the red attempt it replaced was entitled to the whole of its own, so the wait cannot spend
+# the first attempt's window on the second. Measured 2026-01-02: a green staged build took
+# 709s, the red one that was rescued 931-1031s, and the queue in front of the first job up to
+# 944s. The slowest job in the run is client-gametest, whose ceiling is 50 minutes because one
+# job there runs two attempts, so an attempt can legitimately outlast an allowance sized on
+# those measurements; 4200s is above that ceiling with room for the queue in front of it and
+# the polling's own API calls. Two attempts is the most this waits for - a second red ends the
+# chain - so the check's step and job are sized above 8400s.
+STAGE_WAIT_SECONDS = 4200
 # Run ids this process has already re-run once, so a poll that still reads the completed
 # first attempt cannot post a second re-run.
 RESCUED_RUNS = set()
@@ -263,10 +265,8 @@ def api(*args, token=None):
     return json.loads(command('gh', 'api', *args, env=env))
 
 
-def stage_build(repo, base, commit, *, pilot_branch=None, rescue=False):
-    branch = pilot_branch or stage_ref(base)
-    endpoint = f'repos/{repo}/actions'
-    pages = api('--paginate', '--slurp', f'{endpoint}/workflows/build.yml/runs?head_sha={commit}&branch={branch}&event=push&per_page=100')
+def stage_run_matcher(repo, branch, commit):
+    """The predicate that says a run is the exact staged build of this commit on this branch."""
     def matches(run):
         return (run.get('head_sha') == commit and run.get('head_branch') == branch and run.get('event') == 'push'
                 and run.get('path') == '.github/workflows/build.yml'
@@ -274,13 +274,34 @@ def stage_build(repo, base, commit, *, pilot_branch=None, rescue=False):
                 and (run.get('head_repository') or {}).get('id') == REPO_ID
                 and (run.get('actor') or {}).get('id') == BOT_ID
                 and (run.get('actor') or {}).get('login') == BOT_LOGIN)
+    return matches
 
+
+def staged_build_run(repo, base, commit, *, pilot_branch=None):
+    """The exact staged build's run, or None before it exists.
+
+    Split out of stage_build so the waiting check can read which attempt the run is on: a
+    rescue re-run is a new attempt and gets an allowance of its own.
+    """
+    branch = pilot_branch or stage_ref(base)
+    endpoint = f'repos/{repo}/actions'
+    pages = api('--paginate', '--slurp', f'{endpoint}/workflows/build.yml/runs?head_sha={commit}&branch={branch}&event=push&per_page=100')
+    matches = stage_run_matcher(repo, branch, commit)
     runs = [run for page in pages for run in page['workflow_runs'] if matches(run)]
     if not runs:
         return None
     if len(runs) != 1:
         raise ReleaseError('multiple build runs for the exact staged commit')
-    run = runs[0]
+    return runs[0]
+
+
+def stage_build(repo, base, commit, *, pilot_branch=None, rescue=False):
+    endpoint = f'repos/{repo}/actions'
+    branch = pilot_branch or stage_ref(base)
+    matches = stage_run_matcher(repo, branch, commit)
+    run = staged_build_run(repo, base, commit, pilot_branch=pilot_branch)
+    if run is None:
+        return None
     if run.get('status') != 'completed':
         return None
     run_id, attempt = run.get('id'), run.get('run_attempt')
@@ -637,11 +658,23 @@ def main(args):
         if not SHA.fullmatch(base) or not SHA.fullmatch(sha):
             raise ReleaseError('invalid staged build input')
         deadline = time.monotonic() + STAGE_WAIT_SECONDS
-        while time.monotonic() < deadline:
+        attempt = None
+        while True:
             if stage_build(repo, base, sha, rescue=True) is not None:
                 return
+            now = time.monotonic()
+            current = (staged_build_run(repo, base, sha) or {}).get('run_attempt')
+            if current is not None and current != attempt:
+                # A rescue re-run is a new attempt, and it gets the whole allowance instead of
+                # what is left of the one it replaced: a red attempt that ran to the end of its
+                # window would otherwise leave the re-run nothing. The first attempt does not
+                # re-arm, because the wait began when the check did.
+                if attempt is not None:
+                    deadline = now + STAGE_WAIT_SECONDS
+                attempt = current
+            if now >= deadline:
+                raise ReleaseError('exact staged commit checks timed out')
             time.sleep(STAGE_WAIT_INTERVAL)
-        raise ReleaseError('exact staged commit checks timed out')
     elif mode == 'land':
         base, sha, version = values
         plan = validate_candidate(root, repo, base, sha, version)

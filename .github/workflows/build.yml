@@ -202,7 +202,10 @@ jobs:
   client-gametest:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.measure_only != 'true' && github.event.inputs.compile_only != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Two attempts on one job. Attempts have taken thirteen and fourteen minutes each on a loaded runner, so a job
+    # that fails both reached 28m10 (run 53325371455) - one bad minute from this ceiling cutting a real red short and
+    # reporting "cancelled" instead of the assertion that failed.
+    timeout-minutes: 50
     defaults:
       run:
         working-directory: CoWorld
@@ -443,6 +446,17 @@ jobs:
           grep -hE '\[handover\]' server.log 2>/dev/null | tail -20 \
             | sed -e 's/%/%25/g' -e 's/\r//g' \
             | while IFS= read -r line; do echo "::error::${line}"; done
+      - name: upload the server's crash reports
+        # A crash on the server's tick thread is written to crash-reports under the run directory's cache, and the
+        # artifact above carries it only because the whole cache tree is uploaded - hundreds of megabytes to find one
+        # small file, and nothing names it. This is the file itself, under its own name. On 2027-01-02 the report for
+        # the "invalid hash reply count" crash at 16:52:27 was only reachable that way.
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-crash-reports
+          path: CoWorld/build/run/clientGameTest/**/crash-reports/
+          if-no-files-found: ignore
       - name: capture the client run directory and its child logs
         # The client's own log is printed above, but the child it launches writes its own log under the run directory's
         # cache, and that file is where a link that never reached the child is visible: the client's log pump stops with
@@ -1058,7 +1072,8 @@ jobs:
               case "$name" in
                 mutation-shard-*) limit=3000 ;;
                 mutation) limit=900 ;;
-                client-gametest|gametest) limit=1800 ;;
+                client-gametest) limit=3000 ;;
+                gametest) limit=1800 ;;
                 check) limit=2100 ;;
                 *) limit=900 ;;
               esac
