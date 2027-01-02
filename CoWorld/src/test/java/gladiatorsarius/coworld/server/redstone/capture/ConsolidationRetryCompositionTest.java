@@ -223,6 +223,14 @@ class ConsolidationRetryCompositionTest {
      */
     private void awaitCurrentBands(Boundary boundary) {
         for (int tick = 0; tick < 8 && !current(boundary); tick++) {
+            // Re-stamp the sides the ledger has moved, the way the sweep does for a commit, and read them again. This
+            // fixture is about what the classifier does with a change, not about when the sweep notices one - that has
+            // its own composition case - so it puts the topology in the state it needs instead of waiting for the
+            // commit plumbing to produce it.
+            for (var chunk : List.of(boundary.first(), boundary.second())) {
+                topology.ownershipMoved(DIMENSION, chunk);
+                driver.markDirty(DIMENSION, chunk);
+            }
             driver.tick(null);
         }
         assertTrue(current(boundary), "the capture re-read both sides of the border at the current revisions");
