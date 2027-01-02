@@ -381,7 +381,9 @@ pitest {
 	// reset the scheduled tick boundary has, and its test clears them before a read. Seven names are excluded, each for a
 	// path no unit test can reach. restoreFlagAtPausedTickTail needs a ServerLevel and a LevelChunk. throughGate and its
 	// lambda read the rows through the threaded server engine's own publication gate, and that engine's constructor takes
-	// a ChunkMap and a ChunkTaskDispatcher. publication is the overload that takes a ServerLevel. publicationSwapped is the
+	// a ChunkMap and a ChunkTaskDispatcher. throughGate's class test does run on every call, but it rides with the gate
+	// read rather than being excluded on its own: separating them moves an uncoverable mutant into the capture method,
+	// and excluding the pair costs only that class test's two kills. publication is the overload that takes a ServerLevel. publicationSwapped is the
 	// mid-read swap check: only the engine's own update pass swaps the visible map, so no unit test can put a swap
 	// between the read and the check. insideLightRange bounds the capture loop at the engine's light range [min, max):
 	// ChunkLightRestore.read refuses a section at or past max, so nothing can publish at maxSection and the extra
