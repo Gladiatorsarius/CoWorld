@@ -167,6 +167,36 @@ public final class ChunkSnapshotSender {
 	/** How long a unit's chunk waits before it is offered again, in case the destination refused the first one. */
 	static final int RESEND_TICKS = 20;
 
+	/**
+	 * The fewest ticks between two refusal-driven re-sends of the same chunk. A destination that reports the same
+	 * refusal every tick must not be able to drive a capture loop on the server: one report clears one record, and the
+	 * next one for that chunk is ignored until this window has passed.
+	 */
+	static final int REFUSAL_RESEND_TICKS = 5;
+
+	/** When each chunk was last re-sent because the destination said it dropped the snapshot. */
+	private final Map<UUID, Map<ChunkHashComparer.ChunkKey, Long>> refusedResent = new HashMap<>();
+
+	/**
+	 * Whether a session's catch-up relay already carries this chunk. A carried chunk is one the destination is fed tick
+	 * by tick from the boundary its snapshot opened at, so the twenty-tick window must not send it again: a second
+	 * snapshot installs at a newer boundary, moves the destination's readiness past the relay's baseline and leaves
+	 * every later final marker refused as behind it. Set by the caller that owns both; absent, every chunk behaves as
+	 * it did before.
+	 */
+	private Carried carried = (session, dimension, chunk) -> false;
+
+	/** One session's relay set, as the snapshot sender needs to ask about it. */
+	@FunctionalInterface
+	public interface Carried {
+		boolean carried(UUID session, Identifier dimension, ChunkPos chunk);
+	}
+
+	/** Tell the sender which chunks a session's catch-up relay already carries. */
+	public void carriedByRelay(Carried carried) {
+		this.carried = carried == null ? (session, dimension, chunk) -> false : carried;
+	}
+
 	/** The inputs each session's pending plan was built from, so a plan is replaced only when they move. */
 	private final Map<UUID, Planned> planned = new HashMap<>();
 
@@ -193,6 +223,32 @@ public final class ChunkSnapshotSender {
 	 * that chunk and the next call prepends it. A chunk this session was never sent has nothing to clear and is in the
 	 * plan anyway.
 	 */
+	/**
+	 * Offer one chunk again because the destination reported that it dropped the snapshot, and say whether anything was
+	 * cleared.
+	 *
+	 * <p>Two checks stand between a report and a capture. The chunk has to be one this session was actually sent - a
+	 * report for a chunk with no delivery record is a report about something this server never sent, and acting on it
+	 * would let a child choose what the server captures. And two reports for the same chunk inside
+	 * {@link #REFUSAL_RESEND_TICKS} clear one record between them, so a destination that repeats itself costs one
+	 * re-send rather than one per report.
+	 */
+	public boolean resendOnRefusal(UUID sessionId, Identifier dimension, ChunkPos chunk) {
+		Objects.requireNonNull(sessionId, "session");
+		Objects.requireNonNull(dimension, "dimension");
+		Objects.requireNonNull(chunk, "chunk");
+		var sent = delivered.get(sessionId);
+		var key = new ChunkHashComparer.ChunkKey(dimension, chunk);
+		if (sent == null || !sent.containsKey(key)) return false;
+		var resent = refusedResent.computeIfAbsent(sessionId, ignored -> new HashMap<>());
+		long now = ticks.completedTick();
+		var last = resent.get(key);
+		if (last != null && now - last < REFUSAL_RESEND_TICKS) return false;
+		resent.put(key, now);
+		sent.remove(key);
+		return true;
+	}
+
 	public void resend(UUID sessionId, Identifier dimension, ChunkPos chunk) {
 		Objects.requireNonNull(sessionId, "session");
 		Objects.requireNonNull(dimension, "dimension");
@@ -272,6 +328,11 @@ public final class ChunkSnapshotSender {
 				var key = new ChunkHashComparer.ChunkKey(current.dimension(), position);
 				var last = sent.get(key);
 				if (last != null && now - last < RESEND_TICKS) continue;
+				// A chunk the session's own relay carries is not offered again on this timer: the relay is that
+				// chunk's carrier, and its own recovery path asks for a fresh snapshot through resend() when it cannot
+				// state a tick. Without this, every preparing attempt re-captured and re-sent its unit's chunk every
+				// twenty ticks, and each send moved the destination's boundary away from the relay's baseline.
+				if (last != null && carried.carried(sessionId, current.dimension(), position)) continue;
 				sent.put(key, now);
 				fresh.add(position);
 			}

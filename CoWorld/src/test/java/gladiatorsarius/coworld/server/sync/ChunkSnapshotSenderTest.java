@@ -82,6 +82,77 @@ class ChunkSnapshotSenderTest {
 		return new ChunkSnapshotSender(boundaries, captures, budget, new Clock());
 	}
 
+	/**
+	 * A chunk the session's catch-up relay carries is not offered again on the twenty-tick window. The relay feeds it to
+	 * the destination tick by tick from the boundary its snapshot opened at, and a second snapshot would install at a
+	 * newer boundary, move the destination's readiness past the relay's baseline and leave every later final marker
+	 * refused as behind it.
+	 */
+	@Test
+	void aChunkTheRelayCarriesIsNotOfferedAgainOnTheRetryInterval() {
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+		sender.carriedByRelay((session, dimension, chunk) -> true);
+		var offered = new ChunkPos(9, -9);
+		int sends = 0;
+		for (int attempt = 0; attempt < 40; attempt++) {
+			var snapshot = sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of(), List.of(offered));
+			if (snapshot.isPresent() && snapshot.get().x() == offered.x() && snapshot.get().z() == offered.z()) {
+				sends++;
+			}
+		}
+
+		assertEquals(1, sends, "the relay carries the chunk, so the chain sends it once and never on the timer");
+	}
+
+	/** The same forty reads with no relay carrying the chunk keep today's behaviour: it is offered again. */
+	@Test
+	void aChunkNoRelayCarriesIsStillOfferedAgainOnTheRetryInterval() {
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+		var offered = new ChunkPos(9, -9);
+		int sends = 0;
+		for (int attempt = 0; attempt < 40; attempt++) {
+			var snapshot = sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of(), List.of(offered));
+			if (snapshot.isPresent() && snapshot.get().x() == offered.x() && snapshot.get().z() == offered.z()) {
+				sends++;
+			}
+		}
+
+		assertTrue(sends > 1, "a chunk nothing carries is still offered again after the window");
+	}
+
+	/**
+	 * A refusal the destination reports sends that chunk again on demand, and two reports inside the spacing window
+	 * clear one record between them, so a child that repeats itself costs one capture rather than one per report.
+	 */
+	@Test
+	void aReportedRefusalSendsTheChunkAgainOnceInsideTheSpacingWindow() {
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+		var offered = new ChunkPos(9, -9);
+		sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of(), List.of(offered));
+
+		assertTrue(sender.resendOnRefusal(SESSION, SAMPLE.dimension(), offered),
+			"the chunk was sent to this session, so a refusal for it clears its delivery record");
+		assertFalse(sender.resendOnRefusal(SESSION, SAMPLE.dimension(), offered),
+			"a second report inside the spacing window is ignored, so a repeating child cannot drive a capture loop");
+
+		var again = sender.next(SESSION, null, SAMPLE, List.of(), List.of(), Map.of(), List.of(offered));
+		assertEquals(offered, new ChunkPos(again.orElseThrow().x(), again.orElseThrow().z()),
+			"the cleared record puts the chunk back at the front of the plan");
+	}
+
+	/** A report about a chunk this session was never sent has nothing to clear and is dropped. */
+	@Test
+	void aReportForAChunkThisSessionWasNeverSentIsIgnored() {
+		var sender = sender(chunk -> Optional.of(boundary(0L)),
+			(chunk, at) -> ChunkSnapshotSender.Captures.Captured.of(new byte[]{1, 2, 3}));
+
+		assertFalse(sender.resendOnRefusal(SESSION, SAMPLE.dimension(), new ChunkPos(4, 4)),
+			"no delivery record means this server never sent the chunk, so a report about it decides nothing");
+	}
+
 	@Test
 	void anOfferedChunkIsSentOnceThenLeftAloneUntilTheRetryInterval() {
 		var sender = sender(chunk -> Optional.of(boundary(0L)),

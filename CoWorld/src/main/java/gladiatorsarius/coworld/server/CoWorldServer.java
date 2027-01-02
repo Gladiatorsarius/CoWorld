@@ -588,6 +588,11 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					CanonicalReader.SNAPSHOT_LIMITS,
 					(session, dimension, chunk, completedTick) -> chain.resend(session, dimension, chunk));
 				chain.onSeeded(sourceRelays::seeded);
+				// A chunk the relay carries is fed to the destination tick by tick from the boundary its snapshot opened
+				// at, so the chain does not send it again on its own timer. Left in, every preparing attempt re-captured
+				// and re-sent its unit's chunk every twenty ticks, and each send moved the destination's readiness past
+				// the relay's baseline until the final marker was refused as behind it.
+				chain.carriedByRelay(sourceRelays::carries);
 			}
 			entityInstalls = ownership == null || ownershipSessions == null ? null : new EntityGroupInstalls();
 			entityTransfers = entityInstalls == null ? null
@@ -627,6 +632,16 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 					if (relays != null && offer.destination() instanceof OwnershipLedger.SubServer destination) {
 						relays.retire(destination.sessionId(), offer.unit());
 					}
+				});
+				handovers.onSnapshotRefused((reporter, refused) -> {
+					// A destination dropped a snapshot and said so. Only a chunk this session was actually sent can be
+					// re-sent on that word, and the sender spaces two reports for one chunk, so a child that repeats itself
+					// costs one capture rather than one per report. Nothing here adopts a boundary: the snapshot that goes
+					// out next is the server's own, and the relay that carries the chunk rebaselines from it.
+					if (!(reporter instanceof OwnershipLedger.SubServer destination)) return;
+					var snapshots = chunkSnapshots;
+					if (snapshots == null) return;
+					snapshots.resendOnRefusal(destination.sessionId(), refused.dimension(), refused.chunk());
 				});
 				cycleLanes.relay(CoWorldServer::relayInstalled);
 				inputLanes = new ServerInputLanes();

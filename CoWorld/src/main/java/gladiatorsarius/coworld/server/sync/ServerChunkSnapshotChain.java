@@ -291,6 +291,22 @@ public final class ServerChunkSnapshotChain {
 	 * installs it the way it installed the first one and the boundary and version it names are this server's own
 	 * bookkeeping.
 	 */
+	/**
+	 * The destination reported that it dropped one snapshot: offer that chunk again, if it is one this session was
+	 * sent and the report is not inside the spacing window. Returns whether anything was cleared.
+	 */
+	/**
+	 * Tell the sender which chunks a session's catch-up relay already carries, so it does not send them again on its
+	 * own timer. See {@link ChunkSnapshotSender.Carried}.
+	 */
+	public void carriedByRelay(ChunkSnapshotSender.Carried carried) {
+		sender.carriedByRelay(carried);
+	}
+
+	public boolean resendOnRefusal(UUID session, Identifier dimension, ChunkPos chunk) {
+		return sender.resendOnRefusal(session, dimension, chunk);
+	}
+
 	public void resend(UUID session, Identifier dimension, ChunkPos chunk) {
 		if (session == null || dimension == null || chunk == null) return;
 		sender.resend(session, dimension, chunk);

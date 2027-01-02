@@ -104,6 +104,23 @@ the coordinator commits on, and the bookkeeping is the source's to send),
 `coworld:handover_commit` (attempt ID, new owner, new generation), `coworld:handover_abort` (attempt
 ID, whether a stop must be cancelled, the stopped state to resume from when known) and
 `coworld:handover_abort_applied` (attempt ID), `coworld:handover_install_refused` (attempt ID, dimension, chunk, generation, reason).
+`coworld:handover_snapshot_refused` (dimension, chunk, the snapshot's completed tick, and the reason the
+child's intake gave) is the one message in the set that is not about the attempt: it is a destination
+saying it dropped one of the snapshots the real server sent it.
+
+A snapshot the real server sends is re-offered to a preparing session only when something says it has to
+be. The chain cannot tell a destination that refused one from a destination that installed it, so its
+twenty-tick window used to re-capture and re-send a preparing unit's chunk for as long as the attempt
+prepared - and each of those sends installed at a newer boundary and moved the destination's readiness
+past the baseline of the relay carrying the same chunk, until the source's final marker was refused as
+`frontier-behind-ready` and the destination waited out its whole chain for a marker already thrown away.
+Two rules replace the timer. A chunk a session's catch-up relay already carries is never offered again on
+it: the relay is that chunk's carrier, and its own recovery asks for a fresh snapshot through the same
+re-send path when it cannot state a tick. And a destination that drops a snapshot it can still be sent -
+its intake full, or a chunk it could not read - says so with `coworld:handover_snapshot_refused`, and the
+real server clears that one chunk's delivery record so it goes out again on the next tick. The report is
+advisory: it clears nothing unless the session was actually sent that chunk, one report clears one record,
+and two reports for the same chunk inside five ticks clear one between them.
 
 The real server sends the offer to both roles, the destination answers with readiness, readiness is
 answered with the stop, the source's final marker is relayed to the destination, the destination

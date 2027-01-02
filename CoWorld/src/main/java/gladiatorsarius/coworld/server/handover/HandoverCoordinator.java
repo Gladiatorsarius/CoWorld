@@ -152,6 +152,9 @@ public final class HandoverCoordinator {
 	private java.util.function.Consumer<OwnershipLedger.Commit> commits = commit -> { };
 	/** Told about every attempt that ends without a new owner, so work started for it can be stopped. */
 	private java.util.function.Consumer<OwnershipLedger.Offer> aborts = offer -> { };
+	/** Told when a destination reports a snapshot it dropped, so the server can send that chunk again on demand. */
+	private java.util.function.BiConsumer<OwnershipLedger.Owner, HandoverPackets.SnapshotRefused> snapshotRefusals =
+			(owner, refused) -> { };
 	/**
 	 * Told when an attempt this coordinator held ended, whether it committed or aborted, so the producer that reserved
 	 * it can drop the evidence it kept for that attempt's stop. Called once per attempt, before the attempt's last
@@ -219,6 +222,7 @@ public final class HandoverCoordinator {
 	}
 
 	/**
+	/**
 	 * Told about every attempt this coordinator ends without a new owner, before the abort payload leaves. The commit
 	 * listener covers the other outcome; this one exists because a caller that started work for an attempt - the
 	 * source's catch-up relay, for one - has to stop it when the attempt is abandoned, and until now nothing told it.
@@ -235,6 +239,15 @@ public final class HandoverCoordinator {
 			CoWorldLog.debug("[handover] abort listener failed attempt={} reason={}", offer.id(),
 				listenerFailed.getMessage());
 		}
+	}
+
+	/**
+	 * Told when a destination reports that it dropped one snapshot, with the role it came from. The receiver checks the
+	 * report before it acts: this class holds no snapshot book and decides nothing about what gets sent again.
+	 */
+	public void onSnapshotRefused(
+			java.util.function.BiConsumer<OwnershipLedger.Owner, HandoverPackets.SnapshotRefused> listener) {
+		snapshotRefusals = listener == null ? (owner, refused) -> { } : listener;
 	}
 
 	/**
@@ -483,6 +496,7 @@ public final class HandoverCoordinator {
 			case HandoverPackets.InstallRefused refused ->
 				installRefused(refused, message.reporter(), message.now());
 			case HandoverPackets.AbortApplied applied -> abortApplied(applied, message.reporter(), message.now());
+			case HandoverPackets.SnapshotRefused refused -> snapshotRefusals.accept(message.reporter(), refused);
 			default -> { }
 		}
 	}

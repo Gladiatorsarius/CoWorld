@@ -52,6 +52,8 @@ public final class HandoverRelay {
 	public static final byte SHADOW_REPORT = 15;
 	/** How much room the child's snapshot intake has left, which the client's relay waits on. */
 	public static final byte INTAKE_ROOM = 16;
+	/** Destination to coordinator: this child dropped one snapshot, with the reason it gave. Advisory. */
+	public static final byte SNAPSHOT_REFUSED = 17;
 	/**
 	 * The destination's answer that one attempt's unit will not install at this child, which the real server ends the
 	 * attempt on rather than waiting for its offer timeout.
@@ -100,7 +102,7 @@ public final class HandoverRelay {
 		return switch (frame[0]) {
 			case OFFER, STOP, COMMIT, ABORT, READY, FINAL_MARKER, INSTALLED, ABORT_APPLIED, HASH_REQUEST, HASH_REPLY,
 				PLAYER_STATE, PLAYER_POSITION, PLAYER_RELEASE, SHADOW_REQUEST, SHADOW_REPORT, INTAKE_ROOM,
-				PREPARE_REQUEST, PREPARED, ATTEMPT, INSTALL_REFUSED -> true;
+				PREPARE_REQUEST, PREPARED, ATTEMPT, INSTALL_REFUSED, SNAPSHOT_REFUSED -> true;
 			default -> false;
 		};
 	}
@@ -144,6 +146,7 @@ public final class HandoverRelay {
 			case HandoverShadowPackets.ShadowHashRequest ignored -> SHADOW_REQUEST;
 			case HandoverShadowPackets.ShadowHashReport ignored -> SHADOW_REPORT;
 			case HandoverPackets.IntakeRoom ignored -> INTAKE_ROOM;
+			case HandoverPackets.SnapshotRefused ignored -> SNAPSHOT_REFUSED;
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		};
 	}
@@ -178,6 +181,7 @@ public final class HandoverRelay {
 			case HandoverShadowPackets.ShadowHashReport value ->
 				HandoverShadowPackets.ShadowHashReport.CODEC.encode(body, value);
 			case HandoverPackets.IntakeRoom value -> HandoverPackets.IntakeRoom.CODEC.encode(body, value);
+			case HandoverPackets.SnapshotRefused value -> HandoverPackets.SnapshotRefused.CODEC.encode(body, value);
 			default -> throw new IllegalArgumentException("payload does not cross the handover link");
 		}
 	}
@@ -205,6 +209,7 @@ public final class HandoverRelay {
 			case SHADOW_REQUEST -> HandoverShadowPackets.ShadowHashRequest.CODEC.decode(body);
 			case SHADOW_REPORT -> HandoverShadowPackets.ShadowHashReport.CODEC.decode(body);
 			case INTAKE_ROOM -> HandoverPackets.IntakeRoom.CODEC.decode(body);
+			case SNAPSHOT_REFUSED -> HandoverPackets.SnapshotRefused.CODEC.decode(body);
 			default -> throw new IllegalArgumentException("unknown handover frame tag");
 		};
 	}
