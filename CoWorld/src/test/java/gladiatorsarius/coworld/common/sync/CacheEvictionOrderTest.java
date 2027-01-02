@@ -79,4 +79,23 @@ class CacheEvictionOrderTest {
 
 		assertThrows(IOException.class, () -> order.candidates(List.of(FIRST)));
 	}
+
+	@Test
+	void theSameOrderIsAnsweredFromAVerifiedRootHandle() throws Exception {
+		var index = new CacheUseIndex(root);
+		index.initialize(allowance);
+		index.recordUse(FIRST, allowance);
+		index.recordUse(SECOND, allowance);
+		index.recordUse(FIRST, allowance);
+		var order = new CacheEvictionOrder(index, new CachePins());
+		var expected = order.candidates(List.of(FIRST, SECOND));
+
+		try (var stream = Files.newDirectoryStream(root)) {
+			@SuppressWarnings("unchecked")
+			var secure = (java.nio.file.SecureDirectoryStream<Path>) stream;
+			assertEquals(expected, order.candidates(List.of(FIRST, SECOND), secure),
+				"the verified root handle answers the same order as the index path");
+		}
+	}
+
 }
