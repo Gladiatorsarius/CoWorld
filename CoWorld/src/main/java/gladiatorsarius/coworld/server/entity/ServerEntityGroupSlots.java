@@ -72,11 +72,18 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				var member = members.get(index);
 				var data = decoded.get(index);
 				var type = Identifier.tryParse(data.getStringOr("id", ""));
-				var entity = EntityRestoreCore.create(level, member.uuid(), type,
+				var entity = EntityRestoreCore.stage(level, member.uuid(), type,
 					EntityRestoreCore.withoutPassengers(data))
 					.orElseThrow(() -> new IllegalStateException("member could not be created: " + member.uuid()));
 				created.add(entity);
 				for (UUID passenger : EntityRestoreCore.passengersOf(data)) vehicles.put(passenger, member.uuid());
+			}
+			// Every member of the group exists before any overlay is applied, so a saved reference resolves against the
+			// whole attempt. Applying each overlay as its member was created made a member that targets one created
+			// after it - or two mobs that target each other - decline, and the whole group went with it.
+			for (int index = 0; index < members.size(); index++) {
+				EntityRestoreCore.applyOverlay(decoded.get(index), created.get(index),
+					id -> stagedOrPresent(created, id));
 			}
 			// Every member enters the level first: an entity can only ride a vehicle the level already holds, and a
 			// passenger attached before it is added does not stay attached.
@@ -215,6 +222,11 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 	/**
 	 * All or nothing: every member is created and added before any link is attached, and a restore that fails part way
 	 * takes back out whatever it had already put in, so the destination is left exactly as it was.
+	 *
+	 * <p>Every member is staged before any overlay is applied, the order the install and the chunk restore use: a saved
+	 * reference resolves against the whole rollback, so a member that targets one created after it - or two mobs that
+	 * target each other - are ordinary cases here too. A staged member the rollback never adds is in no level, so
+	 * nothing sees it and the undo below has nothing to take back out.
 	 */
 	@Override
 	public void restoreAll(Map<UUID, byte[]> states) {
@@ -225,17 +237,29 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 			for (UUID passenger : EntityRestoreCore.passengersOf(data)) vehicles.put(passenger, entry.getKey());
 			EntityRestoreCore.vehicleOf(data).ifPresent(vehicle -> vehicles.put(entry.getKey(), vehicle));
 		}
-		// The state is decoded once to find the links and once to create the member: this is the rollback path, not the
-		// one a transfer takes, so the second decode buys the order guarantee below a simpler shape.
+		// The staging pass decodes each member's state once and keeps it for that member's overlay: the create and the
+		// overlay are two passes over the same data, so a second decode would buy nothing.
+		var staged = new ArrayList<Entity>();
+		var stagedStates = new java.util.LinkedHashMap<UUID, CompoundTag>();
+		var stagedById = new java.util.LinkedHashMap<UUID, Entity>();
+		for (var entry : states.entrySet()) {
+			var data = EntityStateBytes.decode(entry.getValue(), limits);
+			var type = Identifier.tryParse(data.getStringOr("id", ""));
+			if (type == null) throw new IllegalStateException("member has no entity type: " + entry.getKey());
+			var entity = EntityRestoreCore.stage(level, entry.getKey(), type,
+				EntityRestoreCore.withoutPassengers(data))
+				.orElseThrow(() -> new IllegalStateException("member could not be restored: " + entry.getKey()));
+			staged.add(entity);
+			stagedById.put(entry.getKey(), entity);
+			stagedStates.put(entry.getKey(), data);
+		}
 		restoreEvery(states, vehicles, new RestoreSteps() {
 			@Override
 			public boolean restore(UUID member, byte[] state) {
-				var data = EntityStateBytes.decode(state, limits);
-				var type = Identifier.tryParse(data.getStringOr("id", ""));
-				if (type == null) throw new IllegalStateException("member has no entity type: " + member);
-				var entity = EntityRestoreCore.create(level, member, type,
-					EntityRestoreCore.withoutPassengers(data))
-					.orElseThrow(() -> new IllegalStateException("member could not be restored: " + member));
+				var data = stagedStates.get(member);
+				var entity = stagedById.get(member);
+				if (data == null || entity == null) throw new IllegalStateException("member was not staged: " + member);
+				EntityRestoreCore.applyOverlay(data, entity, id -> stagedOrPresent(staged, id));
 				return level.addFreshEntity(entity);
 			}
 
@@ -254,6 +278,20 @@ public final class ServerEntityGroupSlots implements EntityGroupInstall.Slots {
 				if (entity != null) entity.discard();
 			}
 		});
+	}
+
+	/**
+	 * One identity a member's saved state names: a member staged in this attempt, or an entity the level holds that is
+	 * staying. Every member is staged before any overlay is applied, so the whole group is in the first list by the time
+	 * an overlay asks. A target neither holds declines, which is what docs/adapter.md asks for - a missing referenced
+	 * target declines the install rather than binding to nothing.
+	 */
+	private Entity stagedOrPresent(java.util.List<Entity> staged, UUID id) {
+		for (var entity : staged) {
+			if (entity.getUUID().equals(id)) return entity;
+		}
+		var inLevel = level.getEntity(id);
+		return inLevel == null || inLevel.isRemoved() ? null : inLevel;
 	}
 
 	/** What a restore does to one member, so the order it works in and the undo it owes are provable without a level. */

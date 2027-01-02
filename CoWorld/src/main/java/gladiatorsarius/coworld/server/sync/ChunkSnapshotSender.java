@@ -221,6 +221,27 @@ public final class ChunkSnapshotSender {
 	public Optional<SnapshotPackets.Snapshot> next(UUID sessionId, BackgroundSyncQueue.PlayerSample previous,
 			BackgroundSyncQueue.PlayerSample current, Collection<ChunkPos> ownership, Collection<ChunkPos> view,
 			Map<Identifier, ? extends Collection<ChunkPos>> background, Collection<ChunkPos> preparing) {
+		return next(sessionId, previous, current, ownership, view, background, preparing, List.of(),
+			chunk -> List.of());
+	}
+
+	/**
+	 * The same plan, naming the units being prepared and reading each chunk's entity identities from the level.
+	 *
+	 * <p>A snapshot names its unit's member identities, because the install is per chunk and a destination cannot
+	 * otherwise tell a reference to a member of a chunk it has not received yet from a reference to something outside
+	 * the unit. The set has to be the whole unit's and it has to be read now, from the level: a set built from the
+	 * captures taken so far would depend on the order the chunks happen to be captured in, which is the order
+	 * dependence the field exists to remove.
+	 *
+	 * @param preparingUnits the chunk set of each unit this session is preparing
+	 * @param identitiesOf   one chunk's entity identities as the level holds them now
+	 */
+	public Optional<SnapshotPackets.Snapshot> next(UUID sessionId, BackgroundSyncQueue.PlayerSample previous,
+			BackgroundSyncQueue.PlayerSample current, Collection<ChunkPos> ownership, Collection<ChunkPos> view,
+			Map<Identifier, ? extends Collection<ChunkPos>> background, Collection<ChunkPos> preparing,
+			Collection<? extends Collection<ChunkPos>> preparingUnits,
+			java.util.function.Function<ChunkPos, List<UUID>> identitiesOf) {
 		Objects.requireNonNull(sessionId, "session");
 		Objects.requireNonNull(current, "current sample");
 		Objects.requireNonNull(ownership, "ownership chunks");
@@ -328,10 +349,41 @@ public final class ChunkSnapshotSender {
 					shared.other().tick(), shared.other().version()));
 			return Optional.of(new SnapshotPackets.Snapshot(sessionId, key.dimension(), key.position().x(),
 				key.position().z(), boundary.get().completedTick(), boundary.get().version(),
-				boundary.get().generation(), canonical));
+				boundary.get().generation(), canonical, unitMembers(key.position(), preparingUnits, identitiesOf)));
 		} finally {
 			queue.finish(chunk);
 		}
+	}
+
+	/**
+	 * The member identities of the unit this chunk belongs to, read from the level now.
+	 *
+	 * <p>Empty when the plan named no unit for the chunk, which is what a caller that tracks none passes: the snapshot
+	 * then says nothing about its unit, and the destination installs it with only its own rows to go on.
+	 */
+	private static List<UUID> unitMembers(ChunkPos chunk, Collection<? extends Collection<ChunkPos>> preparingUnits,
+			java.util.function.Function<ChunkPos, List<UUID>> identitiesOf) {
+		if (preparingUnits == null || identitiesOf == null) return List.of();
+		for (var unit : preparingUnits) {
+			if (unit == null || !unit.contains(chunk)) continue;
+			var members = new java.util.LinkedHashSet<UUID>();
+			for (var member : unit) {
+				if (member == null) continue;
+				var identities = identitiesOf.apply(member);
+				if (identities != null) members.addAll(identities);
+				// A unit that has grown past the bound is not named at all: the snapshot then says nothing about its
+				// members, which is the behaviour of a sender that knows none, and the install keeps the refusal it had
+				// rather than throwing inside the tick. Dropped items, experience orbs and arrows count towards this,
+				// so the bound is a real one and not a mob count.
+				if (members.size() > SnapshotPackets.MAX_UNIT_MEMBERS) {
+					CoWorldLog.info("[sync] unit names more members than a snapshot may carry members={} bound={}"
+						+ " chunk={},{}", members.size(), SnapshotPackets.MAX_UNIT_MEMBERS, chunk.x(), chunk.z());
+					return List.of();
+				}
+			}
+			return List.copyOf(members);
+		}
+		return List.of();
 	}
 
 	/**

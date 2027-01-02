@@ -25,6 +25,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -438,4 +439,62 @@ public final class EntityGroupStateGameTest {
 			"the relayed group did not install: " + result.get()));
 	}
 
+	/**
+	 * Two mobs that target each other, put back by the rollback path: restoreAll stages every member before it applies
+	 * any overlay, so each one's saved target resolves against the other's staged copy. Creating and overlaying a
+	 * member in one pass left the first of the pair with nothing to bind to, and a rollback that throws restores
+	 * nothing at all.
+	 */
+	@GameTest(maxTicks = 200)
+	public void aRollbackRestoresTwoMobsThatTargetEachOther(GameTestHelper helper) {
+		var origin = helper.absolutePos(new BlockPos(4, 1, 4));
+		var result = new AtomicReference<String>();
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (result.get() != null) return;
+			try {
+				var level = helper.getLevel();
+				if (!(EntityTypes.ZOMBIE.create(level, EntitySpawnReason.STRUCTURE) instanceof net.minecraft.world.entity.Mob first)
+					|| !(EntityTypes.ZOMBIE.create(level, EntitySpawnReason.STRUCTURE)
+						instanceof net.minecraft.world.entity.Mob second)) {
+					result.set("the level took no pair of zombies");
+					return;
+				}
+				first.setPos(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5);
+				second.setPos(origin.getX() + 2.5, origin.getY(), origin.getZ() + 0.5);
+				if (!level.addFreshEntity(first) || !level.addFreshEntity(second)) {
+					result.set("the level refused a zombie");
+					return;
+				}
+				first.setTarget(second);
+				second.setTarget(first);
+				var firstId = first.getUUID();
+				var secondId = second.getUUID();
+				var firstState = EntityStateBytes.capture(first);
+				var secondState = EntityStateBytes.capture(second);
+				first.discard();
+				second.discard();
+
+				new ServerEntityGroupSlots(level, LIMITS).restoreAll(Map.of(firstId, firstState, secondId, secondState));
+
+				var backFirst = level.getEntity(firstId);
+				var backSecond = level.getEntity(secondId);
+				if (!(backFirst instanceof net.minecraft.world.entity.Mob restoredFirst)
+					|| !(backSecond instanceof net.minecraft.world.entity.Mob restoredSecond)) {
+					result.set("a member did not come back: " + backFirst + ", " + backSecond);
+					return;
+				}
+				if (restoredFirst.getTarget() != backSecond || restoredSecond.getTarget() != backFirst) {
+					result.set("the pair came back with its targets unresolved: " + restoredFirst.getTarget() + ", "
+						+ restoredSecond.getTarget());
+					return;
+				}
+				result.set("restored");
+			} catch (RuntimeException failed) {
+				result.set("failed: " + failed);
+			}
+		});
+
+		helper.succeedWhen(() -> helper.assertTrue("restored".equals(result.get()),
+			"the rollback did not restore two mobs that target each other: " + result.get()));
+	}
 }

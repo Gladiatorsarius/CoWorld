@@ -2596,6 +2596,35 @@ public class CoWorldServer implements DedicatedServerModInitializer {
 			return preparing.apply(session, dimension);
 		}
 
+		@Override
+		public java.util.List<? extends java.util.Collection<net.minecraft.world.level.ChunkPos>> preparingUnits(
+				UUID session, Identifier dimension) {
+			var coordinator = handovers;
+			return coordinator == null ? java.util.List.of()
+				: coordinator.preparingUnits(new OwnershipLedger.SubServer(session), dimension);
+		}
+
+		/**
+		 * One chunk's entity identities as this server's level holds them now, which is what a snapshot names as its
+		 * unit's members. A player is not part of a chunk's entity set, the same rule the capture and the install both
+		 * apply, so it is left out here as well.
+		 */
+		@Override
+		public java.util.List<UUID> identitiesOf(Identifier dimension, net.minecraft.world.level.ChunkPos chunk) {
+			var level = server.getLevel(net.minecraft.resources.ResourceKey.create(
+				net.minecraft.core.registries.Registries.DIMENSION, dimension));
+			if (level == null) return java.util.List.of();
+			// The chunk-scoped reader the capture already uses: a full-height box around the chunk, then exact chunk
+			// membership, which is cheaper than a level-wide predicate scan and is the shape this codebase already
+			// trusts for "the entities of this chunk".
+			var identities = new java.util.ArrayList<UUID>();
+			for (var entity : new gladiatorsarius.coworld.server.sync.ServerChunkEntities().entities(level, chunk)) {
+				if (entity.isRemoved()) continue;
+				identities.add(entity.getUUID());
+			}
+			return java.util.List.copyOf(identities);
+		}
+
 		private java.util.Set<UUID> sessions() {
 			return java.util.Set.copyOf(players.keySet());
 		}
