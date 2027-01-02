@@ -48,25 +48,17 @@ public final class WorldHaveList {
 	/** Whether one entry's bytes are on disk unchanged, at the place the manifest puts it. */
 	public static boolean holds(WorldManifestEntry entry, Path levelDirectory) {
 		Objects.requireNonNull(entry, "entry");
-		Path destination;
+		boolean held = false;
 		try {
-			destination = WorldBootstrapInstall.destination(levelDirectory, entry);
-		} catch (SyncFailure escape) {
-			// An entry that would escape its directory is never held: there is nowhere it could legitimately be.
-			return false;
+			Path destination = WorldBootstrapInstall.destination(levelDirectory, entry);
+			held = Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)
+				&& Files.size(destination) == entry.storedLength()
+				&& Arrays.equals(sha256(destination), entry.sha256());
+		} catch (SyncFailure | IOException unreadable) {
+			// An entry that would escape its directory, or a file this client cannot read, is one it does not hold.
+			held = false;
 		}
-		try {
-			if (!Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)) {
-				return false;
-			}
-			if (Files.size(destination) != entry.storedLength()) {
-				return false;
-			}
-			return Arrays.equals(sha256(destination), entry.sha256());
-		} catch (IOException unreadable) {
-			// A file this client cannot read is one it does not hold.
-			return false;
-		}
+		return held;
 	}
 
 	private static byte[] sha256(Path file) throws IOException {
