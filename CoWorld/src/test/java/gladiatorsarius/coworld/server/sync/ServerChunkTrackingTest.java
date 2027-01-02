@@ -220,4 +220,30 @@ class ServerChunkTrackingTest {
 		assertTrue(versions.boundary(CHUNK).isEmpty());
 		assertTrue(versions.boundary(OTHER).isPresent());
 	}
+
+	@Test
+	void releasingATrackedChunkLowersTheCountAndReleasingAgainDoesNot() {
+		var tracking = new ServerChunkTracking(new ServerChunkVersions(), new ServerChunkMarks(), 8);
+		assertFalse(tracking.tracks(CHUNK));
+		assertTrue(tracking.track(CHUNK, SESSION, 10L));
+		assertTrue(tracking.tracks(CHUNK), "a tracked chunk was not reported as tracked");
+		assertEquals(1, tracking.trackedCount());
+
+		assertTrue(tracking.release(CHUNK));
+		assertFalse(tracking.tracks(CHUNK), "a released chunk was still reported as tracked");
+		assertEquals(0, tracking.trackedCount(), "releasing a tracked chunk left the count where it was");
+		assertFalse(tracking.release(CHUNK));
+		assertEquals(0, tracking.trackedCount(), "releasing an untracked chunk moved the count");
+	}
+
+	@Test
+	void releasingASessionDropsOnlyTheChunksThatSessionHeld() {
+		var tracking = new ServerChunkTracking(new ServerChunkVersions(), new ServerChunkMarks(), 8);
+		assertTrue(tracking.track(CHUNK, SESSION, 10L));
+		assertTrue(tracking.track(OTHER, OTHER_SESSION, 10L));
+		assertEquals(2, tracking.trackedCount());
+
+		assertEquals(1, tracking.releaseSession(SESSION));
+		assertEquals(1, tracking.trackedCount(), "releasing a session did not lower the count by what it dropped");
+	}
 }

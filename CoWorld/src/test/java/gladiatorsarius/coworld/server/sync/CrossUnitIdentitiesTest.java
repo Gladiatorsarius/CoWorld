@@ -87,4 +87,19 @@ class CrossUnitIdentitiesTest {
 
 		assertEquals(0, identities.size(SESSION));
 	}
+
+	@Test
+	void anIndexThatReachesItsBoundExactlyIsNotEmptied() {
+		var identities = new CrossUnitIdentities();
+		var first = new java.util.ArrayList<UUID>();
+		for (int index = 0; index < CrossUnitIdentities.MAX_IDENTITIES - 1; index++) first.add(new UUID(0, index));
+		identities.report(SESSION, at(0, -1), boundary(1937, 0), first);
+		assertEquals(CrossUnitIdentities.MAX_IDENTITIES - 1, identities.size(SESSION));
+
+		identities.report(SESSION, at(1, -1), boundary(1939, 0), List.of(new UUID(0, 99_999)));
+
+		assertEquals(CrossUnitIdentities.MAX_IDENTITIES, identities.size(SESSION),
+			"an index that reached its bound exactly was emptied");
+	}
+
 }

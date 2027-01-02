@@ -195,6 +195,23 @@ class ServerChunkMarksTest {
 	}
 
 	@Test
+	void aSecondTickSourceDoesNotForgetTheFirst() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		Object first = new Object();
+		Object second = new Object();
+		ServerChunkMarks.registerTickSource(first, DIMENSION);
+		ServerChunkMarks.registerTickSource(second, DIMENSION);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.onScheduledTick(first, new net.minecraft.core.BlockPos(16, 5, 16));
+
+		assertEquals(Set.of(ServerChunkMarks.Family.SCHEDULED_TICK), marks.marked(CHUNK),
+			"registering a second tick source forgot the first");
+		ServerChunkMarks.clear();
+	}
+
+	@Test
 	void aScheduledTickFromAnUnknownContainerMarksNothing() {
 		var marks = new ServerChunkMarks();
 		ServerChunkMarks.install(marks);
@@ -218,6 +235,26 @@ class ServerChunkMarksTest {
 		ServerChunkMarks.onScheduledTick(container, new net.minecraft.core.BlockPos(16, 5, 16));
 
 		assertTrue(marks.marked(CHUNK).isEmpty());
+		ServerChunkMarks.clear();
+	}
+
+	@Test
+	void unregisteringOneContainerLeavesTheOtherRegistered() {
+		var marks = new ServerChunkMarks();
+		ServerChunkMarks.install(marks);
+		Object going = new Object();
+		Object staying = new Object();
+		ServerChunkMarks.registerTickSource(going, DIMENSION);
+		ServerChunkMarks.registerTickSource(staying, DIMENSION);
+		marks.watch(CHUNK);
+
+		ServerChunkMarks.unregisterTickSource(going);
+		ServerChunkMarks.onScheduledTick(going, new net.minecraft.core.BlockPos(16, 5, 16));
+		assertTrue(marks.marked(CHUNK).isEmpty(), "the container that was unregistered must stop marking");
+
+		ServerChunkMarks.onScheduledTick(staying, new net.minecraft.core.BlockPos(16, 5, 16));
+		assertEquals(Set.of(ServerChunkMarks.Family.SCHEDULED_TICK), marks.marked(CHUNK),
+			"unregistering one container must keep the other one's entry, at the index it was written to");
 		ServerChunkMarks.clear();
 	}
 

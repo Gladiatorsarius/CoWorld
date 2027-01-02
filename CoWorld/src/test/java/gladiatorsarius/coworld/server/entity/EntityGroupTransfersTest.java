@@ -143,4 +143,19 @@ class EntityGroupTransfersTest {
 		assertFalse(transfer.answers(1L, 7L, 140L, DESTINATION.owner()), "another boundary");
 		assertFalse(transfer.answers(1L, 7L, 100L, other.owner()), "another destination");
 	}
+
+	@Test
+	void clearingForgetsEveryTransferSoTheSameGroupCanBeginAgain() {
+		var installs = new EntityGroupInstalls();
+		var transfers = new EntityGroupTransfers(installs);
+		transfers.begin(OVERWORLD, 100L, 1L, candidate(DESTINATION));
+
+		transfers.clear();
+
+		assertTrue(transfers.pending(GROUP).isEmpty(), "a cleared transfer is still reported as pending");
+		assertTrue(installs.pending(GROUP).isPresent(),
+			"clearing the transfers must not release the install holds, which have their own clear");
+		transfers.begin(OVERWORLD, 140L, 2L, candidate(DESTINATION));
+		assertTrue(transfers.pending(GROUP).isPresent(), "the same group could not begin again after a clear");
+	}
 }

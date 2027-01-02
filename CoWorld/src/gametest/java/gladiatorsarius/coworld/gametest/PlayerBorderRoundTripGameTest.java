@@ -89,7 +89,10 @@ public final class PlayerBorderRoundTripGameTest {
 		childPlayer.get().setPos(real.getX() + 2.0, real.getY(), real.getZ());
 		var publisher = new ChildPositionPublisher(session, real.getUUID());
 		var frames = new java.util.ArrayList<PlayerPosition>();
-		helper.assertTrue(publisher.publish(childPlayer.get(), 41L, frames::add), "the child published no position");
+		var child = childPlayer.get();
+		helper.assertTrue(publisher.publish(new PlayerPosition(session, child.getUUID(), 41L, child.getX(),
+			child.getY(), child.getZ(), child.getYRot(), child.getXRot()), frames::add),
+			"the child published no position");
 
 		// 4. The real server takes it and moves the real player by it, correcting the client past the threshold.
 		var relay = new PlayerPositionRelay(freeze);

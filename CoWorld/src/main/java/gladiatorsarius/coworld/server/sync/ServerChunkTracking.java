@@ -181,7 +181,6 @@ public final class ServerChunkTracking {
 		Objects.requireNonNull(chunk, "chunk");
 		Long2ObjectOpenHashMap<Tracked> positions = byDimension.get(chunk.dimension());
 		boolean wasTracked = positions != null && positions.remove(pack(chunk.position().x(), chunk.position().z())) != null;
-		if (positions != null && positions.isEmpty()) byDimension.remove(chunk.dimension());
 		marks.unwatch(chunk);
 		versions.drop(chunk);
 		if (wasTracked) tracked--;
@@ -208,7 +207,6 @@ public final class ServerChunkTracking {
 				versions.drop(chunk);
 				dropped++;
 			}
-			if (positions.isEmpty()) dimensions.remove();
 		}
 		tracked -= dropped;
 		return dropped;

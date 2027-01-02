@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,6 +42,13 @@ class ClaimArbiterTest {
 	private static final ClaimArbiter POLICY = new ClaimArbiter(2, 12);
 
 	@Test
+	void aZeroLimitIsRefused() {
+		assertThrows(IllegalArgumentException.class, () -> new ClaimArbiter(0, 12));
+		assertThrows(IllegalArgumentException.class, () -> new ClaimArbiter(2, 0));
+		new ClaimArbiter(1, 1);
+	}
+
+	@Test
 	void ranksBySquaredBlockDistanceNotChunkOrAxisDistance() {
 		var diagonal = claimant(FIRST, FIRST, 11, 11);
 		var axis = claimant(SECOND, SECOND, 12, 8);
@@ -58,7 +66,7 @@ class ClaimArbiterTest {
 	}
 
 	@Test
-	void closeButUnequalDistancesDoNotUseUuidEvenIfDoubleScoresTie() {
+	void closeButUnequalDistancesAreOrderedByPositionNotByUuid() {
 		var farther = claimant(FIRST, FIRST, Math.nextUp(8.0), 9);
 		var closer = claimant(SECOND, SECOND, 8, 9);
 
@@ -271,6 +279,76 @@ class ClaimArbiterTest {
 
 	private static Claimant claimant(UUID session, UUID player, double x, double z) {
 		return new Claimant(session, player, new Position(WORLD, x, z), 1, true, true);
+	}
+
+	@Test
+	void aZeroRadiusIsAcceptedAndANegativeOneIsRefused() {
+		assertEquals(0, new Claimant(FIRST, FIRST, new Position(WORLD, 0, 0), 0, true, true).radius());
+		assertThrows(IllegalArgumentException.class,
+				() -> new Claimant(FIRST, FIRST, new Position(WORLD, 0, 0), -1, true, true));
+	}
+
+	@Test
+	void aViewWithoutAwayEvidenceAnswersNo() {
+		View plain = new View() {
+			@Override
+			public TransferUnit completeUnit(Identifier dimension, ChunkPos member) { return SINGLE; }
+
+			@Override
+			public State state(Identifier dimension, ChunkPos chunk) { return FREE; }
+
+			@Override
+			public Position ownerPosition(UUID sessionId) { return null; }
+
+			@Override
+			public boolean caughtUp(UUID sessionId, TransferUnit unit) { return true; }
+		};
+		assertFalse(plain.awayClaimable(FIRST, SINGLE));
+	}
+
+	@Test
+	void theEarlierOfTwoIdenticalClaimantsKeepsThePlace() {
+		var first = new Claimant(FIRST, FIRST, new Position(WORLD, 8, 8), 1, true, true);
+		var second = new Claimant(SECOND, FIRST, new Position(WORLD, 8, 8), 1, true, true);
+		assertEquals(List.of(FIRST, SECOND), ranked(freeView(), first, second));
+		assertEquals(FIRST, POLICY.winner(WORLD, CENTER, freeView(), List.of(first, second)).destinationSessionId());
+	}
+
+	@Test
+	void aPositionAtTheChunkCoordinateEdgesIsAcceptedAndOneBeyondIsRefused() {
+		double highest = 16.0 * Integer.MAX_VALUE;
+		double lowest = 16.0 * Integer.MIN_VALUE;
+		assertEquals(highest, new Position(WORLD, highest, lowest).x());
+		assertEquals(lowest, new Position(WORLD, highest, lowest).z());
+		assertThrows(IllegalArgumentException.class, () -> new Position(WORLD, highest + 16, 0));
+		assertThrows(IllegalArgumentException.class, () -> new Position(WORLD, 0, lowest - 16));
+	}
+
+	@Test
+	void aPositionWestOfTheMemberMeasuresItsDistanceToTheWest() {
+		assertEquals(8L, ClaimArbiter.chunkDistance(new ChunkPos(3, 0), new Position(WORLD, -80, 0)));
+		assertEquals(3L, ClaimArbiter.chunkDistance(new ChunkPos(0, -2), new Position(WORLD, 0, 16)));
+	}
+
+	@Test
+	void anExactTieIsBrokenByTheCentreOnEitherAxisNotByTheChunkCorner() {
+		// Both claimants are 20 blocks from the centre of chunk (0,0), so their doubles are exactly equal and the exact
+		// arithmetic decides. One sits on the centre column, the other 12 blocks east and 16 north: only the exact x
+		// offset tells them apart, and it must say the centre column is nearer. The second pair mirrors the axes.
+		var column = claimant(FIRST, SECOND, 8, 28);
+		var diagonal = claimant(SECOND, FIRST, 20, 24);
+		assertEquals(List.of(SECOND, FIRST), ranked(freeView(), column, diagonal));
+
+		var row = claimant(FIRST, SECOND, 28, 8);
+		var mirrored = claimant(SECOND, FIRST, 24, 20);
+		assertEquals(List.of(SECOND, FIRST), ranked(freeView(), row, mirrored));
+	}
+
+	@Test
+	void theChunkCentreIsEightBlocksInFromItsCorner() {
+		var west = new Claimant(FIRST, FIRST, new Position(WORLD, -8, 8), 1, true, true);
+		var centre = new Claimant(SECOND, SECOND, new Position(WORLD, 8, 8), 1, true, true);
+		assertEquals(List.of(SECOND, FIRST), ranked(freeView(), west, centre));
 	}
 
 	private static View freeView() {

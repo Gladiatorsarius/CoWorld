@@ -128,4 +128,13 @@ class ServerChunkVersionsTest {
 		assertTrue(versions.boundary(null).isEmpty());
 		assertFalse(versions.drop(null));
 	}
+
+	@Test
+	void anAnchorAtTheFirstTickIsAccepted() {
+		var versions = new ServerChunkVersions();
+
+		assertTrue(versions.anchor(CHUNK, 0L, 0L), "an anchor at tick zero and version zero was refused");
+		assertEquals(new ServerChunkVersions.Boundary(0L, 0L), versions.boundary(CHUNK).orElseThrow());
+	}
+
 }

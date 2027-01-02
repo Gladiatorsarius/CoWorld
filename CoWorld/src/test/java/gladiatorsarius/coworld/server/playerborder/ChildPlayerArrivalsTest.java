@@ -55,6 +55,20 @@ class ChildPlayerArrivalsTest {
 		assertEquals(0, arrivals.waiting());
 	}
 
+	@Test
+	void waitingCountsWhatHasNotBeenTakenAndClearDropsIt() {
+		var arrivals = new ChildPlayerArrivals();
+		arrivals.arrived(transfer(1L));
+		arrivals.arrived(transfer(2L));
+
+		assertEquals(2, arrivals.waiting());
+
+		arrivals.clear();
+
+		assertEquals(0, arrivals.waiting(), "a cleared table still reports arrivals");
+		assertTrue(arrivals.take(state -> Optional.of("player")).isEmpty(), "a cleared arrival still made a player");
+	}
+
 	private static PlayerStatePackets.Transfer transfer(long tick) {
 		return new PlayerStatePackets.Transfer(PLAYER, SESSION, tick,
 			Identifier.withDefaultNamespace("overworld"), 0.0, 0.0, 0.0, 1L, false, new byte[] {1}, new byte[] {2});

@@ -82,9 +82,10 @@ public final class WorldTransferHandoff {
 	/** Give back the allowance an answer did not use, so the bytes it left do not wait for the next second. */
 	public void returnUnspent(UUID sessionId, int bytes) {
 		Objects.requireNonNull(sessionId, "session id");
-		if (bytes <= 0) return;
 		TokenBucket bucket = budgets.get(sessionId);
-		if (bucket != null) bucket.refund(bytes);
+		// Nothing is given back for a count that is zero or negative: the bucket refuses a negative refund and a zero
+		// one would not change it, so clamping is the whole rule rather than a guard in front of it.
+		if (bucket != null) bucket.refund(Math.max(0, bytes));
 	}
 
 	/**

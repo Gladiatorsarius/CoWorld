@@ -47,7 +47,8 @@ public final class CycleRelay {
 		} finally {
 			body.release();
 		}
-		if (compressed.length + 1 > SubServerLink.MAX_FRAME_BYTES) {
+		// The frame is this body plus its tag byte, so a body at the bound or past it cannot fit one.
+		if (compressed.length >= SubServerLink.MAX_FRAME_BYTES) {
 			throw new IllegalArgumentException("cycle does not fit a link frame");
 		}
 		byte[] frame = new byte[compressed.length + 1];

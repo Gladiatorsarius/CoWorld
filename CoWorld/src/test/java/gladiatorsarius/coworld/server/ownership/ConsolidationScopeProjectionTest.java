@@ -335,4 +335,14 @@ class ConsolidationScopeProjectionTest {
     private static HeldMember held(long generation) {
         return new HeldMember(new Ownership(SOURCE, generation), null);
     }
+
+    @Test
+    void tickZeroIsARealTickAndComposes() {
+        var frontier = single(7, 31, chunk(A));
+
+        var result = ConsolidationScopeProjection.compose(unit(A), Map.of(A, held(7)),
+                Map.of(SOURCE, cycles(Map.of(FIRST, frontier), Set.of())), null, 0);
+
+        assertTrue(result.isPresent(), "tick zero was refused as if it were a negative tick");
+    }
 }

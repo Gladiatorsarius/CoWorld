@@ -44,7 +44,6 @@ class ConsolidationCancellationWorkTest {
             REMOTE, new Ownership(SOURCE, 1));
     private static final long GRANTED = 20;
     private static final long DEADLINE = 30;
-    private static final long EPOCH = 42;
 
     @Test
     void expiryBeforeAnyExposureReleasesWithoutCancellationWork() {
@@ -88,7 +87,6 @@ class ConsolidationCancellationWorkTest {
 
         assertSame(firstDispatch, retry);
         assertSame(endpoint, retry.endpoint());
-        assertSame(endpoint.binding(), retry.endpoint().binding());
         assertEquals(2, fixture.reservedMembers(DEADLINE + 20));
     }
 
@@ -98,7 +96,7 @@ class ConsolidationCancellationWorkTest {
         var group = fixture.begin();
         var remote = fixture.expose(group, SOURCE);
         var local = fixture.expose(group, INSTANCE);
-        var copied = new Endpoint(group, remote.source(), remote.binding());
+        var copied = new Endpoint(group, remote.source());
         var suppressed = new CancelEvidence.Suppressed();
         assertTrue(fixture.work.expire(DEADLINE));
         var localWork = fixture.work.pending().stream().filter(work -> work.endpoint() == local)
@@ -179,7 +177,7 @@ class ConsolidationCancellationWorkTest {
         }
 
         private Endpoint expose(Group group, Owner source) {
-            return ledger.exposeConsolidationAttempt(group, source, EPOCH, GRANTED + 2).orElseThrow();
+            return ledger.exposeConsolidationAttempt(group, source, GRANTED + 2).orElseThrow();
         }
 
         private long reservedMembers(long now) {
@@ -192,5 +190,55 @@ class ConsolidationCancellationWorkTest {
         var chunk = new CompletedCycles.Chunk(WORLD.toString(), pos.x(), pos.z());
         return new Scope(Map.of(history, new CompletedCycles.Frontier(generation, 5,
                 Map.of(chunk, new CompletedCycles.Boundary(5, 0)), Set.of())), Set.of());
+    }
+
+    @Test
+    void anEndpointOfAnotherWorksHoldIsNotCancelledThroughThisOne() {
+        var fixture = new Fixture();
+        var group = fixture.begin();
+        fixture.expose(group, SOURCE);
+        var suppressed = new CancelEvidence.Suppressed();
+        assertTrue(fixture.work.expire(DEADLINE));
+        var pendingBefore = List.copyOf(fixture.work.pending());
+
+        // A second, disjoint hold on the same ledger: the offer is a one-chunk unit, as in the fixture above, and the
+        // hold covers a two-chunk unit of its own.
+        var ledger = fixture.ledger;
+        var otherLocal = new ChunkPos(9, 9);
+        var otherRemote = new ChunkPos(10, 10);
+        var otherOfferUnit = new TransferUnit(WORLD, Set.of(otherRemote));
+        var otherHoldUnit = new TransferUnit(WORLD, Set.of(otherLocal, otherRemote));
+        var otherOwner = new SubServer(new UUID(0, 9));
+        var otherHistory = new History(WORLD.toString(), new UUID(0, 10));
+        var otherOffer = ledger.offer(otherOfferUnit, INSTANCE, otherOwner, 0)
+                .orElseThrow(() -> new IllegalStateException("offer"));
+        var otherReady = new Boundary(Map.of(otherRemote, new Frontier(4, 5)));
+        var otherFinal = new FinalState(Map.of(otherRemote, 4L), new Boundary(Map.of(otherRemote, new Frontier(5, 5))),
+                new UUID(0, 11));
+        assertTrue(ledger.ready(otherOffer, otherOwner, otherReady, 0), "ready");
+        assertTrue(ledger.requestStop(otherOffer, true, 0), "requestStop");
+        assertTrue(ledger.sourceStopped(otherOffer, INSTANCE, otherFinal, 0), "sourceStopped");
+        assertTrue(ledger.destinationInstalled(otherOffer, otherOwner, otherFinal, 0).isPresent(), "installed");
+        var otherHold = ledger.reserveConsolidation(otherHoldUnit,
+                Map.of(otherLocal, new Ownership(INSTANCE, 0), otherRemote, new Ownership(otherOwner, 1)), GRANTED)
+                .orElseThrow(() -> new IllegalStateException("reserve"));
+        var otherReadiness = ledger.bindConsolidationReadiness(otherHold)
+                .orElseThrow(() -> new IllegalStateException("bind"));
+        var otherHistories = Map.of(otherHistory, new HistoryBoundary(1, 5, Map.of(otherRemote, 5L)));
+        assertTrue(otherReadiness.recordPrepared(new Receipt(
+                new Observation(otherHold, otherOwner, otherHistories),
+                new Observation(otherHold, otherOwner, otherHistories))), "prepared");
+        var otherGroup = ledger.beginConsolidation(otherHold,
+                Map.of(INSTANCE, scope(otherHistory, otherLocal, 0), otherOwner, scope(otherHistory, otherRemote, 1)),
+                GRANTED + 1).orElseThrow(() -> new IllegalStateException("begin"));
+        var otherEndpoint = ledger.exposeConsolidationAttempt(otherGroup, INSTANCE, GRANTED + 2)
+                .orElseThrow(() -> new IllegalStateException("expose"));
+        var otherWork = new ConsolidationCancellationWork(ledger, otherHold);
+        assertTrue(otherWork.expire(DEADLINE), "the second work did not reach its deadline");
+
+        assertFalse(fixture.work.recordCanceled(otherEndpoint, INSTANCE, suppressed),
+                "a cancellation for another work's hold was accepted through this one");
+        assertEquals(pendingBefore, fixture.work.pending(),
+                "the refused cancellation changed this work's pending list");
     }
 }

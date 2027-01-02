@@ -236,4 +236,13 @@ class LiveClaimFactsTest {
         return new LiveClaimFacts(standing, sessions, readiness, session -> 8, session -> true,
             OffloadLevel.MAXIMUM, session -> true);
     }
+
+    @Test
+    void aReachOfZeroIsAllowedAndClaimsNothing() {
+        var manager = new gladiatorsarius.coworld.server.handshake.SessionManager(2);
+
+        var reach = LiveClaimFacts.effective(manager, 0);
+
+        assertEquals(0, reach.radiusOf(OTHER), "a configured reach of zero was refused or answered something");
+    }
 }

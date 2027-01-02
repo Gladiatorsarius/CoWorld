@@ -92,14 +92,18 @@ public final class SessionChunkSets {
 			offeredUnits.add(position);
 		}
 		int reach = Math.max(ownershipRadius, viewRadius);
-		for (int dx = -reach; dx <= reach; dx++) {
-			for (int dz = -reach; dz <= reach; dz++) {
-				var position = new ChunkPos(center.x() + dx, center.z() + dz);
+		int originX = center.x();
+		int originZ = center.z();
+		for (int x = originX - reach; x <= originX + reach; x++) {
+			for (int z = originZ - reach; z <= originZ + reach; z++) {
+				var position = new ChunkPos(x, z);
 				if (offered.contains(position)) continue; // A unit being prepared is offered once, first.
-				boolean inOwnership = Math.max(Math.abs(dx), Math.abs(dz)) <= ownershipRadius;
-				if (inOwnership && owners.ownerSessionOf(dimension, position).filter(session::equals).isPresent()) {
+				// A square, not a circle: the further of the two offsets is what puts a chunk in the radius.
+				int distance = Math.max(Math.abs(x - originX), Math.abs(z - originZ));
+				if (distance <= ownershipRadius
+						&& owners.ownerSessionOf(dimension, position).filter(session::equals).isPresent()) {
 					ownership.add(position);
-				} else if (Math.max(Math.abs(dx), Math.abs(dz)) <= viewRadius) {
+				} else if (distance <= viewRadius) {
 					view.add(position);
 				}
 			}

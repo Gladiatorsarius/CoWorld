@@ -36,7 +36,7 @@ final class ConsolidationAttempts {
 
     record Source(Id id, Offer offer, Map<History, CompletedCycles.Frontier> histories) {}
     record Group(Id id, ConsolidationHold hold, long grantedAt, Map<Owner, Source> sources, Ownership destination) {}
-    record Endpoint(Group group, Source source, StopAttemptBinding binding) {}
+    record Endpoint(Group group, Source source) {}
     record Cancellation(Endpoint endpoint, Abort abort) {}
 
     record Stopped(FinalState state, Map<History, Long> historyTicks) {}

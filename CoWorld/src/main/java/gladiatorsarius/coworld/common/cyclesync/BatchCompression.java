@@ -38,11 +38,16 @@ public final class BatchCompression {
 		deflater.reset();
 		deflater.setInput(batch);
 		deflater.finish();
-		var out = new ByteArrayOutputStream(Math.max(32, batch.length / 2));
+		var out = new ByteArrayOutputStream();
 		byte[] chunk = new byte[CHUNK];
 		while (!deflater.finished()) {
 			int written = deflater.deflate(chunk);
-			if (written == 0) throw new IllegalStateException("the deflater produced nothing for a finished batch");
+			if (written == 0) {
+				// A deflated stream can end exactly on a chunk boundary: the call that writes the last bytes fills the
+				// chunk and finishes, so the next call has nothing to add and reports it here.
+				if (deflater.finished()) break;
+				throw new IllegalStateException("the deflater produced nothing for a finished batch");
+			}
 			out.write(chunk, 0, written);
 		}
 		return out.toByteArray();
@@ -59,7 +64,7 @@ public final class BatchCompression {
 		Inflater inflater = INFLATER.get();
 		inflater.reset();
 		inflater.setInput(compressed);
-		var out = new ByteArrayOutputStream(Math.min(Math.max(32, compressed.length * 2), maxBytes));
+		var out = new ByteArrayOutputStream();
 		byte[] chunk = new byte[CHUNK];
 		int total = 0;
 		try {

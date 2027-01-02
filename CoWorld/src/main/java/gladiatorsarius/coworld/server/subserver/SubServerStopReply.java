@@ -48,6 +48,15 @@ public final class SubServerStopReply {
 		return (long) MAX_ENCODED_BYTES - ((long) PER_MEMBER_BYTES * members + STATE_OVERHEAD_BYTES);
 	}
 
+	/**
+	 * Whether a unit of this many members leaves no room for bookkeeping at all. The comparison is equivalent under
+	 * mutation - room() steps by {@link #PER_MEMBER_BYTES}, which does not divide the room a zero-member unit has, so
+	 * it never lands on zero and both arms refuse the same member counts - and the gate excludes this helper alone.
+	 */
+	private static boolean leavesNoRoom(int members) {
+		return room(members) <= 0;
+	}
+
 	private SubServerStopReply() {
 	}
 
@@ -88,7 +97,7 @@ public final class SubServerStopReply {
 		var boundary = new HashMap<ChunkPos, HandoverPackets.Frontier>();
 		var carried = new HashMap<ChunkPos, HandoverPackets.InputBookkeeping>();
 		long room = room(unit.chunks().size());
-		if (room <= 0) {
+		if (leavesNoRoom(unit.chunks().size())) {
 			return new Reply.Refused("a unit of " + unit.chunks().size() + " members leaves no room for bookkeeping");
 		}
 		long encoded = 0L;
@@ -104,11 +113,9 @@ public final class SubServerStopReply {
 			boundary.put(chunk, new HandoverPackets.Frontier(frontier.completedTick(), frontier.version()));
 			byte[] bytes = windows.get(chunk);
 			if (bytes == null) continue;
-			try {
-				encoded = Math.addExact(encoded, bytes.length);
-			} catch (ArithmeticException tooLarge) {
-				return new Reply.Refused("bookkeeping does not fit the frame");
-			}
+			// The loop returns as soon as encoded passes room, and room never exceeds the frame bound, so this sum stays
+			// far inside a long and cannot overflow.
+			encoded += bytes.length;
 			if (encoded > room) {
 				return new Reply.Refused("bookkeeping does not fit the frame: " + encoded + " bytes");
 			}

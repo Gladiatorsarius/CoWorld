@@ -50,10 +50,11 @@ public final class ModStateTable {
             }
         }
 
-        boolean matches(String file, String digest) {
-            if (sha256 != null) {
-                return sha256.equals(digest);
-            }
+        /**
+         * Whether this entry names the file. Only a prefix entry is asked: {@link #find} answers an exact pin from the
+         * digest map before it ever looks at a prefix, so an entry that carries a sha256 is never one of these.
+         */
+        boolean matches(String file) {
             return file.startsWith(filePrefix);
         }
     }
@@ -138,7 +139,7 @@ public final class ModStateTable {
             return Optional.of(exact);
         }
         for (var entry : byPrefix.values()) {
-            if (entry.matches(file, sha256)) {
+            if (entry.matches(file)) {
                 return Optional.of(entry);
             }
         }

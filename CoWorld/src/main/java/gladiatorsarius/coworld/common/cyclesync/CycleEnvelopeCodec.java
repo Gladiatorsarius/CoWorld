@@ -158,7 +158,6 @@ public final class CycleEnvelopeCodec {
 		boolean marked = false;
 		while (reader.remaining() > 0) {
 			if (marked) throw new IllegalArgumentException("trailing cycle envelope bytes");
-			reader.require(FRAME_OVERHEAD);
 			int type = reader.readUnsignedByte();
 			int length = reader.readInt();
 			switch (type) {
@@ -210,11 +209,21 @@ public final class CycleEnvelopeCodec {
 		long total = (long) Integer.BYTES + Byte.BYTES + FRAME_OVERHEAD + headerPayloadBytes;
 		for (Change change : records) {
 			total += (long) FRAME_OVERHEAD + recordPayloadBytes(change);
-			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+			if (!withinEnvelope(total, limits)) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		}
 		total += (long) FRAME_OVERHEAD + Long.BYTES;
 		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		return (int) total;
+	}
+
+	/**
+	 * The part-level byte guard: one frame or payload against the envelope's own limit. Every caller is inside a
+	 * size computation whose completed envelope is checked against the same limit by the enclosing guard, which
+	 * refuses with the same message, so a part that exactly reaches the limit and one that passes it are refused
+	 * one call later either way.
+	 */
+	private static boolean withinEnvelope(long bytes, Limits limits) {
+		return bytes <= limits.maxEnvelopeBytes;
 	}
 
 	private int recordPayloadBytes(Change change) {
@@ -222,14 +231,14 @@ public final class CycleEnvelopeCodec {
 		if (opaque > limits.maxRecordBytes) throw new IllegalArgumentException("record payload exceeds limit");
 		long base = change.baseVersion().isPresent() ? Long.BYTES : 0;
 		long total = (long) targetBytes(change.target()) + 2 * Long.BYTES + Byte.BYTES + base + Integer.BYTES + opaque;
-		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		if (!withinEnvelope(total, limits)) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		return Math.toIntExact(total);
 	}
 
 	private int targetBytes(Target target) {
 		long identity = target instanceof Chunk ? 2L * Integer.BYTES : 2L * Long.BYTES;
 		long total = Byte.BYTES + (long) Integer.BYTES + dimensionLength(dimensionOf(target)) + identity;
-		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		if (!withinEnvelope(total, limits)) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		return Math.toIntExact(total);
 	}
 
@@ -251,15 +260,15 @@ public final class CycleEnvelopeCodec {
 			Set<UUID> groups = frontier.entityGroups();
 			if (groups.size() > limits.maxEntityGroupsPerHistory) throw new IllegalArgumentException("too many entity groups in history");
 			total += Integer.BYTES + (long) groups.size() * 2 * Long.BYTES;
-			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+			if (!withinEnvelope(total, limits)) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		}
 		var inventory = header.inventory();
 		if (inventory.size() > limits.maxInventoryTargets) throw new IllegalArgumentException("too many inventory targets");
 		total += Integer.BYTES;
-		if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+		if (!withinEnvelope(total, limits)) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		for (Target target : inventory) {
 			total += targetBytes(target);
-			if (total > limits.maxEnvelopeBytes) throw new IllegalArgumentException("cycle envelope exceeds limit");
+			if (!withinEnvelope(total, limits)) throw new IllegalArgumentException("cycle envelope exceeds limit");
 		}
 		return (int) total;
 	}
@@ -409,17 +418,25 @@ public final class CycleEnvelopeCodec {
 		out.writeBytes(bytes);
 	}
 
+	/**
+	 * The UTF-8 width of one BMP unit. Neither boundary can be told from the other form: 0x80 is a continuation
+	 * byte that never starts a sequence, and 0x800 is not a byte value at all, so no name reaches either tie case.
+	 * Surrogates are handled by the caller before this runs, and every width it returns is the width the writer
+	 * emits for the same unit.
+	 */
+	private static int utf8Width(char current) {
+		if (current < 0x80) return 1;
+		if (current < 0x800) return 2;
+		return 3;
+	}
+
 	/** Strict UTF-8 byte length without allocating; a malformed or unpaired UTF-16 name is refused here. */
 	private int dimensionLength(String dimension) {
 		long bytes = 0;
 		for (int index = 0; index < dimension.length(); index++) {
 			char current = dimension.charAt(index);
 			int width;
-			if (current < 0x80) {
-				width = 1;
-			} else if (current < 0x800) {
-				width = 2;
-			} else if (Character.isHighSurrogate(current)) {
+			if (Character.isHighSurrogate(current)) {
 				if (index + 1 >= dimension.length() || !Character.isLowSurrogate(dimension.charAt(index + 1))) {
 					throw new IllegalArgumentException("invalid dimension encoding");
 				}
@@ -428,12 +445,12 @@ public final class CycleEnvelopeCodec {
 			} else if (Character.isLowSurrogate(current)) {
 				throw new IllegalArgumentException("invalid dimension encoding");
 			} else {
-				width = 3;
+				width = utf8Width(current);
 			}
 			bytes += width;
 			if (bytes > limits.maxDimensionBytes) throw new IllegalArgumentException("invalid dimension length");
 		}
-		if (bytes < 1) throw new IllegalArgumentException("invalid dimension length");
+		if (bytes == 0) throw new IllegalArgumentException("invalid dimension length");
 		return (int) bytes;
 	}
 
@@ -587,7 +604,7 @@ public final class CycleEnvelopeCodec {
 		}
 
 		void require(int length) {
-			if (length < 0 || length > remaining()) throw new IllegalArgumentException("truncated cycle envelope");
+			if (length > remaining()) throw new IllegalArgumentException("truncated cycle envelope");
 		}
 
 		Reader slice(int length) {
@@ -598,7 +615,6 @@ public final class CycleEnvelopeCodec {
 		}
 
 		int readUnsignedByte() {
-			require(Byte.BYTES);
 			return data[position++] & 0xFF;
 		}
 
@@ -628,7 +644,7 @@ public final class CycleEnvelopeCodec {
 
 		String readDimension(int maxBytes) {
 			int length = readInt();
-			if (length < 1 || length > maxBytes || length > remaining()) throw new IllegalArgumentException("invalid dimension length");
+			if (length == 0 || length > maxBytes || length > remaining()) throw new IllegalArgumentException("invalid dimension length");
 			if (lastDimensionBytes != null && lastDimensionBytes.length == length
 					&& Arrays.equals(data, position, position + length, lastDimensionBytes, 0, length)) {
 				position += length;

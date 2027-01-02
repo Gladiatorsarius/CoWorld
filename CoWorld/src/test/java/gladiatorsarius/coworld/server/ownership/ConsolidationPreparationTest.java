@@ -132,4 +132,14 @@ class ConsolidationPreparationTest {
     private static TransferUnit unit(ChunkPos chunk) {
         return new TransferUnit(WORLD, Set.of(chunk));
     }
+
+    @Test
+    void tickZeroIsARealTickForAPreparation() {
+        var hold = holdOfBoth();
+        var preparation = new ConsolidationPreparation(ledger);
+
+        var receipt = preparation.record(hold, ALICE, prepared(2, A, 2L, B, 2L), applied(2, 2), 0);
+
+        assertTrue(receipt.isPresent(), "a preparation at tick zero was refused as if it were a negative tick");
+    }
 }

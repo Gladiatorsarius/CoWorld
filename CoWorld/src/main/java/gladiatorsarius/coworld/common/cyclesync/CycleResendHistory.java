@@ -55,7 +55,7 @@ public final class CycleResendHistory {
 	public Optional<List<Batch>> resend(long first, long last, long realTick) {
 		if (first < 1 || last < first) throw new IllegalArgumentException("invalid resend range");
 		advanceClock(realTick);
-		if (last - first >= retained.size() || !retained.containsKey(first) || !retained.containsKey(last)) return Optional.empty();
+		if (!retained.containsKey(first) || !retained.containsKey(last)) return Optional.empty();
 		var batches = new ArrayList<Batch>();
 		long expected = first;
 		for (Batch batch : retained.subMap(first, true, last, true).values()) {

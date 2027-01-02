@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.server.arbitration;
 import static gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer.INSTANCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -297,6 +298,107 @@ class LedgerBackedArbitrationTest {
         var offer = reserve(BOB);
 
         assertFalse(wrong.recheck(A, sample(100), offer));
+    }
+
+    @Test
+    void aSampleAtTickZeroIsRanked() {
+        assertEquals(2, adapter.rank(B, sample(0)).size());
+        assertThrows(IllegalArgumentException.class, () -> sample(-1));
+    }
+
+    @Test
+    void aMemberBeyondTheBandIndexIsRefusedOnBothPaths() {
+        var offer = reserve(BOB);
+        var unrepresentable = new ChunkPos(Integer.MAX_VALUE, 0);
+
+        assertTrue(adapter.rank(unrepresentable, sample(100)).isEmpty());
+        assertFalse(adapter.recheck(unrepresentable, sample(100), offer));
+    }
+
+    @Test
+    void aComponentOfExactlyTheLargestAllowedSizeIsMeasured() {
+        var small = new LedgerBackedArbitration(DIMENSION, graph, ledger, new ClaimArbiter(2, 12));
+        assertEquals(2, small.rank(B, sample(100)).size());
+
+        var offer = ledger.offer(UNIT, INSTANCE, BOB, 100).orElseThrow();
+        assertTrue(ledger.ready(offer, BOB, READY, 101));
+        assertTrue(small.recheck(A, sample(101), offer));
+    }
+
+    @Test
+    void aSampleWhoseCandidatesOmitTheChosenDestinationIsRefused() {
+        var offer = reserve(BOB);
+        var onlyAlice = new Sample(101, UNIT, FREE, Map.of(), List.of(NEAR), readySessions());
+
+        assertFalse(adapter.recheck(A, onlyAlice, offer));
+    }
+
+    @Test
+    void aMissingMemberIsAProgrammingErrorOnBothPaths() {
+        var offer = reserve(BOB);
+
+        assertThrows(NullPointerException.class, () -> adapter.rank(null, sample(100)));
+        assertThrows(NullPointerException.class, () -> adapter.recheck(null, sample(100), offer));
+    }
+
+    @Test
+    void aSampleAtTickZeroCanStillRecheck() {
+        var offer = ledger.offer(UNIT, INSTANCE, BOB, 0).orElseThrow();
+        assertTrue(ledger.ready(offer, BOB, READY, 0));
+
+        assertTrue(adapter.recheck(A, sample(0), offer));
+        assertThrows(IllegalArgumentException.class, () -> sample(-1));
+    }
+
+    @Test
+    void aGenerationTheLedgerNoLongerHoldsCannotBeProjected() {
+        refreshWest(TRANSFERRED, false);
+        var offer = ledger.offer(WEST_ONLY, INSTANCE, BOB, 103).orElseThrow();
+        var ready = new OwnershipLedger.Boundary(Map.of(A, new Frontier(0, 0)));
+        assertTrue(ledger.ready(offer, BOB, ready, 104));
+        var stale = new Sample(104, WEST_ONLY, Map.of(A, new MemberSample(TRANSFERRED, false)),
+            Map.of(), List.of(FAR, NEAR), readySessions());
+
+        assertFalse(adapter.recheck(A, stale, offer));
+    }
+
+    @Test
+    void anAwayClaimIsHonouredOnlyWhenTheSampleSaysSo() {
+        var offer = reserve(BOB);
+        var away = claimant(BOB, 100, true);
+        var withAway = new Sample(101, UNIT, FREE, Map.of(), List.of(away), readySessions(), Set.of(BOB.sessionId()));
+        var withoutAway = new Sample(101, UNIT, FREE, Map.of(), List.of(away), readySessions(), Set.of());
+
+        assertTrue(adapter.recheck(A, withAway, offer));
+        assertFalse(adapter.recheck(A, withoutAway, offer));
+    }
+
+    @Test
+    void aComponentWithAChunkTheUnitDoesNotHoldIsRefused() {
+        var extra = new ChunkPos(0, 1);
+        var split = new TransferUnit(DIMENSION, Set.of(A, extra));
+        var members = Map.of(A, new MemberSample(FIRST, false), extra, new MemberSample(FIRST, false));
+        var offer = ledger.offer(split, INSTANCE, BOB, 100).orElseThrow();
+        var boundary = new OwnershipLedger.Boundary(Map.of(A, new Frontier(0, 0), extra, new Frontier(0, 0)));
+        assertTrue(ledger.ready(offer, BOB, boundary, 101));
+        var sample = new Sample(101, split, members, Map.of(), List.of(FAR, NEAR), readySessions());
+
+        assertFalse(adapter.recheck(A, sample, offer));
+    }
+
+    @Test
+    void aChunkTheBandIndexCannotHoldIsRefusedOnBothPaths() {
+        var beyond = new ChunkPos((Integer.MAX_VALUE >> 4) + 1, 0);
+        var unit = new TransferUnit(DIMENSION, Set.of(beyond));
+        var members = Map.of(beyond, new MemberSample(FIRST, false));
+        var offer = ledger.offer(unit, INSTANCE, BOB, 100).orElseThrow();
+        var boundary = new OwnershipLedger.Boundary(Map.of(beyond, new Frontier(0, 0)));
+        assertTrue(ledger.ready(offer, BOB, boundary, 101));
+        var near = claimant(BOB, 16.0 * ((Integer.MAX_VALUE >> 4) + 1) + 8, true);
+        var sample = new Sample(101, unit, members, Map.of(), List.of(near), readySessions());
+
+        assertTrue(adapter.rank(beyond, sample).isEmpty());
+        assertFalse(adapter.recheck(beyond, sample, offer));
     }
 
     private static Map<UUID, Position> farSourcePosition() {

@@ -3,6 +3,7 @@ package gladiatorsarius.coworld.common.cyclesync;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 
@@ -649,4 +650,144 @@ class CompletedCyclesTest {
 		assertArrayEquals(change.encodedPayload(), change.encoded(), "and the copy is the same payload");
 		assertEquals(3, change.length(), "the size comes from the same array without copying it");
 	}
+
+	@Test
+	void aBoundaryAtTheFirstVersionIsAllowed() {
+		var boundary = new Boundary(0, 0);
+
+		assertEquals(0, boundary.version(), "a boundary at version zero is not negative");
+		assertEquals(0, boundary.lastAppliedInput());
+	}
+
+	@Test
+	void aFrontierAtTheFirstGenerationAndTickIsAllowed() {
+		var frontier = new Frontier(0, 0, Map.of(A, new Boundary(0, 0)), Set.of());
+
+		assertEquals(0, frontier.generation(), "a frontier at generation zero is not negative");
+		assertEquals(0, frontier.tick());
+	}
+
+	@Test
+	void aChangeAtTheFirstGenerationAndTickIsAllowed() {
+		var change = new Change(A, 0, 0, OptionalLong.of(0), new byte[] {1});
+
+		assertEquals(0, change.generation(), "a change at generation zero is not negative");
+		assertEquals(0, change.tick());
+	}
+
+
+	@Test
+	void aRequiredRecordThatCannotFitAfterAnInstallStillAsksForASnapshot() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 8, 2, 16);
+		cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 101);
+		cycles.offerFinalMarker(SESSION, 1);
+		assertTrue(cycles.noteInstalled(cycles.ready().orElseThrow()));
+		assertEquals(1, cycles.installedSequence());
+		cycles.offerHeader(SESSION, header(2, 12, 5, 6, Set.of(A)), 102);
+
+		assertEquals(Admission.SNAPSHOT_REQUIRED,
+			cycles.offerRecord(SESSION, 2, new Change(A, 7, 12, 4, new byte[9])),
+			"the very next cycle after an install must ask for a snapshot, not a fuller buffer");
+	}
+
+
+	@Test
+	void anAdvertisedHeartbeatIsTheReferenceWhileASnapshotIsNeeded() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 2, 7);
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 104));
+		assertEquals(1, cycles.advertised().orElseThrow().sequence());
+
+		assertEquals(Admission.INVALID, cycles.offerHeader(SESSION, header(2, 12, 5, 6, Set.of()), 105),
+			"a header one version past the advertised heartbeat was admitted while a snapshot is needed");
+	}
+
+
+	@Test
+	void aHeaderAtTheAdvertisedSequenceIsMeasuredAgainstWhatWasInstalled() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 2, 7);
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 104));
+
+		// The same sequence as the advertised heartbeat, carrying the change that heartbeat did not: it steps one
+		// version from what was installed, which is a whole sequence away, not zero.
+		assertEquals(Admission.SNAPSHOT_REQUIRED,
+			cycles.offerHeader(SESSION, header(1, 11, 5, 6, Set.of(A)), 105),
+			"a header at the advertised sequence was compared with itself instead of with what was installed");
+	}
+
+
+
+	@Test
+	void theBytesOfEveryBufferedCycleAreCountedTowardsTheNextOne() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 1024, 16);
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 101));
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(2, 12, 4, 6, Set.of()), 102));
+
+		assertEquals(Admission.ADVANCED_UNBUFFERED,
+			cycles.offerHeader(SESSION, header(3, 13, 4, 6, Set.of()), 103),
+			"a third cycle was buffered past the buffer's own byte bound");
+	}
+
+	@Test
+	void aFencedBaselineOverAnInstalledScopeDoesNotRenewTheTimer() {
+		var cycles = receiver();
+		var fence = cycles.beginBaselineFence(1);
+
+		assertTrue(cycles.noteFencedBaselineInstalled(fence, Map.of(HISTORY, frontier(7, 12, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 200));
+		assertTrue(cycles.timedOut(204), "installing a baseline renewed the reclaim timer it must not renew");
+	}
+
+
+	@Test
+	void theBytesOfEveryBufferedRecordAreCountedTowardsTheNextOne() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 1024, 26);
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(1, 11, 5, 6, Set.of(A)), 101));
+		assertEquals(Admission.BUFFERED, cycles.offerRecord(SESSION, 1, record(A, 11, 4, 1)));
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(2, 12, 5, 7, Set.of(B)), 102));
+		assertEquals(Admission.BUFFERED, cycles.offerRecord(SESSION, 2, record(B, 12, 6, 2)));
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(3, 13, 6, 7, Set.of(A)), 103));
+
+		assertEquals(Admission.BUFFER_FULL, cycles.offerRecord(SESSION, 3, record(A, 13, 5, 3)),
+			"a third record was buffered past the buffer's own byte bound");
+	}
+
+	@Test
+	void aBaselineInstallForgetsTheEvidenceOfTheCyclesItReplaced() {
+		var cycles = receiver();
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 101));
+		var fence = cycles.beginBaselineFence(2);
+		assertTrue(cycles.noteFencedBaselineInstalled(fence, Map.of(HISTORY, frontier(7, 12, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 102));
+
+		assertEquals(Admission.INVALID, cycles.offerHeader(SESSION, header(3, 13, 5, 6, Set.of()), 103),
+			"a header was measured against evidence the baseline install had discarded");
+	}
+
+	@Test
+	void aSnapshotRequestForgetsTheEvidenceOfTheCyclesItDropped() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(HISTORY, frontier(7, 10, 4, 6)), Set.of(),
+			NO_ACKNOWLEDGED_INPUTS, 100, 5, 5, 1024, 2);
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(1, 11, 4, 6, Set.of()), 101));
+		assertEquals(Admission.ADVANCED, cycles.offerHeader(SESSION, header(3, 13, 5, 6, Set.of(A)), 102));
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerHeader(SESSION, header(4, 14, 5, 6, Set.of()), 103));
+
+		assertEquals(Admission.SNAPSHOT_REQUIRED, cycles.offerHeader(SESSION, header(2, 12, 5, 6, Set.of()), 104),
+			"a header was measured against evidence the snapshot request had discarded");
+	}
+
+	@Test
+	void aFirstBaselineInstallStartsTheTimer() {
+		var cycles = new CompletedCycles(SESSION, 0, Map.of(), Set.of(), Map.of(), 100, 5, 8, 1024);
+		var fence = cycles.beginBaselineFence(1);
+
+		assertTrue(cycles.noteFencedBaselineInstalled(fence, Map.of(HISTORY, frontier(7, 12, 4, 6)), Set.of(),
+			Map.of(A, 0L, B, 0L), 200));
+		assertFalse(cycles.timedOut(204), "the first baseline install did not start the reclaim timer at its own tick");
+	}
+
 }

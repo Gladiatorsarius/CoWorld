@@ -64,6 +64,12 @@ public final class ChildSidePlayerGameTest {
 		helper.succeed();
 	}
 
+	private static gladiatorsarius.coworld.common.protocol.PlayerPosition position(UUID session, ServerPlayer player,
+			long tick) {
+		return new gladiatorsarius.coworld.common.protocol.PlayerPosition(session, player.getUUID(), tick,
+			player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot());
+	}
+
 	@GameTest(maxTicks = VERDICT_TICKS)
 	public void theChildPublishesWhereItsPlayerIs(GameTestHelper helper) {
 		ServerPlayer source = gladiatorsarius.coworld.server.playerborder.GametestPlayers.unregistered(helper);
@@ -72,11 +78,12 @@ public final class ChildSidePlayerGameTest {
 		child.setPos(12.5, 70.0, -3.25);
 		child.setYRot(45.0f);
 		child.setXRot(-10.0f);
-		var publisher = new ChildPositionPublisher(new UUID(0, 76), child.getUUID());
+		var session = new UUID(0, 76);
+		var publisher = new ChildPositionPublisher(session, child.getUUID());
 		var sent = new java.util.ArrayList<gladiatorsarius.coworld.common.protocol.PlayerPosition>();
 
-		boolean first = publisher.publish(child, 20L, sent::add);
-		boolean again = publisher.publish(child, 20L, sent::add);
+		boolean first = publisher.publish(position(session, child, 20L), sent::add);
+		boolean again = publisher.publish(position(session, child, 20L), sent::add);
 
 		helper.assertTrue(first, "the child's own position was not published");
 		helper.assertTrue(!again, "the child published twice in one tick");

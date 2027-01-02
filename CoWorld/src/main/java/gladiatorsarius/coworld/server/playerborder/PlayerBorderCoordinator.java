@@ -192,13 +192,11 @@ public final class PlayerBorderCoordinator {
 			resync(tick, sample, position, tracked, "uninstalled-transfer");
 			return;
 		}
+		// A completion cannot cancel a standby here: a standby is cancelled by the standby update above, which runs
+		// before the tick is begun, and a teleport predicts nothing at all, so nothing is left for the completion to
+		// cancel.
 		TickCompletion<OwnershipLedger.Owner> completion = tracked.tracker.completeTick(start.simulator(), tick,
 			position, teleport);
-		if (completion.cancelStandby() != null) {
-			tracked.standby = null;
-			CoWorldLog.debug("[playerborder] standby cancelled player={} previous={}", sample.playerId(),
-				name(completion.cancelStandby()));
-		}
 		Transfer<OwnershipLedger.Owner> transfer = completion.transfer();
 		if (transfer == null) return;
 		tracked.owed = transfer;

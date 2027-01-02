@@ -79,6 +79,20 @@ class PlayerStateReadTest {
 		assertThrows(IllegalArgumentException.class, () -> PlayerStateRead.read(transfer(write(player()), withTrailing)));
 	}
 
+	@Test
+	void aCursorStackIsChargedByItsOwnBoundNotByItsLength() {
+		// The accounter charges a string's characters on top of the bytes that carry them, so a stack of many long
+		// strings costs more than its serialized size. This one is under MAX_CURSOR_BYTES and must still read.
+		var cursor = new CompoundTag();
+		for (int i = 0; i < 4; i++) {
+			cursor.putString("s" + i, "a".repeat(60_000));
+		}
+
+		var state = PlayerStateRead.read(transfer(write(player()), write(cursor)));
+
+		assertEquals(60_000, state.cursorStack().getString("s0").orElseThrow().length());
+	}
+
 	private static PlayerStatePackets.Transfer transfer(byte[] savedData, byte[] cursorStack) {
 		return new PlayerStatePackets.Transfer(PLAYER, SESSION, 40L, OVERWORLD, 0.25, -0.5, 0.0, 7L, true, savedData,
 			cursorStack);

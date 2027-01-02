@@ -1,5 +1,7 @@
 package gladiatorsarius.coworld.server.playerborder;
 
+import gladiatorsarius.coworld.logcapture.CapturedLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -42,6 +44,24 @@ class PlayerReleaseOnLiftTest {
 	}
 	private static final UUID SESSION = new UUID(0, 32);
 	private static final UUID OTHER_SESSION = new UUID(0, 33);
+
+	@Test
+	void aReleaseThatCannotBeSentIsReportedAndTheLiftStillHappens() {
+		var asked = new Asked(false);
+		var releases = new PlayerReleaseOnLift((playerId, sessionId) -> {
+			throw new IllegalStateException("the link is gone");
+		}, asked);
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertFalse(releases.lifted(PLAYER, SESSION, PlayerFreeze.Reason.CHILD_GONE));
+			assertEquals(1, capture.lines().size(), "one line about the failed release: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().contains("release did not reach the child"));
+			assertTrue(capture.lines().getFirst().message().contains("the link is gone"));
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+		assertTrue(asked.forgotten.contains(PLAYER), "the ask outlived the freeze it belonged to");
+	}
 
 	@Test
 	void aReplayedReturnStillAsksTheChildToStop() {

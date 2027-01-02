@@ -1,6 +1,7 @@
 package gladiatorsarius.coworld.server.ownership;
 
 import gladiatorsarius.coworld.common.types.TransferUnit;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import gladiatorsarius.coworld.server.config.CoWorldConfig;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.RealServer;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger.ReservationStatus;
@@ -55,5 +56,22 @@ class OwnershipSpineTest {
         var view = spine.ledger().view(UNIT, now);
         return view.members().get(WEST).reservation().map(OwnershipLedger.Reservation.class::cast)
             .filter(reservation -> reservation.offer().equals(offer));
+    }
+
+    @Test
+    void theTickThatRetiresAnAttemptSaysHowManyItRetired() {
+        spine.ledger().offer(UNIT, RealServer.INSTANCE, new SubServer(new UUID(0L, 3L)), 0).orElseThrow();
+        long timeout = config.handoverOfferTimeoutTicks();
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = CapturedLog.attach("CoWorldServer")) {
+            spine.tick(timeout);
+
+            assertEquals(java.util.List.of("INFO [ownership] attempts expired count=1"),
+                capture.lines().stream().map(Object::toString).toList(),
+                "the tick that retired an attempt did not say so: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
     }
 }

@@ -204,4 +204,15 @@ class SubServerOffersTest {
 		assertEquals(ATTEMPT + 1, offers.authorizedAttempt(SESSION, CHUNK, SOURCE_GENERATION).orElseThrow());
 	}
 
+
+	@Test
+	void twoOffersOfOneChunkAtDifferentGenerationsAreNotAnAnswer() {
+		var offers = new SubServerOffers();
+		assertTrue(offers.offer(offer(ATTEMPT, SESSION, SOURCE_GENERATION, CHUNK), SESSION));
+		assertTrue(offers.offer(offer(ATTEMPT + 1, SESSION, SOURCE_GENERATION + 1, CHUNK), SESSION));
+
+		assertTrue(offers.offeredGeneration(SESSION, CHUNK).isEmpty(),
+			"two offers that name different generations for one chunk answered one of them");
+	}
+
 }

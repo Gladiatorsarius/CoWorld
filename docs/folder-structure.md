@@ -187,7 +187,6 @@ server/
 │   ├── LiveClaimFacts.java             # the round's facts from a running server: standing players, sessions, occupancy
 │   ├── SessionReadiness.java           # whether one session holds the unit a claim needs, answered by the sync lane
 │   ├── OwnershipSquare.java            # radius math, TPS reduction, claim clipping
-│   └── StopAttemptBinding.java         # exact ledger offer to typed endpoint stop attempt
 ├── bootstrap/                          # client-server-bootstrap.md, server side
 │   ├── SubServerRegistry.java          # live sub-servers, max_sub_servers cap
 │   └── TpsGuard.java                   # windowed TPS check, radius reduction

@@ -1,9 +1,14 @@
 package gladiatorsarius.coworld.server.playerborder;
 
 import gladiatorsarius.coworld.common.protocol.PlayerStatePackets;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -65,6 +70,90 @@ class PlayerStateReturnTest {
 		});
 
 		assertEquals(List.of(PLAYER), asked, "the player the transfer names was not the one asked for");
+	}
+
+	@Test
+	void aReturnThatInstallsLiftsTheFreezeAndSaysSo() {
+		freeze.freeze(PLAYER, SESSION, 1L);
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
+
+		var outcome = returned.returned(validTransfer(SESSION, 1L),
+			playerId -> Optional.of(new RecordingTarget())).orElseThrow();
+
+		assertEquals(PlayerStateInstall.Result.INSTALLED, outcome.result());
+		assertTrue(outcome.unfrozen(), "a landed return did not lift the freeze");
+		assertFalse(freeze.frozen(PLAYER), "the player is still frozen after a landed return");
+	}
+
+	@Test
+	void aNewSessionAfterAnotherChildIsNotHeldToTheOldRecord() {
+		var secondSession = new UUID(0, 299);
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
+		freeze.freeze(PLAYER, SESSION, 1L);
+		assertEquals(PlayerStateInstall.Result.INSTALLED,
+			returned.returned(validTransfer(SESSION, 1L), playerId -> Optional.of(new RecordingTarget()))
+				.orElseThrow().result());
+
+		freeze.freeze(PLAYER, secondSession, 2L);
+
+		assertEquals(PlayerStateInstall.Result.INSTALLED,
+			returned.returned(validTransfer(secondSession, 1L), playerId -> Optional.of(new RecordingTarget()))
+				.orElseThrow().result(),
+			"the new session's transfer was refused against the old session's record");
+	}
+
+	@Test
+	void forgettingMakesTheSameTransferInstallAgain() {
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
+		freeze.freeze(PLAYER, SESSION, 1L);
+		assertEquals(PlayerStateInstall.Result.INSTALLED,
+			returned.returned(validTransfer(SESSION, 1L), playerId -> Optional.of(new RecordingTarget()))
+				.orElseThrow().result());
+
+		returned.forget(PLAYER);
+		freeze.freeze(PLAYER, SESSION, 2L);
+
+		assertEquals(PlayerStateInstall.Result.INSTALLED,
+			returned.returned(validTransfer(SESSION, 1L), playerId -> Optional.of(new RecordingTarget()))
+				.orElseThrow().result(),
+			"the same transfer was refused after the freeze it belonged to ended");
+	}
+
+	@Test
+	void anOlderTransferInTheSameSessionIsRefusedRatherThanCleared() {
+		var returned = new PlayerStateReturn(freeze, transfer -> true);
+		freeze.freeze(PLAYER, SESSION, 1L);
+		assertEquals(PlayerStateInstall.Result.INSTALLED,
+			returned.returned(validTransfer(SESSION, 2L), playerId -> Optional.of(new RecordingTarget()))
+				.orElseThrow().result());
+
+		freeze.freeze(PLAYER, SESSION, 2L);
+
+		assertEquals(PlayerStateInstall.Result.REFUSED_STALE,
+			returned.returned(validTransfer(SESSION, 1L), playerId -> Optional.of(new RecordingTarget()))
+				.orElseThrow().result(),
+			"an older transfer in the same session was applied instead of refused");
+	}
+
+	private static PlayerStatePackets.Transfer validTransfer(UUID session, long generation) {
+		return new PlayerStatePackets.Transfer(PLAYER, session, 40L, Identifier.withDefaultNamespace("overworld"),
+			0.0, 0.0, 0.0, generation, false, write(tag("returned")), write(new CompoundTag()));
+	}
+
+	private static CompoundTag tag(String mark) {
+		var tag = new CompoundTag();
+		tag.putString("mark", mark);
+		return tag;
+	}
+
+	private static byte[] write(CompoundTag tag) {
+		var bytes = new ByteArrayOutputStream();
+		try (var out = new DataOutputStream(bytes)) {
+			NbtIo.write(tag, out);
+		} catch (IOException impossible) {
+			throw new IllegalStateException(impossible);
+		}
+		return bytes.toByteArray();
 	}
 
 	private static PlayerStatePackets.Transfer transfer(byte[] savedData) {

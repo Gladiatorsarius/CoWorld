@@ -4,6 +4,8 @@ import gladiatorsarius.coworld.common.types.TransferUnit;
 import gladiatorsarius.coworld.server.ownership.OwnershipLedger;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
+import gladiatorsarius.coworld.server.log.CoWorldLog;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -15,6 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerBorderCrossingFeedTest {
@@ -27,6 +30,44 @@ class PlayerBorderCrossingFeedTest {
 	private final Map<ChunkPos, TransferUnit> units = new HashMap<>();
 	private final List<PlayerBorderMoves.Crossing> handedOn = new ArrayList<>();
 	private final PlayerBorderCrossingFeed feed = new PlayerBorderCrossingFeed();
+
+	@Test
+	void theCoordinatorSeamAnswersThatCoordinatorsCrossing() {
+		var ledger = new OwnershipLedger(30);
+		var coordinator = new PlayerBorderCoordinator(ledger, Map.of("minecraft:overworld", OVERWORLD)::get, 40);
+
+		var crossings = PlayerBorderCrossingFeed.crossingsOf(coordinator);
+
+		assertNotNull(crossings);
+		assertEquals(coordinator.crossing(PLAYER), crossings.crossing(PLAYER));
+	}
+
+	@Test
+	void clearingForgetsEveryPlayerSoTheirNextCrossingIsHandedOnAgain() {
+		decided.put(PLAYER, crossing(1L));
+		units.put(FROM, unit(0, 0));
+		units.put(TO, unit(1, 0));
+		assertEquals(1, feed.tick(List.of(PLAYER), decided::get, this::unitAt, handedOn::add));
+
+		feed.clear();
+
+		assertEquals(0, feed.remembered(), "a cleared feed still remembers a player");
+		assertEquals(1, feed.tick(List.of(PLAYER), decided::get, this::unitAt, handedOn::add),
+			"the same crossing was not handed on again after a clear");
+	}
+
+	@Test
+	void aCrossingThatMovesNothingSaysSo() {
+		decided.put(PLAYER, crossing(1L));
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertEquals(0, feed.tick(List.of(PLAYER), decided::get, this::unitAt, handedOn::add));
+			assertEquals(1, capture.lines().size(), "one line about the crossing that moved nothing: " + capture.lines());
+			assertTrue(capture.lines().getFirst().message().contains("crossing moves nothing"));
+		} finally {
+			CoWorldLog.configure("normal");
+		}
+	}
 
 	@Test
 	void aCrossingIsHandedOnOnce() {

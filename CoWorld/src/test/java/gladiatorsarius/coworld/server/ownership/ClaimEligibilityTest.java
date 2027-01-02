@@ -40,6 +40,7 @@ import gladiatorsarius.coworld.server.redstone.DependencyRuleRegistry.Identity;
 import gladiatorsarius.coworld.server.redstone.TestRuleSets;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.ChunkPos;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import org.junit.jupiter.api.Test;
 
 class ClaimEligibilityTest {
@@ -212,6 +213,35 @@ class ClaimEligibilityTest {
         assertEquals("the destination is no longer a candidate", destinationLeft.refusal(offer(1)),
             "the child that won the round is not a candidate any more");
 
+        // With nobody else in the candidate list, "no candidate is the destination" is also what a guard that never
+        // compared sessions at all would answer - the empty list hides the comparison. One stranger in the list makes
+        // the guard answer the question it is written to answer.
+        var stranger = UUID.randomUUID();
+        var othersOnly = new ClaimEligibility(emptyTopology, ledger, arbiter, () -> new Facts() {
+            @Override
+            public List<Claimant> candidates() {
+                return List.of(new Claimant(stranger, PLAYER, NEAR, 8, true, true));
+            }
+
+            @Override
+            public boolean caughtUp(UUID sessionId, TransferUnit unit) {
+                return true;
+            }
+
+            @Override
+            public boolean occupiedByVanillaPlayer(TransferUnit unit, ChunkPos member) {
+                return false;
+            }
+
+            @Override
+            public Position ownerPosition(UUID sessionId) {
+                return NEAR;
+            }
+        });
+        othersOnly.remember(List.of(new Won(offer(1), sample())));
+        assertEquals("the destination is no longer a candidate", othersOnly.refusal(offer(1)),
+            "a candidate list full of other children still refuses a destination that is not among them");
+
         var tracked = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
         resolveBothSides(tracked);
         var pinned = new ClaimEligibility(tracked, ledger, arbiter, () -> factsWithSession(true));
@@ -326,7 +356,17 @@ class ClaimEligibilityTest {
         for (long id = 5000; id < 9100; id++) {
             flood.add(new Won(offer(id), sample()));
         }
-        eligibility.remember(flood);
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = CapturedLog.attach("CoWorldServer")) {
+            eligibility.remember(flood);
+
+            assertEquals(java.util.List.of("INFO [ownership] claim win dropped without an end reason held=4100"),
+                capture.lines().stream().map(Object::toString).toList(),
+                "the safety bound did not report the one win it dropped: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
 
         assertFalse(eligibility.stillEligible(first.offer()),
             "a caller that never reports an end cannot grow the remembered wins without limit");
@@ -353,6 +393,8 @@ class ClaimEligibilityTest {
             "an away claim stays eligible while the session's ping and TPS evidence still holds");
         assertFalse(above.stillEligible(won.offer()),
             "a ping above the cap or a failed TPS window since the round refuses the away claim at the stop");
+        assertEquals("the destination can no longer claim away", above.refusal(won.offer()),
+            "the refusal does not say the away evidence went away");
     }
 
     private static Facts claiming() {
@@ -454,6 +496,60 @@ class ClaimEligibilityTest {
         return new Offer(id, UNIT, RealServer.INSTANCE, new SubServer(SESSION), Map.of(A, 1L, B, 1L), 100);
     }
 
+    @Test
+    void nothingRefusesAnEligibleWinAndItReportsTheMembersItWon() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var won = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12),
+            ClaimEligibilityTest::claiming);
+        eligibility.remember(List.of(won));
+
+        assertNull(eligibility.refusal(won.offer()),
+            "a destination that is still a candidate, with its away evidence intact and its members free, "
+                + "is refused by nothing - a guard that fires here refuses every claim");
+        assertEquals(List.copyOf(UNIT.chunks()), ClaimEligibility.members(won),
+            "the members a caller may report are the won unit's own, not an empty list");
+    }
+
+    @Test
+    void aMemberTheTopologyCannotCorroborateRefusesTheHandoverAndIsNamedInTheRefusal() {
+        var topology = new BorderTopology(TestRuleSets.complete(ID, bands -> cross(bands.boundary())));
+        resolveBothSides(topology);
+        var ledger = new OwnershipLedger(10);
+        var rounds = new ClaimRounds(ledger, new ClaimArbiter(4, 12), topology);
+        var won = rounds.round(100, true, List.of(new ClaimRounds.Seed(WORLD, A)), claiming()).orElseThrow()
+            .getFirst();
+        var plain = won.sample();
+        var ahead = new HashMap<>(plain.members());
+        var member = ahead.keySet().iterator().next();
+        // The revision the topology actually holds for that member, one version further on. A hardcoded revision
+        // would only be "ahead" while the shared world clock happened to be behind it, which makes the test depend
+        // on which other tests ran first in the same JVM.
+        var current = topology.revision(WORLD.toString(), new BorderBandIndex.Chunk(member.x(), member.z()));
+        assertNotNull(current, "the topology must hold a revision for the member this test moves ahead of it");
+        ahead.put(member, new MemberSample(new Revision(current.generation(), current.version() + 1), false));
+        var uncorroborated = new Sample(plain.tick(), plain.unit(), ahead, plain.ownerPositions(),
+            plain.candidates(), plain.caughtUpSessions(), plain.awaySessions());
+        var eligibility = new ClaimEligibility(topology, ledger, new ClaimArbiter(4, 12),
+            ClaimEligibilityTest::claiming);
+        eligibility.remember(List.of(new Won(won.offer(), uncorroborated)));
+
+        var refusal = eligibility.refusal(won.offer());
+        assertNotNull(refusal, "a member the topology cannot corroborate must refuse the handover");
+        assertTrue(refusal.startsWith("member ") && refusal.endsWith(" no longer rechecks"),
+            "the refusal names the member it could not corroborate rather than a destination or an occupied pin: "
+                + refusal);
+        // Which member the recheck reaches first depends on the component's chunk order, so the test does not pin the
+        // coordinates: it pins that the named member is one of the unit's own.
+        var named = refusal.substring("member ".length(), refusal.length() - " no longer rechecks".length());
+        assertTrue(plain.unit().chunks().stream().anyMatch(chunk -> named.equals(chunk.x() + "," + chunk.z())),
+            "the member the refusal names is not one of the unit's: " + named);
+    }
+
     private static Sample sample() {
         var revision = new Revision(0, 1);
         return new Sample(100, UNIT, Map.of(A, new MemberSample(revision, false), B, new MemberSample(revision, false)),
@@ -509,5 +605,34 @@ class ClaimEligibilityTest {
                 return new Position(WORLD, 8, 8);
             }
         };
+    }
+
+    @Test
+    void theOccupiedReleaseReportsTheDistanceItMeasured() {
+        var ledger = new OwnershipLedger(100);
+        var old = new SubServer(UUID.fromString("00000000-0000-0000-0000-0000000000cc"));
+        var incoming = new SubServer(UUID.fromString("00000000-0000-0000-0000-0000000000dd"));
+        var transfer = ledger.offer(UNIT, RealServer.INSTANCE, old, 100).orElseThrow();
+        var boundary = new OwnershipLedger.Boundary(Map.of(A, new Frontier(100, 1), B, new Frontier(100, 1)));
+        var finalBoundary = new OwnershipLedger.Boundary(Map.of(A, new Frontier(102, 2), B, new Frontier(102, 2)));
+        var stopped = new OwnershipLedger.FinalState(Map.of(A, 101L, B, 101L), finalBoundary,
+            UUID.fromString("00000000-0000-0000-0000-0000000000ee"));
+        assertTrue(ledger.ready(transfer, old, boundary, 100));
+        assertTrue(ledger.requestStop(transfer, true, 100));
+        assertTrue(ledger.sourceStopped(transfer, RealServer.INSTANCE, stopped, 101));
+        assertTrue(ledger.destinationInstalled(transfer, old, stopped, 102).isPresent());
+        assertTrue(ledger.offer(UNIT, old, incoming, 103).isPresent());
+        var eligibility = new ClaimEligibility(emptyTopology, ledger, new ClaimArbiter(4, 12), () -> null);
+        var wasDebug = gladiatorsarius.coworld.server.log.CoWorldLog.isDebugEnabled();
+        gladiatorsarius.coworld.server.log.CoWorldLog.configure("debug");
+        try (var capture = CapturedLog.attach("CoWorldServer")) {
+            assertTrue(eligibility.occupiedMembersReleased(UNIT, occupied(new Position(WORLD, 14 * 16 + 8, 8))));
+
+            assertEquals(java.util.List.of("INFO [ownership] occupied release distance=14 threshold=12 members=2"),
+                capture.lines().stream().map(Object::toString).toList(),
+                "the release did not report the distance it measured: " + capture.lines());
+        } finally {
+            if (!wasDebug) gladiatorsarius.coworld.server.log.CoWorldLog.configure("info");
+        }
     }
 }

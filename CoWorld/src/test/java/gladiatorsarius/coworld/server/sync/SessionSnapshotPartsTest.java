@@ -214,4 +214,19 @@ class SessionSnapshotPartsTest {
 
 		assertEquals(0, parts.drain(SESSION, new TokenBucket(UNLIMITED, () -> 0L), part -> { }));
 	}
+
+	@Test
+	void aPartThatExactlyExhaustsTheDrainBudgetIsStillSent() {
+		// Seven full parts and a last one sized so the eight costs are exactly BYTES_PER_DRAIN: the last part's cost is
+		// then equal to what is left of the budget, which is the boundary the drain has to allow.
+		int header = SnapshotParts.headerBytes();
+		int size = 8 * SnapshotPackets.MAX_PART_BYTES - 8 * header;
+		var parts = new SessionSnapshotParts();
+		assertTrue(parts.enqueue(SESSION, snapshot(size), UNLIMITED));
+		var sent = new ArrayList<SnapshotPackets.SnapshotPart>();
+
+		assertEquals(8, parts.drain(SESSION, new TokenBucket(UNLIMITED, () -> 0L), sent::add),
+			"the part that spent the last of the budget was held back");
+	}
+
 }
