@@ -111,7 +111,10 @@ public final class ConsolidationDriver {
         if (completedRevisions == null) {
             // A side's component is not resolved, or a member is not tracked: the sample cannot be built yet, and the
             // read that would settle it is the one the refusal asks for.
-            refused(dimensionKey, boundary, serverTick, Outcome.UNRESOLVED_TOPOLOGY);
+            // Remembered, but not re-read from here: the caller's bands are what this call was given, and revising
+            // them inside it would drop the very summaries the caller is holding. The retry asks for the read when it
+            // finds a side it cannot classify.
+            refused(dimensionKey, boundary, serverTick, Outcome.UNRESOLVED_TOPOLOGY, false);
             return;
         }
         this.topology = topology;
@@ -125,7 +128,7 @@ public final class ConsolidationDriver {
             // can end. A sample refused for evidence that has since moved asks for its bands again; a sample refused
             // because a member is reserved needs no re-read, because the reservation is what refused it and the
             // classification that follows the reservation's end is where the set it hid is named.
-            refused(dimensionKey, boundary, serverTick, plan.outcome());
+            refused(dimensionKey, boundary, serverTick, plan.outcome(), plan.outcome() != Outcome.RESERVED);
         }
         if (plan.consolidations().isEmpty()) {
             return;
@@ -140,10 +143,7 @@ public final class ConsolidationDriver {
      * later one for the same boundary keeps the schedule it already has, so a boundary that keeps changing cannot push
      * its own retry out for ever.
      */
-    private void refused(String dimensionKey, Boundary boundary, long serverTick, Outcome outcome) {
-        // Only a refusal about the evidence needs the evidence read again. A reservation is not evidence: the bands
-        // the sample was built from are current, and what has to change is the reservation.
-        boolean reread = outcome != Outcome.RESERVED;
+    private void refused(String dimensionKey, Boundary boundary, long serverTick, Outcome outcome, boolean reread) {
         var key = new RefusalKey(dimensionKey, boundary);
         var existing = refusals.get(key);
         if (existing == null) {
