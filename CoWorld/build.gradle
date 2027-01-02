@@ -435,8 +435,7 @@ pitest {
 	// compatibility record only two levels down. WorldRoots requires every root kind up to the statistics root and
 	// refuses a save or player-data path that is a file. SyncAttempt accepts a manifest and its parts on the caller's
 	// thread, does every disk operation and receiver mutation on the write queue, and answers one guarded result per
-	// attempt. The other five reach
-	// 100% with no exclusion.
+	// attempt. The sync classes the package wildcard already covers reach 100% with no exclusion of their own.
 	// The resident chunk light boundary joins by name too. Its accessors are static, so it carries the same package-private
 	// reset the scheduled tick boundary has, and its test clears them before a read. Seven names are excluded, each for a
 	// path no unit test can reach. restoreFlagAtPausedTickTail needs a ServerLevel and a LevelChunk. throughGate and its
