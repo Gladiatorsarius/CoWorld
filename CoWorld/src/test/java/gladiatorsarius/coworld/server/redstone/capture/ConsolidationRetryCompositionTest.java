@@ -183,6 +183,32 @@ class ConsolidationRetryCompositionTest {
     }
 
     @Test
+    void aChangeWhoseSideIsUntrackedIsClassifiedOnceItIsTracked() {
+        wire();
+        track();
+        linked = true;
+        driver.tick(null);
+        offloadEastToAlice();
+        awaitCurrentBands(BORDER);
+        var west = band(BORDER, WEST);
+        var east = band(BORDER, EAST);
+
+        // A side stops being tracked, so the sample cannot be built at all: the change is remembered rather than
+        // classified, and nothing is held.
+        driver.retire(DIMENSION, EAST);
+        consolidation.boundaryChanged(topology, DIMENSION, BORDER, west, east, TICK);
+        assertTrue(consolidation.holds().isEmpty(), "no set can be held while a side has no revision");
+
+        // Tracked and read again, the retry classifies it.
+        driver.observe(DIMENSION, MIN_Y, HEIGHT, EAST);
+        awaitCurrentBands(BORDER);
+        step(TICK + 1, TICK + 8);
+
+        assertEquals(1, consolidation.holds().size(), "the retry classified the change once the side was back");
+        assertNotNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()));
+    }
+
+    @Test
     void aSetThatGrewPastItsHoldIsReservedWhenTheReservationClears() {
         wire();
         track();

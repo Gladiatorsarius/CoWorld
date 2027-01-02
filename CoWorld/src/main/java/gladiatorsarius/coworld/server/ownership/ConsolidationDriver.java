@@ -107,6 +107,9 @@ public final class ConsolidationDriver {
         if (dimension == null || graph == null) {
             return;
         }
+        // Before every return: a refusal remembered here is classified again from this topology on a later tick, and a
+        // refusal whose sample could not be built returns below without ever reaching the plan.
+        this.topology = topology;
         var completedRevisions = completedRevisions(topology, graph, dimensionKey, boundary);
         if (completedRevisions == null) {
             // A side's component is not resolved, or a member is not tracked: the sample cannot be built yet, and the
@@ -164,6 +167,9 @@ public final class ConsolidationDriver {
                 boundary, dimensionKey, outcome, serverTick + interval(outcome));
         } else {
             existing.last = outcome;
+            // A second refusal can be a different one, and its interval can be shorter: a reserved change that turns
+            // stale must not keep the reservation's hundred-tick deadline.
+            existing.retryAt = Math.min(existing.retryAt, serverTick + interval(outcome));
         }
         if (reread) {
             recapture.boundary(dimensionKey, boundary);
@@ -266,6 +272,7 @@ public final class ConsolidationDriver {
         for (var refusal : refusals.values()) {
             if (refusal.last == Outcome.RESERVED) {
                 refusal.retryAt = now;
+                refusal.attempts = 0;
             }
         }
     }
@@ -286,10 +293,10 @@ public final class ConsolidationDriver {
             if (now < refusal.retryAt) {
                 continue;
             }
-            // A reserved entry does not spend the attempt budget: every re-arm is a new reservation to wait on, and
-            // the entry ends when the classification succeeds. It stays bounded by the table's capacity, which says
-            // so when it drops one.
-            if (refusal.attempts >= RETRY_ATTEMPTS && refusal.last != Outcome.RESERVED) {
+            // A reservation that ends gives the entry a fresh budget (see rearmReserved), so the attempts spent here
+            // are the waits that outlived their reservation: three of those and the entry is dropped, which is what
+            // bounds a reservation that never ends.
+            if (refusal.attempts >= RETRY_ATTEMPTS) {
                 refusals.remove(key);
                 // What ended it, not only how often it was tried: a reservation that outlived the retry is not a
                 // classification that failed.
