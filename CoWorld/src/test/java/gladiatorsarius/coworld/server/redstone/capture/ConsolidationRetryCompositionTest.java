@@ -204,7 +204,10 @@ class ConsolidationRetryCompositionTest {
         farLinked = true;
         topology.revise(DIMENSION, FAR);
         driver.markDirty(DIMENSION, FAR);
-        driver.tick(null);
+        // The same state the reserved case waits for: both sides of this border at the revisions the topology carries,
+        // and those revisions at the generations the ledger holds, so the change this case reports is one the
+        // classifier can decide.
+        awaitCurrentBands(FAR_BORDER);
         assertEquals(1, consolidation.holds().size(), "the hold is still the one it was");
 
         // The reservation ends at the ledger's own deadline, tick by tick, and the retry that follows names the grown
