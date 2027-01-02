@@ -130,7 +130,6 @@ public final class ResidentChangeRecord {
 				out.writeUTF(slot.to().id());
 			}
 			out.writeUTF(payload.fullResultSha256());
-			out.flush();
 		} catch (IOException impossible) {
 			throw new IllegalStateException("resident change payload could not be written", impossible);
 		}
