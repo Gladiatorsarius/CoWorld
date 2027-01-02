@@ -146,11 +146,9 @@ class ConsolidationRetryCompositionTest {
         assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER));
         offloadEastToAlice();
         // The handover drops EAST's side of the border, so the capture has to read it again at the generation the ledger
-        // now holds before anything can be classified: until then the border has no verdict at all.
-        for (int tick = 0; tick < 4 && topology.status(DIMENSION, BORDER) != Status.RESOLVED; tick++) {
-            driver.tick(null);
-        }
-        assertEquals(Status.RESOLVED, topology.status(DIMENSION, BORDER), "the capture re-read the border");
+        // now holds before anything can be classified. A border that reads resolved is not enough: it can be resolved
+        // from a pair the handover has since made stale, and a sample built from that pair is refused STALE.
+        awaitCurrentBands(BORDER);
 
         // The first change holds the set the border joins, so a second change touching those members is refused with
         // RESERVED and names nothing: the reservation is what refused it, and nothing about the evidence is stale.
@@ -217,6 +215,28 @@ class ConsolidationRetryCompositionTest {
         assertNull(consolidation.live(WORLD, unit(WEST, EAST).chunks()), "the unit the old hold covered is not it");
         assertNotNull(consolidation.live(WORLD, unit(WEST, EAST, FAR).chunks()),
             "the set the change produced is reserved whole");
+    }
+
+    /**
+     * Ticks until both sides of this border are held at the revisions the topology now carries, which is the state a
+     * sample has to be built from: a resolved border can still stand on a pair one of whose sides moved.
+     */
+    private void awaitCurrentBands(Boundary boundary) {
+        for (int tick = 0; tick < 8 && !current(boundary); tick++) {
+            driver.tick(null);
+        }
+        assertTrue(current(boundary), "the capture re-read both sides of the border at the current revisions");
+        assertEquals(Status.RESOLVED, topology.status(DIMENSION, boundary), "and the border resolves");
+    }
+
+    private boolean current(Boundary boundary) {
+        for (var chunk : List.of(boundary.first(), boundary.second())) {
+            var held = topology.summary(DIMENSION, boundary, chunk);
+            if (held == null || !held.revision().equals(topology.revision(DIMENSION, chunk))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Ticks one at a time across a hold's real deadline, which is what the server does between decisions. */
