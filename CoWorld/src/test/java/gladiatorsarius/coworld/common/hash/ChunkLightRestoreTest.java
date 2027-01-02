@@ -144,6 +144,22 @@ class ChunkLightRestoreTest {
 		assertThrows(IllegalArgumentException.class, () -> ChunkLightRestore.read(rows(first, second), -5, 21, true, true));
 	}
 
+	@Test
+	void acceptsAnEmptySectionRangeAndNoRows() {
+		assertTrue(ChunkLightRestore.read(new ListTag(), 5, 5, true, true).isEmpty(),
+			"a range with no section still stages the rows it was given, which is none");
+	}
+
+	@Test
+	void acceptsAsManyRowsAsTheSupportedLayersAndSectionsAllow() {
+		// Four sections times two supported layers is eight slots, and a row in every one of them is still a valid count.
+		var rows = rows(row(0, "block", new byte[DataLayer.SIZE]), row(0, "sky", new byte[DataLayer.SIZE]),
+			row(16, "block", new byte[DataLayer.SIZE]), row(16, "sky", new byte[DataLayer.SIZE]),
+			row(32, "block", new byte[DataLayer.SIZE]), row(32, "sky", new byte[DataLayer.SIZE]),
+			row(48, "block", new byte[DataLayer.SIZE]), row(48, "sky", new byte[DataLayer.SIZE]));
+		assertEquals(8, ChunkLightRestore.read(rows, 0, 4, true, true).size());
+	}
+
 	private static void assertRefuses(CompoundTag row) {
 		assertThrows(IllegalArgumentException.class, () -> ChunkLightRestore.read(rows(row), -5, 21, true, true));
 	}

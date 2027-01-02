@@ -1,10 +1,13 @@
 package gladiatorsarius.coworld.common.hash;
 
 import gladiatorsarius.coworld.common.log.CoWorldLog;
+import gladiatorsarius.coworld.logcapture.CapturedLog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The routing counters behind the {@code [adapter] rng routing} line: nothing is counted while debug is off, and a
@@ -38,6 +41,39 @@ class AdapterRngRoutingTest {
 		AdapterRngRouting.tick(7L);
 		assertArrayEquals(new int[] {0, 0}, AdapterRngRouting.counts(),
 			"a flushed tick must not be counted again on the next one");
+	}
+
+	@Test
+	void aRoutedOnlyTickIsFlushedAndStartsOver() {
+		CoWorldLog.configure("debug");
+		AdapterRngRouting.routed();
+		AdapterRngRouting.tick(7L);
+		assertArrayEquals(new int[] {0, 0}, AdapterRngRouting.counts(),
+			"a tick that routed draws and left nothing unscoped must still be flushed");
+	}
+
+	@Test
+	void anUnscopedOnlyTickIsFlushedAndStartsOver() {
+		CoWorldLog.configure("debug");
+		AdapterRngRouting.unscoped();
+		AdapterRngRouting.tick(7L);
+		assertArrayEquals(new int[] {0, 0}, AdapterRngRouting.counts(),
+			"a tick that stayed unscoped and routed nothing must still be flushed");
+	}
+
+	@Test
+	void aFlushedTickWritesTheRoutingLineAndAnIdleOneWritesNothing() {
+		CoWorldLog.configure("debug");
+		try (var capture = CapturedLog.attach("CoWorldCommon")) {
+			AdapterRngRouting.tick(6L);
+			assertTrue(capture.lines().isEmpty(), "an idle tick must write no line: " + capture.lines());
+			AdapterRngRouting.routed();
+			AdapterRngRouting.routed();
+			AdapterRngRouting.unscoped();
+			AdapterRngRouting.tick(7L);
+			assertEquals("INFO [adapter] rng routing tick=7 routed=2 unscoped=1",
+				capture.lines().getFirst().toString(), "the line carries the level's game time and both counts");
+		}
 	}
 
 	@Test

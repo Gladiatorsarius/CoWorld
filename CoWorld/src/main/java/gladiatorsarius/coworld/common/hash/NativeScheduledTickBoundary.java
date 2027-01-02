@@ -27,6 +27,11 @@ final class NativeScheduledTickBoundary {
 
 	private NativeScheduledTickBoundary() {}
 
+	/** Clears the resolved accessors so the next check resolves them again. */
+	static void reset() {
+		verified = false;
+	}
+
 	static synchronized void verify() throws AdapterAccessor.Mismatch {
 		if (verified) return;
 		allContainers = AdapterAccessor.field(SITE, LevelTicks.class, "allContainers", Long2ObjectMap.class);
