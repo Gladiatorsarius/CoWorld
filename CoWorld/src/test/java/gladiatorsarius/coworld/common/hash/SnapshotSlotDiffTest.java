@@ -67,6 +67,16 @@ class SnapshotSlotDiffTest {
 	}
 
 	@Test
+	void aSectionAboveTheLevelsOwnSectionsIsRefused() {
+		// The section count comes from the level's height and not from the rows: 384 blocks are 24 sections, so a row for
+		// section 24 sits above the top of the level and cannot be a row of this chunk.
+		var above = new ListTag();
+		above.add(section(24, 0));
+
+		assertThrows(IllegalArgumentException.class, () -> SnapshotSlotDiff.between(LEVEL, CHUNK, above, above));
+	}
+
+	@Test
 	void anInvalidListIsRefusedRatherThanCompared() {
 		var invalid = section(0, cell(0, 0, 0));
 		((CompoundTag) invalid.get(0)).remove(BlockSectionFormat.DATA);
