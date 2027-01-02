@@ -50,6 +50,43 @@ class LocalSourceTest {
 	}
 
 	/**
+	 * The abort is answered here because this server is the attempt's source, which is the role the coordinator waits
+	 * on. Without the answer the reservation stayed canceling, the source stayed stopped and the abort was re-sent every
+	 * retry window for the life of the process - run 53297367253 re-sent one 5,553 times while the abort had in fact
+	 * been consumed.
+	 */
+	@Test
+	void theAbortIsAnsweredWithTheConfirmationTheCoordinatorWaitsFor() {
+		assertTrue(source.accept(new HandoverPackets.Stop(9L, UNIT)));
+		reported.clear();
+
+		try (var capture = CapturedLog.attach("CoWorldServer")) {
+			assertTrue(source.accept(new HandoverPackets.Abort(9L, true, null)));
+
+			assertEquals(1, reported.size(), "the source's own confirmation is the answer the coordinator is waiting on");
+			assertEquals(9L, ((HandoverPackets.AbortApplied) reported.getFirst()).attemptId());
+			assertFalse(source.holding(9L), "the stop the abort ends is no longer held");
+			var lines = capture.lines().stream().map(Object::toString)
+				.filter(line -> line.contains("[handover] source answered abort")).toList();
+			assertEquals(1, lines.size(), "the answer is reported once: " + capture.lines());
+			assertTrue(lines.getFirst().contains("attempt=9"),
+				"the line does not name the attempt: " + lines.getFirst());
+		}
+	}
+
+	/**
+	 * Only a held stop earns the answer, because a held stop is what makes this server the source. When the real server
+	 * is the destination it never received the stop, LocalDestination owns the payload, and an answer from here would be
+	 * refused by the ledger - blaming this role on every retry of an abort it was never the source of.
+	 */
+	@Test
+	void anAbortForAnAttemptThisSourceNeverStoppedIsNotAnswered() {
+		assertFalse(source.accept(new HandoverPackets.Abort(10L, false, null)));
+
+		assertTrue(reported.isEmpty(), "the role that has to confirm is the source, and this server is not it");
+	}
+
+	/**
 	 * The frontier names the version the source's own boundary carries. A zero is a frontier behind the readiness the
 	 * ledger holds - the destination anchored the member at the version its snapshot named - and the ledger refuses the
 	 * marker without saying which number was wrong: the chain then waits out its budget for a stop that already happened.

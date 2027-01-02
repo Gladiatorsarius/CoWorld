@@ -490,6 +490,18 @@ public final class SubServerAgent {
 	 * as a handover message is dropped with a line rather than taking the link down, because the child cannot tell a
 	 * damaged frame from one it does not know yet.
 	 */
+	/**
+	 * The frame that answers a handover abort, or {@code null} when this child was not the attempt's source.
+	 *
+	 * <p>Only a held stop makes this child the source: the real server sends the stop to the source alone, so an attempt
+	 * whose stop this child no longer holds is one it was only the destination of, and that half consumes the abort.
+	 * An answer from the destination is refused by the real server's ledger - the reporter is not the attempt's source -
+	 * and would blame this role on every retry of an abort it never owed.
+	 */
+	static HandoverPackets.AbortApplied abortAnswer(long attemptId, boolean heldStop) {
+		return heldStop ? new HandoverPackets.AbortApplied(attemptId) : null;
+	}
+
 	private void receive(byte[] frame) {
 		if (InputRelay.isDeliveryFrame(frame)) {
 			receiveInput(frame);
@@ -646,6 +658,15 @@ public final class SubServerAgent {
 				if (dropped != null) {
 					// The unit is still this child's, so its lanes go back at the next tail rather than staying gone.
 					restoring.add(dropped);
+				}
+				var answer = abortAnswer(abort.attemptId(), dropped != null);
+				if (answer != null) {
+					// This child held the stop, so it is the attempt's source and the handover abort's confirmation is its to
+					// give. The consolidation release below is a different reader: without this frame the coordinator waited on
+					// a confirmation its source had already earned, and re-sent the abort every retry window for the life of
+					// the run.
+					send(HandoverRelay.frame(answer));
+					CoWorldLog.info("[subserver] source answered abort attempt={}", abort.attemptId());
 				}
 				CoWorldLog.debug("[subserver] abort attempt={}", abort.attemptId());
 				// The real server gave this attempt up, so this child no longer holds it: that release is what retires

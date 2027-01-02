@@ -163,7 +163,14 @@ revision there refused every retry and let the attempt expire without ever askin
 owner has not confirmed is re-sent every 20 real-server ticks, and its reservation stays fenced until
 that confirmation or until the caller establishes the session is gone. The integration must report a
 torn-down session so its retries stop; reclaiming a vanished source is [disconnect
-recovery](disconnect.md), not an invented confirmation.
+recovery](disconnect.md), not an invented confirmation. The retry is never dropped, however long it goes
+unanswered: the ledger keeps the attempt canceling and its fences reserved until the abort is applied, so
+dropping one would leave those chunks unofferable, a stopped source never resumed and a shutdown unable to
+re-send it. What is bounded is the silence - after 60 retries the operator is told once, at normal level,
+with the attempt, the unit, both roles and the reason the last delivery refused for. The role that answers is
+the source, and when the real server is the source that answer is its own: its in-process source applies the
+abort and reports `coworld:handover_abort_applied` back to the coordinator. A source that consumes an abort
+without answering it leaves the coordinator retrying a confirmation that was already earned.
 
 ## Triggers
 

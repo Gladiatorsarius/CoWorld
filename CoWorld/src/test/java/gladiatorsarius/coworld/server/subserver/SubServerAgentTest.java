@@ -35,6 +35,27 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SubServerAgentTest {
+	/**
+	 * A child that held the stop is the attempt's source, and the handover abort's confirmation is its to give. Without
+	 * it the real server's coordinator waited on a confirmation its source had already earned and re-sent the abort
+	 * every retry window for the life of the run.
+	 */
+	@Test
+	void aChildThatHeldTheStopAnswersTheHandoverAbort() {
+		assertEquals(new gladiatorsarius.coworld.common.protocol.HandoverPackets.AbortApplied(7L),
+			SubServerAgent.abortAnswer(7L, true));
+	}
+
+	/**
+	 * A child that was only the destination of the attempt never received its stop, so the destination half consumes the
+	 * abort and the answer is not this child's: the real server's ledger refuses a confirmation from a role the attempt
+	 * does not name as its source.
+	 */
+	@Test
+	void aChildThatOnlyHeldTheDestinationDoesNotAnswer() {
+		assertNull(SubServerAgent.abortAnswer(7L, false));
+	}
+
 	@Test
 	void stopsWhenItsParentClosesStdin() throws Exception {
 		AtomicInteger stops = new AtomicInteger();

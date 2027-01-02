@@ -68,9 +68,31 @@ public final class LocalSource {
 		return switch (payload) {
 			case HandoverPackets.Stop stop -> stop(stop);
 			case HandoverPackets.Commit commit -> held.remove(commit.attemptId()) != null;
-			case HandoverPackets.Abort abort -> held.remove(abort.attemptId()) != null;
+			case HandoverPackets.Abort abort -> abort(abort);
 			default -> false;
 		};
+	}
+
+	/**
+	 * The abort ends this source's stop, and when this server is the attempt's source it is the role the coordinator is
+	 * waiting on, so it answers.
+	 *
+	 * <p>Without the answer the reservation stayed canceling, the source stayed stopped for a unit nobody could resume
+	 * and the abort was re-sent every retry window for the life of the process: run 53297367253 shows one abort
+	 * re-dispatched 5,553 times over five minutes, refused at the destination - whose session was gone - and never
+	 * confirmed here, where the abort had in fact been consumed.
+	 *
+	 * <p>Only a held stop earns the answer, because a held stop is what makes this server the source: the coordinator
+	 * sends the stop to the source alone, so an attempt whose stop this source does not hold is one it is not the
+	 * source of - when the real server is the destination, LocalDestination owns that payload, and an answer sent from
+	 * here would be refused by the ledger and blame the wrong role on every retry.
+	 */
+	private boolean abort(HandoverPackets.Abort abort) {
+		if (held.remove(abort.attemptId()) == null) return false;
+		report.accept(new HandoverPackets.AbortApplied(abort.attemptId()));
+		CoWorldLog.info("[handover] source answered abort attempt={} tick={}", abort.attemptId(),
+			completedTick.getAsLong());
+		return true;
 	}
 
 	/** Whether this source is still holding a stop for an attempt. */

@@ -40,7 +40,13 @@ import java.util.function.Function;
  * <p>An abort that the old owner has not confirmed stays pending: the reservation is still fenced, so
  * the abort is re-sent every {@link #ABORT_RETRY_TICKS} ticks until {@link HandoverPackets.AbortApplied}
  * arrives or the caller reports that source session gone ({@link #abandon}). The integration must call
- * {@link #abandon} when a session tears down, otherwise that source is retried forever.
+ * {@link #abandon} when a session tears down, otherwise that source is retried forever. A retry is never
+ * dropped, however long it goes unanswered: the ledger keeps the attempt canceling and its fences
+ * reserved until the abort is applied, so dropping one would leave those chunks unofferable, a stopped
+ * source never resumed and a shutdown unable to re-send it. What is bounded is the silence - after
+ * {@link #ABORT_REPORT_AFTER_RETRIES} retries the operator is told once, at normal level, with the attempt,
+ * the unit, both roles and the reason the last delivery refused for. Run 53297367253 re-sent one abort
+ * 5,553 times over five minutes without saying so once.
  * {@link #pendingAborts} returns each outstanding abort with the roles it must reach, for a shutdown
  * path that no longer holds the attempt. The ledger's fence for a vanished source is the
  * disconnect-recovery lane's to reclaim; nothing here fabricates a confirmation.
@@ -58,6 +64,14 @@ import java.util.function.Function;
 public final class HandoverCoordinator {
 	/** Ticks between repeated aborts for an attempt the old owner has not confirmed yet. */
 	public static final long ABORT_RETRY_TICKS = 20;
+
+	/**
+	 * How many retries an unconfirmed abort is sent before the operator is told once about it. The abort itself is
+	 * never dropped - the ledger keeps the attempt canceling and its fences reserved until it is applied - so this
+	 * bounds the silence, not the retrying. Sixty at {@link #ABORT_RETRY_TICKS} is a minute of asking before anyone is
+	 * told the source is not answering.
+	 */
+	public static final int ABORT_REPORT_AFTER_RETRIES = 60;
 
 	/** Delivers one handover payload to one simulation role, in process for a local role. */
 	@FunctionalInterface
@@ -105,6 +119,9 @@ public final class HandoverCoordinator {
 		private final OwnershipLedger.Offer offer;
 		private final HandoverPackets.Abort payload;
 		private long nextRetry;
+		private int retries;
+		private boolean reported;
+		private String lastRefusal = "no confirmation";
 
 		private Unconfirmed(OwnershipLedger.Offer offer, HandoverPackets.Abort payload, long nextRetry) {
 			this.offer = offer;
@@ -592,6 +609,19 @@ public final class HandoverCoordinator {
 		if (unconfirmed.isEmpty()) return;
 		for (var pending : unconfirmed.values()) {
 			if (now < pending.nextRetry) continue;
+			if (pending.retries >= ABORT_REPORT_AFTER_RETRIES && !pending.reported) {
+				// Said once and never dropped: the abort keeps going, because the ledger still holds the attempt's
+				// reservation and a source that was stopped stays stopped until the abort is applied. What the operator
+				// needs is the attempt, the unit and the two roles it has to reach, plus what the last delivery said, so
+				// the teardown that failed to answer can be found instead of the retry being counted in silence for the
+				// life of the process.
+				pending.reported = true;
+				CoWorldLog.info("[handover] abort unconfirmed attempt={} unit={} chunks={} source={} destination={}"
+					+ " retries={} reason={}", pending.offer.id(), pending.offer.unit().dimension(),
+					pending.offer.unit().chunks().size(), pending.offer.source(), pending.offer.destination(),
+					pending.retries, pending.lastRefusal);
+			}
+			pending.retries++;
 			pending.nextRetry = now + ABORT_RETRY_TICKS;
 			CoWorldLog.debug("[handover] abort retry attempt={} tick={}", pending.offer.id(), now);
 			dispatchAbort(pending.offer, pending.payload, now);
@@ -639,6 +669,10 @@ public final class HandoverCoordinator {
 
 	private void refused(long attemptId, String reason) {
 		CoWorldLog.debug("[handover] refused attempt={} reason={}", attemptId, reason);
+		// An abort still waiting for a confirmation records why its last delivery failed - no peer, a throw, or a
+		// confirmation the ledger refused - so the line that reports it names the cause and not only the count.
+		var pending = unconfirmed.get(attemptId);
+		if (pending != null) pending.lastRefusal = reason;
 	}
 
 	private static HandoverPackets.OwnerRef ownerRef(OwnershipLedger.Owner owner) {
