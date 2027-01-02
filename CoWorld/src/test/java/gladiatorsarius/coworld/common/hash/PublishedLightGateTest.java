@@ -58,6 +58,13 @@ final class PublishedLightGateTest {
 	}
 
 	@Test
+	void publishAnswersWithTheSuppliersOwnValue() {
+		var gate = new PublishedLightGate();
+		assertEquals(4, gate.publish(() -> 4), "the caller's own count must come back from the publication pass");
+		assertEquals("available", gate.read(() -> "available"), "and the gate is free again afterwards");
+	}
+
+	@Test
 	void failedReadAndNativeUpdateReleaseTheGate() {
 		var gate = new PublishedLightGate();
 		var fault = new IllegalStateException("fixture");
