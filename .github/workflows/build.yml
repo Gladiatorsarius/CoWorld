@@ -910,15 +910,15 @@ jobs:
   # threshold on its own slice, so the union of the six is the gate that used to run as one job. The split is by
   # package, not by list position (see pitestShard in build.gradle), because a class and its tests have to land in
   # the same shard or every mutant of that class comes back uncovered.
-  # Three shards left the split badly uneven: by the gate's source lines they were 22%, 61% and 18%, because one
-  # shard drew common.hash, common.types, common.protocol, client.subserver and server.playerborder together, and
-  # measured on run 53265880421 the three took 10, 21 and 8 minutes - the longest setting the run's wall clock.
-  # Packages are dealt round-robin in weight order, and the deal is not an even sixth each: by the gate's weight the
-  # six shards take 15.6%, 14.5%, 28.3%, 19.7%, 14.1% and 7.8% of it. What the deal buys is the long pole - the
-  # three-way split's heaviest shard carried 63% of the gate and the heaviest here carries 28% - and no deal can do
-  # better for common.hash, which is 20.5% of the gate on its own and cannot be split across shards. The cost is
-  # three more runners for about twelve minutes instead of three for twenty-one. The test filter is sliced the same
-  # way, so each shard pays a share of the coverage pass too.
+  # Three shards left the split badly uneven: counting only the gated classes' own lines, they were 17.7%, 65.7%
+  # and 16.6%, because one shard drew common.protocol, common.hash and server.sync together, and measured on run
+  # 53265880421 the three took 10, 21 and 8 minutes - the longest setting the run's wall clock.
+  # Packages are dealt round-robin in weight order, and the deal is not an even sixth each: the six shards take
+  # 16.2%, 10.2%, 16.4%, 37.3%, 8.1% and 11.9% of the gate. What it buys is the long pole, 66% to 37%. The weight
+  # is the number of gate entries naming a package, so a wildcard-gated package counts once however many classes it
+  # covers: common.protocol, 20.5% of the gate on its own, is dealt as a light one and sits in the heaviest shard.
+  # The cost is three more runners for about twelve minutes instead of three for twenty-one. The test filter is
+  # sliced the same way, so each shard pays a share of the coverage pass too.
   # Measured 2026-01-02: the single job took 45m14s for 6201 mutants.
   mutation-shard:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event.inputs.compile_only != 'true' }}
@@ -949,7 +949,7 @@ jobs:
         with:
           cache-read-only: true
       - name: mutation tests
-        # The heaviest shard carries 28% of the gate, which is about twelve minutes against the twenty-one the
+        # The heaviest shard carries 37% of the gate, which is about twelve minutes against the twenty-one the
         # three-way split's long pole took; thirty is more than twice that and still bounds a wedged one.
         timeout-minutes: 30
         run: ./gradlew pitest -PpitestShardCount=${{ strategy.job-total }} -PpitestShardIndex=${{ matrix.shard }}

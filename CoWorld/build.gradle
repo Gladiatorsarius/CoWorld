@@ -280,8 +280,8 @@ if (pitestShardIndex < 0 || pitestShardIndex >= pitestShardCount) {
 // that would silently drop its tests from every shard, so it stops the build instead.
 // The deal is by weight, not by name: the packages are ordered by how many gate entries name them, heaviest first,
 // ties by name so the order is the same on every run. A package gated by a wildcard counts once however many classes
-// it covers, so this is an improvement and not an even split: the longest shard carries 28% of the gate here against
-// 63% under the alphabetical three-way deal, and common.hash, 20.5% of the gate on its own, cannot be split at all.
+// it covers, so this is an improvement and not an even split: the longest shard carries 37% of the gate here against
+// 66% under the alphabetical three-way deal, and common.protocol, 20.5% of the gate on its own, is dealt as light.
 def pitestGatePackages = null
 def pitestShard = { List list ->
 	def packages = list.collect { it.substring(0, it.lastIndexOf('.')) }.unique()
