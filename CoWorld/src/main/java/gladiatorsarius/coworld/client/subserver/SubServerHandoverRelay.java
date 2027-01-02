@@ -39,6 +39,20 @@ public final class SubServerHandoverRelay {
     /** How many snapshot frames the child said it had read, or -1 while it has not reported one. */
     private volatile long intakeConsumed = -1L;
     private volatile long intakeRoomReports;
+    /**
+     * Told once, when the child first reports an intake room. That report is the child's first word after its own
+     * world has ticked: everything before it, the process starting and the link coming up included, says only that a
+     * child exists. The real server counts a session as an offer destination on that attestation, so attesting at the
+     * link let a unit be offered to a child that had not loaded its world yet - run 53339990087 offered four units at
+     * 18:37:54 to a child whose first tick was 18:38:01, and the client's own wait expired while it booted.
+     */
+    private volatile java.util.function.BooleanSupplier childTicking = () -> true;
+    /**
+     * Whether this child has been attested as ticking. Per child, not per client process: a rejoin, a second child, or
+     * a child that comes back after one died is a new child and has to attest itself again, or its session is never a
+     * destination. {@link #forgetIntakeRoom()} re-arms it, because that is where a child's room is forgotten.
+     */
+    private volatile boolean attested;
 
     private final Link link;
     private final Consumer<CustomPacketPayload> toServer;
@@ -46,6 +60,15 @@ public final class SubServerHandoverRelay {
     public SubServerHandoverRelay(Link link, Consumer<CustomPacketPayload> toServer) {
         this.link = link;
         this.toServer = Objects.requireNonNull(toServer);
+    }
+
+    /**
+     * Told when the child proves it is ticking, by reporting an intake room, until the listener answers that it has
+     * handled it. An answer of false is asked again on the next report, so an attestation that could not be sent is
+     * retried rather than lost.
+     */
+    public void onChildTicking(java.util.function.BooleanSupplier listener) {
+        this.childTicking = listener == null ? () -> true : listener;
     }
 
     /** A message from the real server goes to the child, or nowhere when this client runs no child. */
@@ -117,6 +140,9 @@ public final class SubServerHandoverRelay {
      * its own room, so nothing here has to guess one.
      */
     public void forgetIntakeRoom() {
+        // The child that reported these numbers is gone, and so is its attestation: the child that follows reports its
+        // own room and attests itself, which a latch left set would deny it for the life of this process.
+        attested = false;
         intakeRoom = -1;
         intakeCapacity = -1;
         intakeWaiting = -1;
@@ -143,6 +169,12 @@ public final class SubServerHandoverRelay {
                 intakeWaiting = room.waiting();
                 intakeConsumed = room.consumed();
                 intakeRoomReports++;
+                if (!attested && childTicking.getAsBoolean()) {
+                    // A child that reports a room is ticking, which is the first moment this client can honestly attest
+                    // a running child to the real server. Not once per process: a child that could not be attested is
+                    // asked about again on its next report, and a new child is unattested by forgetIntakeRoom.
+                    attested = true;
+                }
                 return;
             }
             toServer.accept(payload);

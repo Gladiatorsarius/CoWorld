@@ -269,6 +269,9 @@ public final class ClientNetworkBridge {
 
 	public ClientNetworkBridge(ClientSyncBridge syncBridge) {
 		this.syncBridge = syncBridge;
+		// The child attests itself: the first intake room it reports is the first proof it is ticking, and the real
+		// server only offers a unit to a session whose child it has been told is running.
+		handovers.onChildTicking(this::attestChildRunning);
 	}
 
 	/**
@@ -440,6 +443,18 @@ public final class ClientNetworkBridge {
 	 * Tells the real server whether this client's child runs. A claim is only ranked for a session whose child is up,
 	 * and the server cannot see the child, so this attestation is what makes the session a claim destination.
 	 */
+	/**
+	 * Attests this client's child as running, and answers whether the real server can be told: a channel that cannot
+	 * carry the state answers false, and the child's next room report asks again.
+	 */
+	private boolean attestChildRunning() {
+		if (!ClientPlayNetworking.canSend(CoWorldPackets.SubServerState.TYPE)) {
+			return false;
+		}
+		sendChildState(true);
+		return true;
+	}
+
 	private void sendChildState(boolean running) {
 		var session = sessionId;
 		if (session == null) {
@@ -485,12 +500,13 @@ public final class ClientNetworkBridge {
 	/** The loopback link to this client's child, installed by the lane that launches it. */
 	public void childLink(SubServerHandoverRelay.Link link) {
 		this.childLink = link;
-		// The link coming up is the child running, and it is the first moment the client can say so: the state sent
-		// at launch goes out before the child's process has started, so it says STOPPED and nothing ever says
-		// otherwise. The real server counts a session as a destination only when the client has attested a running
-		// child, so without this a child that came up was never attested and no round could offer it a unit.
-		sendChildState(link != null);
+		// A link is not a running child. The real server counts a session as an offer destination on this
+		// attestation, and attesting here offered units to a child that had not loaded its world yet: run 53339990087
+		// offered four units at 18:37:54 to a child whose first tick was 18:38:01, and the client's own wait expired
+		// while it booted. The child attests itself by reporting an intake room, which it can only do once it ticks
+		// (see SubServerHandoverRelay.onChildTicking), so the link going away is the only thing said here.
 		if (link == null) {
+			sendChildState(false);
 			return;
 		}
 		// A new link is a new child, and its intake counts start at zero: see the note in handBackChild.
@@ -1004,9 +1020,8 @@ public final class ClientNetworkBridge {
 			}
 			CoWorldLog.info("[subserver] child start calling the lane");
 			lane.start(manifest, modState);
-			if (lane.host().running()) {
-				sendChildState(true);
-			}
+			// A started process is not a ticking child either: the first intake room report attests that, and it is
+			// the only attestation of a running child this client sends.
 		} catch (IOException | RuntimeException exception) {
 			CoWorldLog.warn("[subserver] child launch failed reason={}", exception.getMessage());
 		}
