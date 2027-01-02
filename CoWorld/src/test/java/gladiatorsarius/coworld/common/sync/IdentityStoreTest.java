@@ -187,6 +187,76 @@ class IdentityStoreTest {
 		assertEquals(first, again);
 		assertEquals(first.worldId().toString(),
 			Files.readString(world.resolve(IdentityStore.WORLD_FILE)).trim());
+		assertTrue(Files.exists(world.resolve("initialized-" + IdentityStore.WORLD_FILE)),
+			"the marker is written back beside the record it names");
+	}
+
+	/** The other half of the pair: an install record that goes missing is written back with the same identity. */
+	@Test
+	void anInstallRecordRemovedWhileTheProcessRunsIsWrittenBack() throws Exception {
+		Path install = temp.resolve("install");
+		Path world = temp.resolve("world");
+		SyncIdentity first = IdentityStore.shared(install, world);
+
+		Files.delete(install.resolve(IdentityStore.INSTALL_FILE));
+
+		SyncIdentity again = IdentityStore.shared(install, world);
+
+		assertEquals(first, again);
+		assertEquals(first.serverId().toString(),
+			Files.readString(install.resolve(IdentityStore.INSTALL_FILE)).trim());
+		assertTrue(Files.exists(install.resolve("initialized-" + IdentityStore.INSTALL_FILE)),
+			"the install marker is written back too");
+	}
+
+	/** A record that keeps its identity but lost its marker gains one on the next load. */
+	@Test
+	void aRecordWithoutItsMarkerGainsOneOnTheNextLoad() throws Exception {
+		Path install = temp.resolve("install");
+		Path world = temp.resolve("world");
+		SyncIdentity first = new IdentityStore(install, world).loadOrCreate();
+		Path marker = world.resolve("initialized-" + IdentityStore.WORLD_FILE);
+		Files.delete(marker);
+
+		SyncIdentity second = new IdentityStore(install, world).loadOrCreate();
+
+		assertEquals(first, second);
+		assertTrue(Files.exists(marker), "the marker is written again beside the record it names");
+	}
+
+	/** The description the log line prints names each of the three files by what it is. */
+	@Test
+	void describeNamesEachFileByWhatItIs() throws Exception {
+		Path dir = temp.resolve("world");
+		Files.createDirectories(dir);
+		Path record = dir.resolve(IdentityStore.WORLD_FILE);
+		Path marker = dir.resolve("initialized-" + IdentityStore.WORLD_FILE);
+		Files.writeString(record, UUID.randomUUID().toString());
+		Files.writeString(marker, "initialized");
+		long recordStamp = Files.getLastModifiedTime(record).toMillis();
+		long markerStamp = Files.getLastModifiedTime(marker).toMillis();
+
+		assertEquals("record=written@" + recordStamp + " marker=written@" + markerStamp + " level=absent",
+			IdentityStore.describe(dir));
+	}
+
+	/** A record whose link points at nothing cannot be stamped, and the description says so. */
+	@Test
+	void describeNamesADanglingRecordAsUnreadable() throws Exception {
+		Path dir = temp.resolve("dangling");
+		Files.createDirectories(dir);
+		Files.createSymbolicLink(dir.resolve(IdentityStore.WORLD_FILE), dir.resolve("gone"));
+
+		assertEquals("record=unreadable marker=absent level=absent", IdentityStore.describe(dir));
+	}
+
+	/** A directory with nothing in it says so, which is what a recreated save looks like. */
+	@Test
+	void describeNamesAnEmptyDirectoryAsAbsent() throws Exception {
+		Path dir = temp.resolve("empty");
+		Files.createDirectories(dir);
+
+		assertEquals("record=absent marker=absent level=absent", IdentityStore.describe(dir));
 	}
 
 	private IdentityStore store() {
