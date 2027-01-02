@@ -205,8 +205,29 @@ public final class RejoinClientGameTest implements FabricClientGameTest {
 			// produce-side measurement the gate on the settle fix, which is a different fault. What the rejoin must
 			// prove on this branch is that a declaration is settled by comparison; whether a comparison can ever
 			// answer REUSE is its own investigation.
+			// The reuse floor. A comparison answers REUSE only when the child can still produce the chunk and the
+			// server's own ticking left it untouched, so the count is a produce-side measurement rather than a property
+			// of the settle fix - run 53103437704 settled 20 of 20 declared chunks with every one of them REPLACEMENT,
+			// and requiring a count then made that measurement the gate on a different fault. It is no longer zero:
+			// run 53274769699 settled 28 declared chunks and reused 8. The floor is one reuse out of at least ten
+			// settled, which a run that reaches a plan's worth of chunks has cleared and a run that reuses nothing
+			// cannot, so a return to "reuse never fires" fails here without pinning a rate that depends on how much of
+			// the plan a given run reaches.
+			final int settledFloor = 10;
+			if (settled >= settledFloor && reused < 1) {
+				throw new AssertionError("rejoin: the real server settled " + settled + " declared chunks and reused"
+					+ " none of them, so a comparison can no longer answer REUSE at all (run 53274769699 reused 8 of 28"
+					+ " on the same path). CoWorld lines seen: " + capture.summary());
+			}
+			if (settled < settledFloor) {
+				// The floor does not apply to a run this short, and saying so keeps it honest: green runs on the same
+				// code have settled as few as three declared chunks and as many as twenty-eight, so a silent pass here
+				// would read as a reuse proof that was never made.
+				ClientChain.trace("rejoin reuse floor not applied", "settled=" + settled + " floor=" + settledFloor
+					+ " reused=" + reused);
+			}
 			ClientChain.trace("rejoin reuse", "settled=" + settled + " reused=" + reused + " kept_lazy=" + keptLazy
-				+ " declared=" + declaredChunks);
+				+ " declared=" + declaredChunks + " fraction=" + reused + "/" + settled);
 			ClientChain.leave(context);
 		}
 	}
