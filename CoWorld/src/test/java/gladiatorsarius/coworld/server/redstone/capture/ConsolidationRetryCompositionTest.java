@@ -215,6 +215,11 @@ class ConsolidationRetryCompositionTest {
         // classifier can decide.
         awaitCurrentBands(FAR_BORDER);
         assertEquals(3, topology.graph(DIMENSION).component(WEST).chunks().size(), "the far border joined the set");
+        // The driver is told about the far change directly, the way this case tells it about the near one. The graph
+        // already holds the join, but a re-stamp drops the side statuses and setSetChange only fires for a verdict that
+        // differs from a previous one, so nothing notifies the driver of this border.
+        consolidation.boundaryChanged(topology, DIMENSION, FAR_BORDER, band(FAR_BORDER, EAST), band(FAR_BORDER, FAR),
+            TICK);
         assertEquals(1, consolidation.holds().size(), "the hold is still the one it was");
 
         // The reservation ends at the ledger's own deadline, tick by tick, and the retry that follows names the grown
