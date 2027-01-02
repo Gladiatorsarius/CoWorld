@@ -229,10 +229,21 @@ class ConsolidationRetryCompositionTest {
         assertEquals(Status.RESOLVED, topology.status(DIMENSION, boundary), "and the border resolves");
     }
 
+    /**
+     * Both sides held at the revisions the topology carries, and those revisions at the generations the ledger holds
+     * the chunks at. The second half is what the classifier samples by: a chunk whose revision the sweep has not
+     * re-stamped yet is current against the topology and stale against the ledger, and a sample built from it is
+     * refused STALE_SAMPLE however resolved the border reads.
+     */
     private boolean current(Boundary boundary) {
         for (var chunk : List.of(boundary.first(), boundary.second())) {
             var held = topology.summary(DIMENSION, boundary, chunk);
-            if (held == null || !held.revision().equals(topology.revision(DIMENSION, chunk))) {
+            var revision = topology.revision(DIMENSION, chunk);
+            if (held == null || !held.revision().equals(revision)) {
+                return false;
+            }
+            var ownership = ledger.ownership(WORLD, pos(chunk));
+            if (revision.generation() != ownership.generation()) {
                 return false;
             }
         }
