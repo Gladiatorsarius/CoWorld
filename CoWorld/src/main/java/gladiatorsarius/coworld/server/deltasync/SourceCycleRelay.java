@@ -50,6 +50,12 @@ import java.util.Set;
  * <p>Server thread only, at the tail that completes the tick.
  */
 public final class SourceCycleRelay {
+	/**
+	 * How many completed ticks running one chunk may fail to capture before the relay gives up. Forty rides out a brief
+	 * unload and lands well inside one handover attempt (the offer timeout defaults to 100 ticks), so the attempt this
+	 * relay serves is still the one that decides what happens to the unit.
+	 */
+	public static final int MAX_STALLED_TICKS = 40;
 	/** What one tick of a relay did, which is what tells the caller whether it is still running. */
 	public enum Outcome {
 		/** A cycle went out, with the tick's records or with none because nothing changed. */
@@ -64,7 +70,19 @@ public final class SourceCycleRelay {
 		 * The relay stopped on a chunk whose change it cannot state and asked for that chunk's fresh snapshot; it sends
 		 * nothing until that snapshot goes out and re-seeds it.
 		 */
-		SNAPSHOT_ASKED
+		SNAPSHOT_ASKED,
+		/**
+		 * The relay gave up: one tracked chunk could not be captured for {@link #MAX_STALLED_TICKS} ticks running, so the
+		 * frontier can never move again and the whole unit's deltas are stopped with it. The caller retires the relay.
+		 *
+		 * <p>Neither recovery a stopped relay has is available here. A fresh snapshot is what the other two stop reasons
+		 * ask for, and the chain cannot take one for a chunk the level does not hold - it declines the capture and drops
+		 * the anchor, so the ask would move the wait into the chain's plan and never end. And a frontier that simply left
+		 * the chunk out, or kept it at its last version, is worse than stopping: the first fails the destination's own
+		 * coverage check, so the unit can never prepare, and the second certifies a stale destination copy as equal to a
+		 * source the destination never saw. Retiring is the honest end.
+		 */
+		RETIRED
 	}
 
 	/** Where one chunk's bytes come from: the source's own capture at the completed tick. */
@@ -127,6 +145,8 @@ public final class SourceCycleRelay {
 	private final Diffs diffs;
 	private final Resends resends;
 	private final Map<Chunk, Tracked> tracked = new LinkedHashMap<>();
+	private Chunk stalledChunk;
+	private int stalledTicks;
 	private long sequence;
 	private long frontierTick;
 
@@ -216,12 +236,20 @@ public final class SourceCycleRelay {
 			var held = entry.getValue();
 			var after = captures.capture(dimension, target.x(), target.z(), completedTick);
 			if (after == null) {
-				// A chunk the source no longer holds is not a chunk it can describe, and a frontier that skipped it
-				// would claim progress it cannot prove. It is not a reason to end the stream either: a snapshot cannot
-				// be captured for a chunk nobody holds, so asking for one would leave the relay waiting for something
-				// that cannot arrive. The tick sends nothing and the next one tries again.
-				CoWorldLog.debug("[deltasync] source relay waiting for chunk={}", target.x() + "," + target.z());
-				return Outcome.NOTHING;
+				// A chunk the source no longer holds is not a chunk it can describe, and a frontier that skipped it would
+				// claim progress it cannot prove. Asking for a fresh snapshot does not help either: the chain cannot capture
+				// a chunk the level does not hold, so the ask would only move the wait into the chain's plan. The tick
+				// sends nothing and the next one tries again, and the run of ticks is bounded: a chunk that never comes
+				// back ends the relay instead of stalling the whole unit's deltas for the life of the session.
+				if (stalledTicks == 0) {
+					CoWorldLog.debug("[deltasync] source relay waiting for chunk={}", target.x() + "," + target.z());
+				}
+				// The chunk named is the one that failed this tick, not the one that started the run: a run can pass
+				// through several chunks, and a line naming the first would send a reader to a chunk the source holds
+				// again.
+				stalledChunk = target;
+				stalledTicks++;
+				return stalledTicks >= MAX_STALLED_TICKS ? Outcome.RETIRED : Outcome.NOTHING;
 			}
 			long version = held.version();
 			if (held.before() != null) {
@@ -269,6 +297,10 @@ public final class SourceCycleRelay {
 			next.put(target, new Tracked(after, version));
 		}
 		if (chunks.isEmpty()) return Outcome.NOTHING;
+		// Every tracked chunk was captured this tick, so the run of stalled ticks is over and the next null starts a
+		// new one rather than continuing a count that belongs to a chunk the source holds again.
+		stalledTicks = 0;
+		stalledChunk = null;
 		tracked.clear();
 		tracked.putAll(next);
 		sequence++;
@@ -297,12 +329,29 @@ public final class SourceCycleRelay {
 		if (!tracked.containsKey(chunk)) return false;
 		tracked.put(chunk, new Tracked(bytes, version));
 		if (completedTick > frontierTick) frontierTick = completedTick;
+		// The run of stalled ticks ended with the relay itself: it was waiting for this snapshot, and the next null
+		// capture starts a new run rather than continuing the count of the one that sent it here.
+		stalledTicks = 0;
+		stalledChunk = null;
 		return true;
 	}
 
 	/** The unit's chunks, for a caller that has to name them in a log line. */
 	public List<Chunk> chunks() {
 		return new ArrayList<>(tracked.keySet());
+	}
+
+	/**
+	 * The chunk whose capture failed for the current run of ticks, for the caller that retires this relay: the line it
+	 * logs names the chunk that could not be read and how long it waited. Empty when no run is in progress.
+	 */
+	public java.util.Optional<Chunk> stalledChunk() {
+		return java.util.Optional.ofNullable(stalledChunk);
+	}
+
+	/** How many ticks running {@link #stalledChunk()} has failed to capture. */
+	public int stalledTicks() {
+		return stalledTicks;
 	}
 
 	/** Forget every baseline: later ticks send nothing until the relay is opened again. */

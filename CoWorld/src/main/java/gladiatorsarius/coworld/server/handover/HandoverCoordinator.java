@@ -150,6 +150,8 @@ public final class HandoverCoordinator {
 	private final Set<Long> begun = new LinkedHashSet<>();
 	/** Told about every commit before the commit payload leaves, so a listener's message reaches a role first. */
 	private java.util.function.Consumer<OwnershipLedger.Commit> commits = commit -> { };
+	/** Told about every attempt that ends without a new owner, so work started for it can be stopped. */
+	private java.util.function.Consumer<OwnershipLedger.Offer> aborts = offer -> { };
 	/**
 	 * Told when an attempt this coordinator held ended, whether it committed or aborted, so the producer that reserved
 	 * it can drop the evidence it kept for that attempt's stop. Called once per attempt, before the attempt's last
@@ -214,6 +216,25 @@ public final class HandoverCoordinator {
 	 */
 	public void onCommit(java.util.function.Consumer<OwnershipLedger.Commit> listener) {
 		commits = listener == null ? commit -> { } : listener;
+	}
+
+	/**
+	 * Told about every attempt this coordinator ends without a new owner, before the abort payload leaves. The commit
+	 * listener covers the other outcome; this one exists because a caller that started work for an attempt - the
+	 * source's catch-up relay, for one - has to stop it when the attempt is abandoned, and until now nothing told it.
+	 * A listener that throws is a bug and is logged rather than allowed to end the abort.
+	 */
+	public void onAbort(java.util.function.Consumer<OwnershipLedger.Offer> listener) {
+		aborts = listener == null ? offer -> { } : listener;
+	}
+
+	private void aborted(OwnershipLedger.Offer offer) {
+		try {
+			aborts.accept(offer);
+		} catch (RuntimeException listenerFailed) {
+			CoWorldLog.debug("[handover] abort listener failed attempt={} reason={}", offer.id(),
+				listenerFailed.getMessage());
+		}
 	}
 
 	/**
@@ -352,6 +373,7 @@ public final class HandoverCoordinator {
 			ended(offer.id());
 			// An expired attempt will never be asked about again, so the rule's evidence for it goes with it.
 			forgetRule(offer);
+			aborted(offer);
 			var payload = abortPayload(abort);
 			if (abort.cancelStop()) unconfirmed.put(offer.id(), new Unconfirmed(offer, payload, now + ABORT_RETRY_TICKS));
 			dispatchAbort(offer, payload, now);
@@ -640,6 +662,7 @@ public final class HandoverCoordinator {
 		begun.remove(offer.id());
 		// The attempt is over from here, whether or not the ledger still has a reservation to retire.
 		ended(offer.id());
+		aborted(offer);
 		// An applied abort ends the attempt for good, so the rule keeps no evidence for it.
 		forgetRule(offer);
 		var abort = ledger.abort(offer);
