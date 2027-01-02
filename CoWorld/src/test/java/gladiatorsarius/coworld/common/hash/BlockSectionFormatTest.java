@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -603,6 +604,68 @@ class BlockSectionFormatTest {
 		int[] cells = new int[BlockSectionFormat.CELLS];
 		cells[cell] = 1;
 		return cells;
+	}
+
+	@Test
+	void aStateWithNoPropertiesIsItsOwnKey() {
+		assertEquals("minecraft:stone", BlockSectionFormat.key("minecraft:stone", java.util.Map.of()),
+			"a state with no properties needs no separator at all");
+		assertEquals("minecraft:oak_stairs\u0000facing\u0000east",
+			BlockSectionFormat.key("minecraft:oak_stairs", java.util.Map.of("facing", "east")));
+	}
+
+	@Test
+	void aSingleEntryPalettePacksNoWords() {
+		assertArrayEquals(new long[0], BlockSectionFormat.pack(new int[BlockSectionFormat.CELLS], 1),
+			"one entry means every cell holds it, so there is nothing to pack");
+	}
+
+	@Test
+	void theEntryOfACellComesFromTheRowThatNamesItsSection() {
+		int[] cells = new int[BlockSectionFormat.CELLS];
+		cells[3] = 1;
+		var blocks = new ListTag();
+		blocks.add(BlockSectionFormat.encode(0, palette("minecraft:air", "minecraft:stone"), new int[BlockSectionFormat.CELLS]));
+		blocks.add(BlockSectionFormat.encode(16, palette("minecraft:air", "minecraft:stone"), cells));
+
+		assertEquals("minecraft:stone", BlockSectionFormat.entryAt(blocks, 16, 3).state(),
+			"the row for that section, not the one before it");
+		assertEquals("minecraft:air", BlockSectionFormat.entryAt(blocks, 32, 3).state(),
+			"a section the list does not name is air");
+	}
+
+	@Test
+	void thePairedCellsWalkNamesOnlyTheCellsTwoSectionsOfOnePaletteDisagreeAbout() {
+		var shared = palette("minecraft:air", "minecraft:stone");
+		int[] left = new int[BlockSectionFormat.CELLS];
+		int[] right = new int[BlockSectionFormat.CELLS];
+		right[7] = 1;
+		right[9] = 1;
+		var visited = new ArrayList<Integer>();
+		BlockSectionFormat.differingCells(new BlockSectionFormat.Section(0, shared, left),
+			new BlockSectionFormat.Section(0, shared, right), cell -> {
+				visited.add(cell);
+				return true;
+			});
+
+		assertEquals(List.of(7, 9), visited, "only the cells that disagree, in cell order");
+	}
+
+	@Test
+	void aVisitorThatAnswersFalseStopsThePairedCellsWalk() {
+		var shared = palette("minecraft:air", "minecraft:stone");
+		int[] left = new int[BlockSectionFormat.CELLS];
+		int[] right = new int[BlockSectionFormat.CELLS];
+		right[7] = 1;
+		right[9] = 1;
+		var visited = new ArrayList<Integer>();
+		BlockSectionFormat.differingCells(new BlockSectionFormat.Section(0, shared, left),
+			new BlockSectionFormat.Section(0, shared, right), cell -> {
+				visited.add(cell);
+				return false;
+			});
+
+		assertEquals(List.of(7), visited, "a visitor that stops the walk is not called again");
 	}
 
 	private static List<BlockSectionFormat.PaletteEntry> palette(String... states) {
