@@ -198,11 +198,12 @@ class ResidentChunkLightBoundaryTest {
 		var chunk = new ChunkPos(3, -4);
 		var section = SectionPos.of(chunk, engine.getMinLightSection());
 		var data = new DataLayer();
+		var other = SectionPos.of(chunk, engine.getMinLightSection() + 1);
 		var layers = List.of(new ChunkLightRestore.Layer(section.y(), LightLayer.BLOCK, data),
-			new ChunkLightRestore.Layer(section.y(), LightLayer.SKY, data));
+			new ChunkLightRestore.Layer(other.y(), LightLayer.SKY, data));
 
 		engine.queueSectionData(LightLayer.BLOCK, section, data);
-		engine.queueSectionData(LightLayer.SKY, section, data);
+		engine.queueSectionData(LightLayer.SKY, other, data);
 
 		assertEquals(2, ResidentChunkLightBoundary.discardQueued(engine, chunk, layers),
 			"both queued rows for the snapshot's own section are dropped");
@@ -226,6 +227,33 @@ class ResidentChunkLightBoundaryTest {
 		assertEquals(ResidentChunkLightBoundary.Publication.PUBLISHED, reading.publication());
 		assertEquals(1, reading.layers().size());
 		assertEquals(LightLayer.BLOCK, reading.layers().getFirst().light());
+	}
+
+
+	@Test
+	void aPublishedLayerIsCapturedIntoTheLightList() {
+		var engine = engine();
+		var chunk = new ChunkPos(3, -4);
+		var section = SectionPos.of(chunk, engine.getMinLightSection());
+		var data = new DataLayer();
+		data.set(1, 2, 3, 12);
+		engine.updateSectionStatus(section, false);
+		engine.queueSectionData(LightLayer.BLOCK, section, data);
+		engine.runLightUpdates();
+		var writer = new CanonicalWriter().rootCompound();
+
+		ResidentChunkLightBoundary.capturePublishedLayers(engine, chunk, writer);
+
+		var root = CanonicalReader.decodeRoot(writer.end().toByteArray(), new CanonicalReader.Limits(1 << 20, 32, 128));
+		var light = root.getList("light").orElseThrow();
+		var named = new java.util.ArrayList<String>();
+		for (int index = 0; index < light.size(); index++) {
+			var row = (CompoundTag) light.get(index);
+			named.add(((net.minecraft.nbt.IntTag) row.get("y")).value() + " "
+				+ ((net.minecraft.nbt.StringTag) row.get("layer")).value());
+		}
+		assertTrue(named.contains(section.y() * 16 + " block"),
+			"the published layer is captured under its section and light type: " + named);
 	}
 
 	private static ListTag rows(SectionPos section, LightLayer layer, DataLayer data) {
