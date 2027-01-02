@@ -120,7 +120,6 @@ public final class ConsolidationDriver {
             refused(dimensionKey, boundary, serverTick, Outcome.UNRESOLVED_TOPOLOGY, false);
             return;
         }
-        this.topology = topology;
         var decision = decisions.computeIfAbsent(dimension,
             key -> new TopologyChangeDecision(key, graph, ledger, maxSetChunks));
         var plan = ConsolidationSourcePlanner.plan(decision, boundary, first, second, completedRevisions, serverTick);
