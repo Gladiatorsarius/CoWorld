@@ -250,15 +250,29 @@ public final class SyncAttempt {
 
 	/** Retires before publication if it has not been claimed; the worker owns all cleanup. */
 	public void close() {
+		Set<PreparedRevision> held;
 		synchronized (pendingPreparations) {
 			detached = true;
 			verified = null;
-			pendingPreparations.forEach(PreparedRevision::close);
-			pendingPreparations.clear();
+			held = takePendingPreparations();
 		}
+		held.forEach(PreparedRevision::close);
 		if (retire()) {
 			writes.control(this::discard);
 		}
+	}
+
+	/** Hands the held handles to the retiring thread; the detachment above already ends every use of them. */
+	private Set<PreparedRevision> takePendingPreparations() {
+		Set<PreparedRevision> held = new HashSet<>(pendingPreparations);
+		pendingPreparations.clear();
+		return held;
+	}
+
+	/** Builds the cache status the caller sees, and writes its one informational line. */
+	private SyncCacheStatus reportCacheStatus(SyncManifest manifest, boolean cached) {
+		CoWorldLog.info("[sync] cache status sent session={} cached={}", sessionId, cached);
+		return new SyncCacheStatus(sessionId, manifest.revisionId(), cached);
 	}
 
 	private boolean retire() {
@@ -308,9 +322,7 @@ public final class SyncAttempt {
 			callbackExecutor.execute(() -> {
 				if (!closed.get() && guard.stillCurrent(generation)) {
 					if (cacheStatus != NO_CACHE_STATUS) {
-						cacheStatus.accept(new SyncCacheStatus(sessionId, manifest.revisionId(), cached));
-						CoWorldLog.info(
-							"[sync] cache status sent session={} cached={}", sessionId, cached);
+						cacheStatus.accept(reportCacheStatus(manifest, cached));
 					}
 					if (hit != null && !detached) verified = hit;
 				}
