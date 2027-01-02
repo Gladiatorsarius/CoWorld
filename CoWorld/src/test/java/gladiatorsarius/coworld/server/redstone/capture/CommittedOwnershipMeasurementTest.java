@@ -49,7 +49,8 @@ class CommittedOwnershipMeasurementTest {
     private static final int MIN_Y = -64;
     private static final int HEIGHT = 384;
     private static final int WARMUP = 100_000;
-    private static final int ITERATIONS = 500_000;
+    private static final int ITERATIONS = 2_000_000;
+    private static final int ROUNDS = 10;
     private static final Chunk TRACKED = new Chunk(0, 0);
     private static final ChunkPos TRACKED_POS = new ChunkPos(TRACKED.x(), TRACKED.z());
     private static final long TICK = 100;
@@ -63,16 +64,44 @@ class CommittedOwnershipMeasurementTest {
         var parsed = parsingTopology();
         var cached = cachedTopology();
 
-        long before = measure(parsed);
-        long after = measure(cached);
+        // Both shapes warm in this JVM, twice each, before any round is timed. Timing them one after the other
+        // measured whichever shape ran second against a machine that had already settled, which is not a comparison.
+        warm(parsed);
+        warm(cached);
+        warm(parsed);
+        warm(cached);
+
+        int perRound = ITERATIONS / ROUNDS;
+        long parsedNanos = 0;
+        long cachedNanos = 0;
+        var rounds = new StringBuilder();
+        for (int round = 0; round < ROUNDS; round++) {
+            // The order alternates per round, so a drift in machine state lands on both shapes instead of on whichever
+            // one is timed second every time.
+            long parsedBlock;
+            long cachedBlock;
+            if (round % 2 == 0) {
+                parsedBlock = block(parsed, perRound);
+                cachedBlock = block(cached, perRound);
+            } else {
+                cachedBlock = block(cached, perRound);
+                parsedBlock = block(parsed, perRound);
+            }
+            parsedNanos += parsedBlock;
+            cachedNanos += cachedBlock;
+            rounds.append(String.format("  round %d: parse %d ns/op, cached %d ns/op%n", round + 1,
+                parsedBlock / perRound, cachedBlock / perRound));
+        }
+        System.out.print(rounds);
+        System.out.printf(
+            "band edge ownership answer: per-call parse %d ns/op, cached key and one read %d ns/op, over %d rounds of "
+                + "%d iterations each, order alternating%n", parsedNanos / ITERATIONS, cachedNanos / ITERATIONS, ROUNDS,
+            perRound);
 
         assertEquals(1L, parsed.revision(DIMENSION, TRACKED).generation(),
             "the shape that renders the key on every call stamps the generation the ledger holds");
         assertEquals(1L, cached.revision(DIMENSION, TRACKED).generation(),
             "the shape that keeps the key stamps the same generation");
-        System.out.printf(
-            "band edge ownership answer: per-call parse %d ns/op, cached key and one read %d ns/op, average over %d "
-                + "iterations each%n", before, after, ITERATIONS);
     }
 
     /** The shape this replaced: the dimension rendered and the ledger read on every call. */
@@ -97,17 +126,25 @@ class CommittedOwnershipMeasurementTest {
     }
 
     /** One revised band block per iteration, which is where the answer is asked for in production. */
-    private static long measure(BorderTopology topology) {
-        var driver = new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
-            (server, request, tokens) -> Optional.<Summary>empty());
+    private static void warm(BorderTopology topology) {
+        var driver = driver(topology);
         for (int iteration = 0; iteration < WARMUP; iteration++) {
             driver.revise(DIMENSION, TRACKED);
         }
+    }
+
+    private static long block(BorderTopology topology, int iterations) {
+        var driver = driver(topology);
         long started = System.nanoTime();
-        for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+        for (int iteration = 0; iteration < iterations; iteration++) {
             driver.revise(DIMENSION, TRACKED);
         }
-        return (System.nanoTime() - started) / ITERATIONS;
+        return System.nanoTime() - started;
+    }
+
+    private static BorderBandCaptureDriver driver(BorderTopology topology) {
+        return new BorderBandCaptureDriver(topology, VanillaRuleRegistry.vanilla(),
+            (server, request, tokens) -> Optional.<Summary>empty());
     }
 
     private void offloadToAlice() {
