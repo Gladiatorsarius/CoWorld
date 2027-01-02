@@ -89,7 +89,7 @@ public final class CanonicalChunkHasher {
 	 * cannot leave those fields out then differs and the server sends the chunk, which is the safe direction.
 	 */
 	private static List<int[]> heldSpans(byte[] canonical) {
-		if (canonical.length < 5 || canonical[0] != TAG_COMPOUND) return List.of();
+		if (!hasRootRoom(canonical) || canonical[0] != TAG_COMPOUND) return List.of();
 		var buffer = ByteBuffer.wrap(canonical);
 		buffer.position(1);
 		try {
@@ -134,7 +134,7 @@ public final class CanonicalChunkHasher {
 	/** Reads one member's key length and key, leaving the buffer on that member's tag. Returns where the key started. */
 	private static int skipKey(ByteBuffer buffer) {
 		int length = buffer.getInt();
-		if (length < 0 || length > buffer.remaining()) throw new IllegalArgumentException("invalid key length");
+		if (!fits(length, buffer)) throw new IllegalArgumentException("invalid key length");
 		int start = buffer.position();
 		buffer.position(start + length);
 		return start;
@@ -143,11 +143,18 @@ public final class CanonicalChunkHasher {
 	/** Whether the key at that position is exactly {@code key}, in the UTF-8 bytes the encoding carries. */
 	private static boolean isKey(byte[] canonical, int start, String key) {
 		byte[] wanted = key.getBytes(StandardCharsets.UTF_8);
-		if (canonical.length - start < wanted.length) return false;
 		for (int index = 0; index < wanted.length; index++) {
 			if (canonical[start + index] != wanted[index]) return false;
 		}
 		return true;
+	}
+
+	/**
+	 * Whether the buffer can hold a compound tag and its member count. Fewer than five bytes cannot, and a five-byte
+	 * root can only be a compound with no members, which answers no held spans either way.
+	 */
+	private static boolean hasRootRoom(byte[] canonical) {
+		return canonical.length >= 5;
 	}
 
 	/** Steps over one complete tagged value whose tag has already been read. */
@@ -160,19 +167,19 @@ public final class CanonicalChunkHasher {
 			case 7 -> skipArray(buffer, Byte.BYTES);
 			case 8 -> {
 				int length = buffer.getInt();
-				if (length < 0 || length > buffer.remaining()) throw new IllegalArgumentException("string");
+				if (!fits(length, buffer)) throw new IllegalArgumentException("string");
 				buffer.position(buffer.position() + length);
 			}
 			case TAG_LIST -> {
 				int elements = buffer.getInt();
-				if (elements < 0 || elements > buffer.remaining()) throw new IllegalArgumentException("list");
+				if (!fits(elements, buffer)) throw new IllegalArgumentException("list");
 				for (int element = 0; element < elements; element++) {
 					skipValue(buffer, buffer.get() & 0xFF);
 				}
 			}
 			case TAG_COMPOUND -> {
 				int members = buffer.getInt();
-				if (members < 0 || members > buffer.remaining()) throw new IllegalArgumentException("compound");
+				if (!fits(members, buffer)) throw new IllegalArgumentException("compound");
 				for (int member = 0; member < members; member++) {
 					skipKey(buffer);
 					skipValue(buffer, buffer.get() & 0xFF);
@@ -184,11 +191,20 @@ public final class CanonicalChunkHasher {
 		}
 	}
 
+	/**
+	 * Whether a count read from the buffer can fit in what is left of it: a non-negative count no longer than the
+	 * bytes remaining. A count that exactly equals the bytes left is refused, because a member needs five bytes of its
+	 * own, so such a count can only be a malformed value whose next read underflows anyway.
+	 */
+	private static boolean fits(long count, ByteBuffer buffer) {
+		return count >= 0 && count <= buffer.remaining();
+	}
+
 	/** Steps over a counted array of fixed-width elements. */
 	private static void skipArray(ByteBuffer buffer, int elementBytes) {
 		int elements = buffer.getInt();
 		long bytes = (long) elements * elementBytes;
-		if (elements < 0 || bytes > buffer.remaining()) throw new IllegalArgumentException("array");
+		if (!fits(bytes, buffer)) throw new IllegalArgumentException("array");
 		buffer.position(buffer.position() + (int) bytes);
 	}
 

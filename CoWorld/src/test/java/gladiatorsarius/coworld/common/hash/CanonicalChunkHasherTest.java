@@ -83,6 +83,49 @@ class CanonicalChunkHasherTest {
 			CanonicalChunkHasher.comparison(canonical(11L, 7L, "other"))));
 	}
 
+	/** The comparison digest of a known canonical is a value of its own: both held spans are fed as zero bytes. */
+	@Test
+	void comparisonDigestIsTheSameValueEveryTime() {
+		assertEquals("010425f25294ca94e413f6f07be66181"
+			+ "78c6bf4954187fc4730676f0e89cfdd3", CanonicalChunkHasher.hex(CanonicalChunkHasher.comparison(canonical(11L, 7L))));
+	}
+
+	/** The member count is what the walk trusts: a member the count does not cover is not one of the root's. */
+	@Test
+	void aCountThatStopsBeforeTheCounterNamesNoHeldField() {
+		var writer = new CanonicalWriter().rootCompound();
+		writer.beginCompound("extra");
+		writer.putLong("inhabited_time", 7L);
+		writer.putLong("sub_tick_count", 11L);
+		writer.end();
+		writer.end();
+		byte[] patched = writer.toByteArray();
+		// The root's member count is the four bytes after its tag: one member becomes none, so the walk stops first.
+		patched[4]--;
+
+		assertArrayEquals(CanonicalChunkHasher.hash(patched), CanonicalChunkHasher.comparison(patched),
+			"a walk that stops before the counter has no held field to leave out");
+	}
+
+	/** Only extra's own fields are left out: a root member that shares one of their names is the chunk's own content. */
+	@Test
+	void aRootMemberThatSharesAHeldNameStillCounts() {
+		assertFalse(Arrays.equals(CanonicalChunkHasher.comparison(rootWithHeldName(11L, 7L)),
+			CanonicalChunkHasher.comparison(rootWithHeldName(11L, 8L))),
+			"a held name at the root is not one of extra's fields");
+	}
+
+	private static byte[] rootWithHeldName(long subTickCount, long rootInhabitedTime) {
+		CanonicalWriter writer = new CanonicalWriter().rootCompound();
+		writer.beginCompound("extra");
+		writer.putLong("inhabited_time", 7L);
+		writer.putLong("sub_tick_count", subTickCount);
+		writer.end();
+		writer.putLong("inhabited_time", rootInhabitedTime);
+		writer.end();
+		return writer.toByteArray();
+	}
+
 	/** A canonical with no such member has nothing to leave out, and is hashed as it stands. */
 	@Test
 	void comparisonHashesACanonicalWithoutTheCountersAsItStands() {
@@ -125,6 +168,10 @@ class CanonicalChunkHasherTest {
 		writer.putByte("aaa", (byte) 1);
 		writer.putString("aab", marker);
 		writer.putIntArray("aac", new int[] {1, 2, 3});
+		writer.putShort("aad", (short) 4);
+		writer.putByteArray("aae", new byte[] {5, 6});
+		writer.putLongArray("aaf", new long[] {7L});
+		writer.beginCompound("aag").putInt("x", 1).end();
 		writer.beginList("aad");
 		writer.addCompound();
 		writer.putLong("deep", 5L);
@@ -135,6 +182,8 @@ class CanonicalChunkHasherTest {
 		writer.addString("minecraft:plains");
 		writer.end();
 		writer.putString("chunk_status", "minecraft:full");
+		// A long inside extra that the comparison does not hold: only the two named fields are left out.
+		writer.putLong("order", 9L);
 		writer.putLong("inhabited_time", inhabitedTime);
 		writer.beginCompound("light");
 		writer.putInt("sections", 0);
