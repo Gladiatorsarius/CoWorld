@@ -578,21 +578,17 @@ public final class BorderBandCaptureDriver {
             var sides = topology.boundaries(dimension, chunk);
             if (sides != null) {
                 for (var boundary : sides) {
-                    var entry = new Tracked(dimension, boundary);
                     markDirty(dimension, boundary);
-                    if (queue.contains(entry)) {
-                        // A boundary already queued for a block change is a visit this move will be reported from
-                        // too: the read that follows belongs to the move either way.
-                        // A later move of the same chunk refreshes the entry rather than adding a second one: the
-                        // chunk is one set, and the report is about the chunk, not about the boundary that noticed it.
-                        moved.put(new Moved(dimension, chunk), new MovedState(ticks + MOVED_TICKS));
-                        if (moved.size() > MOVED_CAPACITY) {
-                            var oldest = moved.keySet().iterator().next();
-                            moved.remove(oldest);
-                            CoWorldLog.debug("[redstone] moved set not remembered dimension={} chunk={} capacity={}",
-                                oldest.dimension(), oldest.chunk(), MOVED_CAPACITY);
-                        }
-                    }
+                }
+                // Filed per chunk, not per boundary, and whether or not a boundary was already queued: the report is
+                // about the chunk, and a queued boundary is one more visit to report it from, not a reason to skip it.
+                // A later move of the same chunk refreshes the entry rather than adding a second one.
+                moved.put(new Moved(dimension, chunk), new MovedState(ticks + MOVED_TICKS));
+                if (moved.size() > MOVED_CAPACITY) {
+                    var oldest = moved.keySet().iterator().next();
+                    moved.remove(oldest);
+                    CoWorldLog.debug("[redstone] moved set not remembered dimension={} chunk={} capacity={}",
+                        oldest.dimension(), oldest.chunk(), MOVED_CAPACITY);
                 }
             }
         }
@@ -671,12 +667,14 @@ public final class BorderBandCaptureDriver {
             }
         }
         var status = topology.status(dimension, boundary);
-        if (status == Status.RESOLVED && moved.containsKey(new Moved(dimension, boundary.first()))
-                && reportMoved(dimension, boundary.first())) {
-            moved.remove(new Moved(dimension, boundary.first()));
-            // The move that marked this boundary has been read at the generation the ledger holds, and the verdict is
-            // the one it already had, so nothing in the level reports the set it belongs to. Report it here, where the
-            // evidence is current: either side names the whole component the driver decides on.
+        if (status == Status.RESOLVED) {
+            // Either side can be the chunk that moved, so both are asked: the entry is filed per chunk, and a visit
+            // that only looked at the first side reported nothing whenever the move was on the second.
+            for (var side : new Chunk[]{boundary.first(), boundary.second()}) {
+                if (moved.containsKey(new Moved(dimension, side)) && reportMoved(dimension, side)) {
+                    moved.remove(new Moved(dimension, side));
+                }
+            }
         }
         if (status != Status.RESOLVED) {
             notResolvedTotal++;
