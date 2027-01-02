@@ -289,12 +289,7 @@ public final class SourceCycleRelays {
 		if (session == null || dimension == null || chunk == null) return false;
 		for (var entry : open.entrySet()) {
 			if (!entry.getKey().session().equals(session)) continue;
-			for (var carried : entry.getValue().chunks()) {
-				if (carried.x() == chunk.x() && carried.z() == chunk.z()
-						&& carried.dimension().equals(dimension.toString())) {
-					return true;
-				}
-			}
+			if (entry.getValue().carries(dimension, chunk)) return true;
 		}
 		return false;
 	}
